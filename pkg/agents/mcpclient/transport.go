@@ -116,7 +116,7 @@ func (h *mcpRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if len(h.headers) > 0 || h.tokens != nil {
 		req = req.Clone(req.Context())
 		for k, v := range h.headers {
-			req.Header.Set(k, v)
+			setHeaderAsNamed(req.Header, k, v)
 		}
 	}
 
@@ -150,6 +150,25 @@ func (h *mcpRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	logRequest(req.Context(), h.server, req, method, resp, err, slog.Duration("duration", time.Since(start)))
 	return resp, err
+}
+
+// setHeaderAsNamed sets a configured header under its name as configured.
+// Header.Set would store it in canonical form, and HTTP/1.1 sends names as
+// stored, so x-account-id would go out as X-Account-Id. Names are
+// case-insensitive, but some servers compare them exactly. Any value the
+// request already has under the name, in any case, is replaced.
+func setHeaderAsNamed(header http.Header, name, value string) {
+	deleteHeader(header, name)
+	header[name] = []string{value}
+}
+
+// deleteHeader removes name from header in every case it is stored under.
+func deleteHeader(header http.Header, name string) {
+	for k := range header {
+		if strings.EqualFold(k, name) {
+			delete(header, k)
+		}
+	}
 }
 
 // newHTTPClient returns the client an http transport speaks through, and the
