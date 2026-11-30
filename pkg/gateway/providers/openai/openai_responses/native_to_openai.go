@@ -13,9 +13,10 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 	// OpenAI has no reasoning.display and rejects unknown fields. Its progress
 	// updates arrive on their own as phase="commentary" messages.
 	req.Reasoning = in.Reasoning.WithoutDisplay()
-	// Gemini's thought signatures are not part of OpenAI's format either; they
-	// reach here when a conversation moves from Gemini to OpenAI.
-	req.Input.OfInputMessageList = in.Input.OfInputMessageList.WithoutThoughtSignatures()
+	// Drop the history fields OpenAI doesn't define: Gemini's thought
+	// signatures and the phase the SDK puts on Claude progress updates. They
+	// reach here when a conversation moves to OpenAI from another provider.
+	req.Input.OfInputMessageList = in.Input.OfInputMessageList.ForOpenAI()
 
 	return req
 }

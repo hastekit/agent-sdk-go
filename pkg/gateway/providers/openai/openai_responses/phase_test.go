@@ -114,3 +114,34 @@ func TestNativeRequestToRequest_DropsGeminiThoughtSignatures(t *testing.T) {
 	assert.Equal(t, "sig-text", *in.Input.OfInputMessageList[0].OfOutputMessage.ThoughtSignature,
 		"the caller's history is not modified")
 }
+
+func TestNativeRequestToRequest_DropsPhaseFromReasoningOnly(t *testing.T) {
+	// A Claude progress update is a reasoning item with phase "commentary";
+	// OpenAI defines phase only on messages.
+	in := &responses.Request{
+		Model: "gpt-5.5",
+		Input: responses.InputUnion{OfInputMessageList: responses.InputMessageList{
+			{OfReasoning: &responses.ReasoningMessage{
+				ID: "rs_1", Phase: responses.PhaseCommentary, EncryptedContent: utils.Ptr("sig"),
+				Summary: []responses.SummaryTextContent{{Text: "Editing auth.py."}},
+			}},
+			{OfOutputMessage: &responses.OutputMessage{
+				ID: "msg_1", Role: "assistant", Phase: responses.PhaseCommentary,
+				Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "Checking auth.py."}}},
+			}},
+		}},
+	}
+
+	out := NativeRequestToRequest(in)
+
+	list := out.Input.OfInputMessageList
+	require.Len(t, list, 2)
+	reasoning, err := sonic.Marshal(&list[0])
+	require.NoError(t, err)
+	assert.NotContains(t, string(reasoning), `"phase"`)
+	message, err := sonic.Marshal(&list[1])
+	require.NoError(t, err)
+	assert.Contains(t, string(message), `"phase":"commentary"`)
+	assert.Equal(t, responses.PhaseCommentary, in.Input.OfInputMessageList[0].OfReasoning.Phase,
+		"the caller's history is not modified")
+}
