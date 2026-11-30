@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	responses "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/anthropic/anthropic_responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
@@ -32,6 +33,12 @@ type ConverseStreamToNativeConverter struct {
 
 	// Usage from metadata event (arrives after messageStop in Bedrock)
 	usage *responses.Usage
+
+	// ProgressUpdates is set when the request returns Claude's progress
+	// updates (see ReturnsProgressUpdates): each reasoning block that streams
+	// text is then a progress update, and its output_item.done and final
+	// output carry Phase = PhaseCommentary.
+	ProgressUpdates bool
 }
 
 // NewConverseStreamToNativeConverter creates a new converter.
@@ -327,15 +334,18 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockStop(block *StreamCo
 		// Ensure start events were emitted
 		chunks = append(chunks, c.ensureReasoningBlockStarted()...)
 
+		phase := anthropic_responses.ProgressUpdatePhase(c.accumulatedText, c.ProgressUpdates)
+
 		chunks = append(chunks, c.buildReasoningSummaryTextDone(c.accumulatedText))
 		chunks = append(chunks, c.buildReasoningSummaryPartDone(c.accumulatedText))
-		chunks = append(chunks, c.buildOutputItemDoneReasoning(c.accumulatedText, c.accumulatedSig))
+		chunks = append(chunks, c.buildOutputItemDoneReasoning(c.accumulatedText, c.accumulatedSig, phase))
 
 		c.completedOutputs = append(c.completedOutputs, responses.OutputMessageUnion{
 			OfReasoning: &responses.ReasoningMessage{
 				ID:               c.currentOutputID,
 				Summary:          []responses.SummaryTextContent{{Text: c.accumulatedText}},
 				EncryptedContent: utils.Ptr(c.accumulatedSig),
+				Phase:            phase,
 			},
 		})
 	}
@@ -592,7 +602,7 @@ func (c *ConverseStreamToNativeConverter) buildReasoningSummaryPartDone(text str
 	}
 }
 
-func (c *ConverseStreamToNativeConverter) buildOutputItemDoneReasoning(text, sig string) *responses.ResponseChunk {
+func (c *ConverseStreamToNativeConverter) buildOutputItemDoneReasoning(text, sig string, phase responses.Phase) *responses.ResponseChunk {
 	return &responses.ResponseChunk{
 		OfOutputItemDone: &responses.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
 			Type:           constants.ChunkTypeOutputItemDone("response.output_item.done"),
@@ -604,6 +614,7 @@ func (c *ConverseStreamToNativeConverter) buildOutputItemDoneReasoning(text, sig
 				Status:           "completed",
 				EncryptedContent: utils.Ptr(sig),
 				Summary:          &[]responses.SummaryTextContent{{Text: text}},
+				Phase:            phase,
 			},
 		},
 	}

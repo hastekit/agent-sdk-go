@@ -4,6 +4,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/anthropic/anthropic_responses"
 )
 
 // ConverseResponse is the response from the Bedrock Converse API.
@@ -59,8 +60,12 @@ type ConverseMetrics struct {
 	LatencyMs int `json:"latencyMs"`
 }
 
-// ToNativeResponse converts a Bedrock Converse response to the native SDK response format.
-func (r *ConverseResponse) ToNativeResponse(model string) *responses.Response {
+// ToNativeResponse converts a Bedrock Converse response to the native SDK
+// response format. in is the native request it answers; it supplies the model
+// and tells which reasoning blocks are Claude progress updates.
+func (r *ConverseResponse) ToNativeResponse(in *responses.Request) *responses.Response {
+	model := in.Model
+	progressUpdates := ReturnsProgressUpdates(in)
 	var output []responses.OutputMessageUnion
 
 	if r.Output.Message != nil {
@@ -109,6 +114,7 @@ func (r *ConverseResponse) ToNativeResponse(model string) *responses.Response {
 						sig := block.ReasoningContent.ReasoningText.Signature
 						rm.EncryptedContent = &sig
 					}
+					rm.Phase = anthropic_responses.ProgressUpdatePhase(block.ReasoningContent.ReasoningText.Text, progressUpdates)
 				}
 				if block.ReasoningContent.RedactedContent != nil {
 					rm.EncryptedContent = block.ReasoningContent.RedactedContent

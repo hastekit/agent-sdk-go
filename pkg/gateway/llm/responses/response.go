@@ -137,6 +137,10 @@ type OutputMessage struct {
 	Type    constants.MessageTypeMessage `json:"type,omitempty"`          // Always "message".
 	Role    constants.Role               `json:"role,omitempty,required"` // Any of "user", "system", "developer".
 	Content *OutputContent               `json:"content,omitempty,required"`
+	// Phase is OpenAI's label for an assistant message: PhaseCommentary for a
+	// progress update between tool calls, PhaseFinalAnswer for the answer.
+	// Keep it when the message is sent back on later turns.
+	Phase Phase `json:"phase,omitempty"`
 }
 
 type OutputContent []OutputContentUnion

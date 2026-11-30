@@ -9,6 +9,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/anthropic/anthropic_responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
@@ -145,14 +146,20 @@ func NativeRequestToConverseRequest(in *responses.Request) *ConverseRequest {
 		},
 	}
 
-	// Add reasoning/thinking config via additionalModelRequestFields
-	if in.Reasoning != nil && in.Reasoning.Effort != nil && *in.Reasoning.Effort != "none" {
-		budgetTokens := effortToBudgetTokens(*in.Reasoning.Effort)
+	// Add reasoning/thinking config via additionalModelRequestFields, which
+	// Converse passes through to Claude's request body.
+	if thinking, outputConfig := ClaudeThinkingConfig(in); thinking != nil {
 		out.AdditionalModelRequestFields = map[string]any{
-			"thinking": map[string]any{
-				"type":          "enabled",
-				"budget_tokens": budgetTokens,
-			},
+			"thinking": thinking,
+		}
+		if outputConfig != nil {
+			out.AdditionalModelRequestFields["output_config"] = outputConfig
+		}
+		// Bedrock reads betas from the body, not a header. A caller's own
+		// "anthropic_beta" in ExtraFields replaces this list (below), so it
+		// must name this beta too.
+		if thinking.Display == anthropic_responses.ThinkingDisplayUpdates {
+			out.AdditionalModelRequestFields["anthropic_beta"] = []string{anthropic_responses.BetaThinkingDisplayUpdates}
 		}
 	}
 
@@ -765,6 +772,101 @@ func mergeConsecutiveMessages(msgs []ConverseMessage) []ConverseMessage {
 	merged = append(merged, current)
 
 	return merged
+}
+
+// ClaudeThinkingConfig maps the native reasoning settings onto the Claude
+// `thinking` and `output_config` fields sent in additionalModelRequestFields.
+// It returns a nil thinking config when none should be sent.
+//
+// Claude 4.6 and later models get adaptive thinking with effort and display;
+// they reject (Claude 5 and Opus 4.7+) or deprecate (4.6) the budget form.
+// Other models keep the budget form, as before, and ignore Display.
+func ClaudeThinkingConfig(in *responses.Request) (*anthropic_responses.ThinkingParam, *anthropic_responses.OutputConfig) {
+	if in.Reasoning == nil {
+		return nil, nil
+	}
+
+	effort := ""
+	if in.Reasoning.Effort != nil {
+		effort = *in.Reasoning.Effort
+	}
+
+	if !isAdaptiveThinkingModel(in.Model) {
+		if effort == "" || effort == "none" {
+			return nil, nil
+		}
+		return &anthropic_responses.ThinkingParam{
+			Type:         utils.Ptr(anthropic_responses.ThinkingTypeEnabled),
+			BudgetTokens: utils.Ptr(effortToBudgetTokens(effort)),
+		}, nil
+	}
+
+	display := string(in.Reasoning.Display)
+
+	switch effort {
+	case "none":
+		if anthropic_responses.IsBetweenToolsThinkingModel(in.Model) {
+			// Claude Sonnet 5.5's thinking-off setting; it still returns
+			// progress updates and takes no other field.
+			return &anthropic_responses.ThinkingParam{
+				Type: utils.Ptr(anthropic_responses.ThinkingTypeBetweenTools),
+			}, nil
+		}
+		// As before, send no thinking config.
+		return nil, nil
+	case "":
+		if display == "" {
+			// As before, no effort means no thinking config.
+			return nil, nil
+		}
+		return &anthropic_responses.ThinkingParam{
+			Type:    utils.Ptr(anthropic_responses.ThinkingTypeAdaptive),
+			Display: display,
+		}, nil
+	}
+
+	thinking := &anthropic_responses.ThinkingParam{
+		Type:    utils.Ptr(anthropic_responses.ThinkingTypeAdaptive),
+		Display: display,
+	}
+	switch effort {
+	case "low", "medium", "high", "xhigh":
+		return thinking, &anthropic_responses.OutputConfig{Effort: utils.Ptr(effort)}
+	}
+	// Same fallback as the Anthropic provider for an unrecognised effort.
+	return thinking, &anthropic_responses.OutputConfig{Effort: utils.Ptr("high")}
+}
+
+// ReturnsProgressUpdates reports whether the Converse request built from in
+// returns Claude's progress updates as text (see
+// anthropic_responses.Request.ReturnsProgressUpdates). Every reasoning block
+// with text in the response is then a progress update.
+func ReturnsProgressUpdates(in *responses.Request) bool {
+	thinking, _ := ClaudeThinkingConfig(in)
+	return thinking.ReturnsProgressUpdates()
+}
+
+// adaptiveThinkingModels are the Claude model-name fragments, as they appear in
+// Bedrock model and inference-profile IDs, that take adaptive thinking.
+var adaptiveThinkingModels = []string{
+	"claude-fable-",
+	"claude-mythos-",
+	"claude-opus-5",
+	"claude-sonnet-5",
+	"claude-haiku-5",
+	"claude-opus-4-8",
+	"claude-opus-4-7",
+	"claude-opus-4-6",
+	"claude-sonnet-4-6",
+}
+
+func isAdaptiveThinkingModel(model string) bool {
+	for _, m := range adaptiveThinkingModels {
+		if strings.Contains(model, m) {
+			return true
+		}
+	}
+	return false
 }
 
 // effortToBudgetTokens maps native reasoning effort levels to Bedrock budget_tokens.

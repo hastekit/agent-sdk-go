@@ -44,49 +44,7 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 	}
 
 	if in.Reasoning != nil {
-		if IsAdaptiveThinkingModel(in.Model) {
-			out.Thinking = &ThinkingParam{
-				Type: utils.Ptr("adaptive"),
-			}
-
-			if out.OutputConfig == nil {
-				out.OutputConfig = &OutputConfig{}
-			}
-
-			switch *in.Reasoning.Effort {
-			case "none":
-				out.Thinking.Type = utils.Ptr("disabled")
-			case "low":
-				out.OutputConfig.Effort = utils.Ptr("low")
-			case "medium":
-				out.OutputConfig.Effort = utils.Ptr("medium")
-			case "high":
-				out.OutputConfig.Effort = utils.Ptr("high")
-			case "xhigh":
-				out.OutputConfig.Effort = utils.Ptr("xhigh")
-			default:
-				out.OutputConfig.Effort = utils.Ptr("high")
-			}
-
-		} else {
-			out.Thinking = &ThinkingParam{
-				Type: utils.Ptr("enabled"),
-			}
-
-			// Budget tokens (derived from effort)
-			switch *in.Reasoning.Effort {
-			case "none":
-				out.Thinking.Type = utils.Ptr("disabled")
-			case "low":
-				out.Thinking.BudgetTokens = utils.Ptr(1024)
-			case "medium":
-				out.Thinking.BudgetTokens = utils.Ptr(3000)
-			case "high":
-				out.Thinking.BudgetTokens = utils.Ptr(6000)
-			case "xhigh":
-				out.Thinking.BudgetTokens = utils.Ptr(10000)
-			}
-		}
+		out.Thinking = nativeReasoningToThinking(in.Model, in.Reasoning, out)
 	}
 
 	if in.Text != nil {
@@ -128,6 +86,67 @@ func NativeRoleToRole(in constants.Role) Role {
 	}
 
 	return RoleAssistant
+}
+
+// nativeReasoningToThinking maps the native reasoning settings onto Claude's
+// thinking config, setting output_config.effort on out where the model takes it.
+func nativeReasoningToThinking(model string, reasoning *responses2.ReasoningParam, out *Request) *ThinkingParam {
+	effort := ""
+	if reasoning.Effort != nil {
+		effort = *reasoning.Effort
+	}
+
+	var thinking *ThinkingParam
+	if IsAdaptiveThinkingModel(model) {
+		thinking = &ThinkingParam{Type: utils.Ptr(ThinkingTypeAdaptive)}
+
+		switch effort {
+		case "":
+			// No effort asked for: keep the model's default.
+		case "none":
+			thinking.Type = utils.Ptr(ThinkingTypeDisabled)
+			if IsBetweenToolsThinkingModel(model) {
+				// Claude Sonnet 5.5 rejects "disabled"; "between_tools" is its
+				// thinking-off setting, and it returns progress updates.
+				thinking.Type = utils.Ptr(ThinkingTypeBetweenTools)
+			}
+		case "low", "medium", "high", "xhigh":
+			out.OutputConfig = &OutputConfig{Effort: utils.Ptr(effort)}
+		default:
+			out.OutputConfig = &OutputConfig{Effort: utils.Ptr("high")}
+		}
+	} else {
+		thinking = &ThinkingParam{Type: utils.Ptr(ThinkingTypeEnabled)}
+
+		// Budget tokens (derived from effort)
+		switch effort {
+		case "none":
+			thinking.Type = utils.Ptr(ThinkingTypeDisabled)
+		case "low":
+			thinking.BudgetTokens = utils.Ptr(1024)
+		case "medium":
+			thinking.BudgetTokens = utils.Ptr(3000)
+		case "high":
+			thinking.BudgetTokens = utils.Ptr(6000)
+		case "xhigh":
+			thinking.BudgetTokens = utils.Ptr(10000)
+		default:
+			thinking.BudgetTokens = reasoning.BudgetTokens
+		}
+	}
+
+	// display is valid only alongside "enabled" or "adaptive".
+	if t := *thinking.Type; t == ThinkingTypeEnabled || t == ThinkingTypeAdaptive {
+		thinking.Display = string(reasoning.Display)
+	}
+
+	return thinking
+}
+
+// IsBetweenToolsThinkingModel reports whether the model takes
+// `thinking: {type: "between_tools"}` (Claude Sonnet 5.5 only).
+func IsBetweenToolsThinkingModel(model string) bool {
+	return strings.Contains(model, "sonnet-5-5")
 }
 
 func NativeToolsToTools(nativeTools []responses2.ToolUnion) []ToolUnion {

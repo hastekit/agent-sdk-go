@@ -104,7 +104,7 @@ func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*re
 		return nil, err
 	}
 
-	return converseResponse.ToNativeResponse(inp.Model), nil
+	return converseResponse.ToNativeResponse(inp), nil
 }
 
 func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Request) (chan *responses2.ResponseChunk, error) {
@@ -170,6 +170,7 @@ func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Requ
 		fail := func(err error) { base.SendResponseChunk(ctx, out, responses2.NewStreamError(err)) }
 
 		converter := bedrock_responses.NewConverseStreamToNativeConverter(inp.Model)
+		converter.ProgressUpdates = bedrock_responses.ReturnsProgressUpdates(inp)
 
 		for {
 			msg, err := decodeEventStreamMessage(res.Body)

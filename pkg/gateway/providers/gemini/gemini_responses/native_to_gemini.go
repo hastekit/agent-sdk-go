@@ -65,19 +65,26 @@ func NativeReasoningParamToGeminiThinkingConfig(in *responses2.Request) *Thinkin
 		return nil
 	}
 
-	var effort string // "LOW" or "HIGH"
-	switch *in.Reasoning.Effort {
-	case "none", "minimal", "low", "medium":
-		effort = "LOW"
-	case "high", "xhigh":
-		effort = "HIGH"
-	}
-
-	return &ThinkingConfig{
+	// Reasoning.Display has no Gemini equivalent: Gemini writes no progress
+	// updates, and thought summaries stay on (includeThoughts) as before.
+	out := &ThinkingConfig{
 		IncludeThoughts: utils.Ptr(true),
 		ThinkingBudget:  in.Reasoning.BudgetTokens,
-		ThinkingLevel:   utils.Ptr(effort),
 	}
+
+	// Effort may be unset, e.g. when only Display is given for Claude.
+	if in.Reasoning.Effort != nil {
+		var effort string // "LOW" or "HIGH"
+		switch *in.Reasoning.Effort {
+		case "none", "minimal", "low", "medium":
+			effort = "LOW"
+		case "high", "xhigh":
+			effort = "HIGH"
+		}
+		out.ThinkingLevel = utils.Ptr(effort)
+	}
+
+	return out
 }
 
 func NativeRoleToRole(role constants.Role) Role {
