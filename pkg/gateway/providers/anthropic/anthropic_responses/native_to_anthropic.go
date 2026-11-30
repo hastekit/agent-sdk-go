@@ -104,12 +104,7 @@ func nativeReasoningToThinking(model string, reasoning *responses2.ReasoningPara
 		case "":
 			// No effort asked for: keep the model's default.
 		case "none":
-			thinking.Type = utils.Ptr(ThinkingTypeDisabled)
-			if IsBetweenToolsThinkingModel(model) {
-				// Claude Sonnet 5.5 rejects "disabled"; "between_tools" is its
-				// thinking-off setting, and it returns progress updates.
-				thinking.Type = utils.Ptr(ThinkingTypeBetweenTools)
-			}
+			thinking, out.OutputConfig = ThinkingOff(model)
 		case "low", "medium", "high", "xhigh":
 			out.OutputConfig = &OutputConfig{Effort: utils.Ptr(effort)}
 		default:
@@ -143,10 +138,57 @@ func nativeReasoningToThinking(model string, reasoning *responses2.ReasoningPara
 	return thinking
 }
 
+// nativeReasoningToContent turns a reasoning item back into the block Claude
+// returned: redacted_thinking for a redacted item (see
+// ReasoningMessage.IsRedacted), thinking with its text and signature otherwise.
+func nativeReasoningToContent(r *responses2.ReasoningMessage) ContentUnion {
+	if r.IsRedacted() {
+		return ContentUnion{OfRedactedThinking: &RedactedThinkingContent{Data: *r.EncryptedContent}}
+	}
+
+	thinking := ""
+	for _, s := range r.Summary {
+		thinking += s.Text
+	}
+	signature := ""
+	if r.EncryptedContent != nil {
+		signature = *r.EncryptedContent
+	}
+	return ContentUnion{OfThinking: &ThinkingContent{Thinking: thinking, Signature: signature}}
+}
+
 // IsBetweenToolsThinkingModel reports whether the model takes
 // `thinking: {type: "between_tools"}` (Claude Sonnet 5.5 only).
 func IsBetweenToolsThinkingModel(model string) bool {
 	return strings.Contains(model, "sonnet-5-5")
+}
+
+// IsThinkingAlwaysOnModel reports whether the model rejects
+// `thinking: {type: "disabled"}` with a 400: Claude Fable, Claude Mythos and
+// Claude Opus 5.5. Thinking can't be turned off on these; effort is the only
+// control.
+func IsThinkingAlwaysOnModel(model string) bool {
+	return strings.Contains(model, "claude-fable") ||
+		strings.Contains(model, "claude-mythos") ||
+		strings.Contains(model, "opus-5-5")
+}
+
+// ThinkingOff returns the thinking config and output config that come closest
+// to native effort "none" on a model with adaptive thinking:
+//   - Claude Sonnet 5.5: "between_tools", its thinking-off setting, which takes
+//     no other field and still returns progress updates.
+//   - Models that can't turn thinking off (IsThinkingAlwaysOnModel): adaptive
+//     thinking at the lowest effort.
+//   - Every other model: "disabled".
+func ThinkingOff(model string) (*ThinkingParam, *OutputConfig) {
+	switch {
+	case IsBetweenToolsThinkingModel(model):
+		return &ThinkingParam{Type: utils.Ptr(ThinkingTypeBetweenTools)}, nil
+	case IsThinkingAlwaysOnModel(model):
+		return &ThinkingParam{Type: utils.Ptr(ThinkingTypeAdaptive)}, &OutputConfig{Effort: utils.Ptr("low")}
+	default:
+		return &ThinkingParam{Type: utils.Ptr(ThinkingTypeDisabled)}, nil
+	}
 }
 
 func NativeToolsToTools(nativeTools []responses2.ToolUnion) []ToolUnion {
@@ -388,43 +430,12 @@ func NativeMessagesToMessage(in responses2.InputUnion) []MessageUnion {
 					continue
 				}
 
-				// Thinking
-				if nativeMessage.OfReasoning.Summary != nil {
-					thinking := ""
-					for _, nativeThinkingContent := range nativeMessage.OfReasoning.Summary {
-						thinking += nativeThinkingContent.Text
-					}
-
-					out = append(out, MessageUnion{
-						Role: RoleAssistant,
-						Content: ContentUnionParam{
-							OfList: Contents{
-								{
-									OfThinking: &ThinkingContent{
-										Thinking:  thinking,
-										Signature: *nativeMessage.OfReasoning.EncryptedContent,
-									},
-								},
-							},
-						},
-					})
-				}
-
-				// Redacted Thinking
-				if nativeMessage.OfReasoning.Summary == nil {
-					out = append(out, MessageUnion{
-						Role: RoleAssistant,
-						Content: ContentUnionParam{
-							OfList: Contents{
-								{
-									OfThinking: &ThinkingContent{
-										Signature: *nativeMessage.OfReasoning.EncryptedContent,
-									},
-								},
-							},
-						},
-					})
-				}
+				out = append(out, MessageUnion{
+					Role: RoleAssistant,
+					Content: ContentUnionParam{
+						OfList: Contents{nativeReasoningToContent(nativeMessage.OfReasoning)},
+					},
+				})
 			}
 
 			if nativeMessage.OfWebSearchCall != nil {
@@ -592,25 +603,7 @@ func NativeResponseToResponse(in *responses2.Response) *Response {
 		}
 
 		if nativeOutput.OfReasoning != nil {
-			summaryText := ""
-			for _, nativeSummaryContent := range nativeOutput.OfReasoning.Summary {
-				summaryText += nativeSummaryContent.Text
-			}
-
-			if summaryText != "" {
-				contents = append(contents, ContentUnion{
-					OfThinking: &ThinkingContent{
-						Thinking:  summaryText,
-						Signature: *nativeOutput.OfReasoning.EncryptedContent,
-					},
-				})
-			} else {
-				contents = append(contents, ContentUnion{
-					OfThinking: &ThinkingContent{
-						Signature: *nativeOutput.OfReasoning.EncryptedContent,
-					},
-				})
-			}
+			contents = append(contents, nativeReasoningToContent(nativeOutput.OfReasoning))
 		}
 
 		if nativeOutput.OfWebSearchCall != nil {
@@ -894,6 +887,24 @@ func (c *NativeResponseChunkToResponseChunkConverter) handleCodeInterpreterCallC
 
 // handleOutputItemDone emits content_block_stop
 func (c *NativeResponseChunkToResponseChunkConverter) handleOutputItemDone(item *responses2.ChunkOutputItem[constants.ChunkTypeOutputItemDone]) []ResponseChunk {
+	// A redacted reasoning item streams no summary events, so no block was
+	// started for it; send the whole redacted_thinking block now.
+	if item.Item.Type == "reasoning" && item.Item.Summary == nil &&
+		item.Item.EncryptedContent != nil && *item.Item.EncryptedContent != "" {
+		return []ResponseChunk{
+			{
+				OfContentBlockStart: &ChunkContentBlock[ChunkTypeContentBlockStart]{
+					Type:  ChunkTypeContentBlockStart("content_block_start"),
+					Index: c.outputIndex,
+					ContentBlock: &ContentUnion{
+						OfRedactedThinking: &RedactedThinkingContent{Data: *item.Item.EncryptedContent},
+					},
+				},
+			},
+			c.buildContentBlockStop(item.OutputIndex),
+		}
+	}
+
 	if item.Item.Type == "web_search_call" {
 		chunks := []ResponseChunk{}
 		if item.Item.Action.OfSearch != nil {

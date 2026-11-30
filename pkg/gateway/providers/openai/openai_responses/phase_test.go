@@ -91,3 +91,26 @@ func TestNativeRequestToRequest_DropsDisplay(t *testing.T) {
 	assert.Contains(t, string(body), `"summary":"auto"`)
 	assert.Equal(t, responses.ReasoningDisplayUpdates, in.Reasoning.Display, "the caller's request is not modified")
 }
+
+func TestNativeRequestToRequest_DropsGeminiThoughtSignatures(t *testing.T) {
+	// A conversation that moves from Gemini to OpenAI carries Gemini's
+	// signatures, which OpenAI would reject as unknown parameters.
+	in := &responses.Request{
+		Model: "gpt-5.5",
+		Input: responses.InputUnion{OfInputMessageList: responses.InputMessageList{
+			{OfOutputMessage: &responses.OutputMessage{
+				ID: "msg_1", Role: "assistant", ThoughtSignature: utils.Ptr("sig-text"),
+				Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "Hi."}}},
+			}},
+			{OfFunctionCall: &responses.FunctionCallMessage{
+				CallID: "c1", Name: "get_order", Arguments: "{}", ThoughtSignature: utils.Ptr("sig-call"),
+			}},
+		}},
+	}
+
+	body, err := sonic.Marshal(NativeRequestToRequest(in))
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), "thought_signature")
+	assert.Equal(t, "sig-text", *in.Input.OfInputMessageList[0].OfOutputMessage.ThoughtSignature,
+		"the caller's history is not modified")
+}

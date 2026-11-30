@@ -645,6 +645,10 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockStart(bl
 	case content.OfThinking != nil:
 		c.currentOutputID = responses2.NewOutputItemReasoningID()
 		return c.handleThinkingBlockStart(content.OfThinking)
+	case content.OfRedactedThinking != nil:
+		// Arrives whole in content_block_start, with no deltas.
+		c.currentOutputID = responses2.NewOutputItemReasoningID()
+		return []*responses2.ResponseChunk{c.buildOutputItemRedactedReasoning(content.OfRedactedThinking.Data, false)}
 	case content.OfServerToolUse != nil:
 		c.currentOutputID = content.OfServerToolUse.Id
 		return c.handleServerToolUseBlockStart(content.OfServerToolUse)
@@ -782,6 +786,8 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockStop() [
 		result = c.completeToolUseBlock(content.OfToolUse)
 	case content.OfThinking != nil:
 		result = c.completeThinkingBlock()
+	case content.OfRedactedThinking != nil:
+		result = c.completeRedactedThinkingBlock(content.OfRedactedThinking.Data)
 	case content.OfServerToolUse != nil:
 		return c.completeServerToolUseBlock(content.OfServerToolUse)
 	case content.OfWebSearchResult != nil:
@@ -861,6 +867,52 @@ func (c *ResponseChunkToNativeResponseChunkConverter) completeThinkingBlock() []
 		c.buildReasoningSummaryTextDone(text),
 		c.buildReasoningSummaryPartDone(text),
 		c.buildOutputItemDoneReasoning(text, sig, phase),
+	}
+}
+
+// completeRedactedThinkingBlock stores a redacted_thinking block as a reasoning
+// item with encrypted content and no summary (ReasoningMessage.IsRedacted), so
+// it goes back to Claude as redacted_thinking.
+func (c *ResponseChunkToNativeResponseChunkConverter) completeRedactedThinkingBlock(data string) []*responses2.ResponseChunk {
+	c.completedOutputs = append(c.completedOutputs, responses2.OutputMessageUnion{
+		OfReasoning: &responses2.ReasoningMessage{
+			ID:               c.currentOutputID,
+			EncryptedContent: utils.Ptr(data),
+		},
+	})
+
+	return []*responses2.ResponseChunk{c.buildOutputItemRedactedReasoning(data, true)}
+}
+
+// buildOutputItemRedactedReasoning builds output_item.added (done=false) or
+// output_item.done (done=true) for a redacted reasoning item. Summary stays
+// nil: that is what marks the item as redacted.
+func (c *ResponseChunkToNativeResponseChunkConverter) buildOutputItemRedactedReasoning(data string, done bool) *responses2.ResponseChunk {
+	item := responses2.ChunkOutputItemData{
+		Type:             "reasoning",
+		Id:               c.currentOutputID,
+		Status:           "in_progress",
+		EncryptedContent: utils.Ptr(data),
+	}
+	if !done {
+		return &responses2.ResponseChunk{
+			OfOutputItemAdded: &responses2.ChunkOutputItem[constants.ChunkTypeOutputItemAdded]{
+				Type:           constants.ChunkTypeOutputItemAdded(""),
+				SequenceNumber: c.nextSeqNum(),
+				OutputIndex:    c.outputIndex,
+				Item:           item,
+			},
+		}
+	}
+
+	item.Status = "completed"
+	return &responses2.ResponseChunk{
+		OfOutputItemDone: &responses2.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
+			Type:           constants.ChunkTypeOutputItemDone(""),
+			SequenceNumber: c.nextSeqNum(),
+			OutputIndex:    c.outputIndex,
+			Item:           item,
+		},
 	}
 }
 

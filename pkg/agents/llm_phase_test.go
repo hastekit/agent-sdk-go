@@ -26,8 +26,9 @@ func TestReadStreamKeepsPhaseFromOutputItemDone(t *testing.T) {
 	stream <- &responses.ResponseChunk{OfOutputItemDone: &responses.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
 		Item: responses.ChunkOutputItemData{
 			Type: "message", Id: "msg_1", Status: "completed", Role: constants.RoleAssistant,
-			Content: &responses.ChunkOutputItemContent{{OfOutputText: &responses.OutputTextContent{Text: "Checking the token refresh."}}},
-			Phase:   responses.PhaseCommentary,
+			Content:          &responses.ChunkOutputItemContent{{OfOutputText: &responses.OutputTextContent{Text: "Checking the token refresh."}}},
+			Phase:            responses.PhaseCommentary,
+			ThoughtSignature: utils.Ptr("sig-text"),
 		},
 	}}
 	stream <- completedChunk()
@@ -38,4 +39,7 @@ func TestReadStreamKeepsPhaseFromOutputItemDone(t *testing.T) {
 	require.Len(t, got.Output, 2)
 	require.True(t, got.Output[0].IsProgressUpdate())
 	require.True(t, got.Output[1].IsProgressUpdate())
+	// Gemini's text-part signature also has to survive, to be sent back.
+	require.NotNil(t, got.Output[1].OfOutputMessage.ThoughtSignature)
+	require.Equal(t, "sig-text", *got.Output[1].OfOutputMessage.ThoughtSignature)
 }
