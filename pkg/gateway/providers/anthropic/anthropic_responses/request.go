@@ -29,8 +29,70 @@ type OutputConfig struct {
 }
 
 type ThinkingParam struct {
-	Type         *string `json:"type"` // "enabled" or "disabled" or "adaptive"
+	Type         *string `json:"type"` // "enabled", "disabled", "adaptive" or "between_tools" (Claude Sonnet 5.5 only)
 	BudgetTokens *int    `json:"budget_tokens,omitempty"`
+	// Display is "summarized", "omitted" or "updates" (beta, needs
+	// BetaThinkingDisplayUpdates). Only valid with "enabled" or "adaptive".
+	Display string `json:"display,omitempty"`
+}
+
+const (
+	ThinkingTypeEnabled      = "enabled"
+	ThinkingTypeDisabled     = "disabled"
+	ThinkingTypeAdaptive     = "adaptive"
+	ThinkingTypeBetweenTools = "between_tools"
+
+	ThinkingDisplaySummarized = "summarized"
+	ThinkingDisplayOmitted    = "omitted"
+	ThinkingDisplayUpdates    = "updates"
+
+	// BetaThinkingDisplayUpdates is the anthropic-beta value that
+	// `thinking.display: "updates"` requires; without it the API rejects the
+	// value as unknown.
+	BetaThinkingDisplayUpdates = "thinking-display-updates-2026-08-18"
+)
+
+// ReturnsProgressUpdates reports whether the response to this request carries
+// Claude's progress updates as text while its reasoning stays hidden. That
+// holds under `display: "updates"` and under `type: "between_tools"`; in both,
+// every thinking block with non-empty text is a progress update. Under
+// "summarized" progress updates also carry text but can't be told apart from
+// reasoning summaries, so they are not reported.
+func (in *Request) ReturnsProgressUpdates() bool {
+	if in == nil {
+		return false
+	}
+	return in.Thinking.ReturnsProgressUpdates()
+}
+
+// ReturnsProgressUpdates is Request.ReturnsProgressUpdates for a thinking
+// config on its own, e.g. one sent through Bedrock. It is false for nil.
+func (t *ThinkingParam) ReturnsProgressUpdates() bool {
+	if t == nil {
+		return false
+	}
+	if t.Type != nil && *t.Type == ThinkingTypeBetweenTools {
+		return true
+	}
+	return t.Display == ThinkingDisplayUpdates
+}
+
+// BetaHeaders returns the anthropic-beta values this request needs.
+func (in *Request) BetaHeaders() []string {
+	var betas []string
+	if in.OutputFormat != nil {
+		betas = append(betas, "structured-outputs-2025-11-13")
+	}
+	for _, t := range in.Tools {
+		if t.OfCodeExecutionTool != nil {
+			betas = append(betas, "code-execution-2025-08-25")
+			break
+		}
+	}
+	if in.Thinking != nil && in.Thinking.Display == ThinkingDisplayUpdates {
+		betas = append(betas, BetaThinkingDisplayUpdates)
+	}
+	return betas
 }
 
 type ExtraFields struct {

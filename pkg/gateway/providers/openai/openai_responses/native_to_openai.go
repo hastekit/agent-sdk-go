@@ -10,6 +10,9 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 	}
 
 	req.ExtraFields = nil
+	// OpenAI has no reasoning.display and rejects unknown fields. Its progress
+	// updates arrive on their own as phase="commentary" messages.
+	req.Reasoning = in.Reasoning.WithoutDisplay()
 
 	return req
 }

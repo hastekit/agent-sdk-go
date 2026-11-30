@@ -74,6 +74,18 @@ func (in *Request) ToNativeRequest() *responses2.Request {
 				}
 			}
 		}
+
+		if in.Thinking.Type != nil && *in.Thinking.Type == ThinkingTypeBetweenTools {
+			// Thinking off on Claude Sonnet 5.5, which still returns progress
+			// updates. NativeRequestToRequest maps "none" back to it there.
+			out.Reasoning = &responses2.ReasoningParam{
+				Effort: utils.Ptr("none"),
+			}
+		}
+
+		if out.Reasoning != nil && in.Thinking.Display != "" {
+			out.Reasoning.Display = responses2.ReasoningDisplay(in.Thinking.Display)
+		}
 	}
 
 	if in.OutputFormat != nil {
@@ -375,7 +387,20 @@ func (msg *MessageUnion) ToNativeMessage() responses2.InputMessageUnion {
 	}
 }
 
-func (in *Response) ToNativeResponse() *responses2.Response {
+// ProgressUpdatePhase returns the phase of a thinking block with the given
+// text. When the request returns progress updates (see
+// Request.ReturnsProgressUpdates), every thinking block with text is one.
+func ProgressUpdatePhase(thinking string, progressUpdates bool) responses2.Phase {
+	if progressUpdates && thinking != "" {
+		return responses2.PhaseCommentary
+	}
+	return ""
+}
+
+// ToNativeResponse converts a Messages API response. req is the request it
+// answers; it tells which thinking blocks are progress updates, and may be nil.
+func (in *Response) ToNativeResponse(req *Request) *responses2.Response {
+	progressUpdates := req.ReturnsProgressUpdates()
 	output := []responses2.OutputMessageUnion{}
 
 	var previousWebSearchCall *ServerToolUseContent
@@ -420,6 +445,7 @@ func (in *Response) ToNativeResponse() *responses2.Response {
 						{Text: content.OfThinking.Thinking},
 					},
 					EncryptedContent: utils.Ptr(content.OfThinking.Signature),
+					Phase:            ProgressUpdatePhase(content.OfThinking.Thinking, progressUpdates),
 				},
 			})
 		}
@@ -531,6 +557,12 @@ type ResponseChunkToNativeResponseChunkConverter struct {
 	messageDelta *ChunkMessage[ChunkTypeMessageDelta]
 	// Current content block being processed
 	currentBlock *ChunkContentBlock[ChunkTypeContentBlockStart]
+
+	// ProgressUpdates is set when the request returns Claude's progress
+	// updates (Request.ReturnsProgressUpdates): each thinking block that
+	// streams text is then a progress update, and its output_item.done and
+	// final output carry Phase = PhaseCommentary.
+	ProgressUpdates bool
 
 	// Tracking
 	sequenceNumber   int
@@ -813,6 +845,7 @@ func (c *ResponseChunkToNativeResponseChunkConverter) completeToolUseBlock(toolU
 func (c *ResponseChunkToNativeResponseChunkConverter) completeThinkingBlock() []*responses2.ResponseChunk {
 	text := c.accumulatedDelta
 	sig := c.accumulatedSig
+	phase := ProgressUpdatePhase(text, c.ProgressUpdates)
 
 	// Store for final response
 	c.completedOutputs = append(c.completedOutputs, responses2.OutputMessageUnion{
@@ -820,13 +853,14 @@ func (c *ResponseChunkToNativeResponseChunkConverter) completeThinkingBlock() []
 			ID:               c.currentOutputID,
 			Summary:          []responses2.SummaryTextContent{{Text: text}},
 			EncryptedContent: utils.Ptr(sig),
+			Phase:            phase,
 		},
 	})
 
 	return []*responses2.ResponseChunk{
 		c.buildReasoningSummaryTextDone(text),
 		c.buildReasoningSummaryPartDone(text),
-		c.buildOutputItemDoneReasoning(text, sig),
+		c.buildOutputItemDoneReasoning(text, sig, phase),
 	}
 }
 
@@ -1312,7 +1346,7 @@ func (c *ResponseChunkToNativeResponseChunkConverter) buildReasoningSummaryPartD
 	}
 }
 
-func (c *ResponseChunkToNativeResponseChunkConverter) buildOutputItemDoneReasoning(text, sig string) *responses2.ResponseChunk {
+func (c *ResponseChunkToNativeResponseChunkConverter) buildOutputItemDoneReasoning(text, sig string, phase responses2.Phase) *responses2.ResponseChunk {
 	return &responses2.ResponseChunk{
 		OfOutputItemDone: &responses2.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
 			Type:           constants.ChunkTypeOutputItemDone(""),
@@ -1324,6 +1358,7 @@ func (c *ResponseChunkToNativeResponseChunkConverter) buildOutputItemDoneReasoni
 				Status:           "completed",
 				EncryptedContent: utils.Ptr(sig),
 				Summary:          &[]responses2.SummaryTextContent{{Text: text}},
+				Phase:            phase,
 			},
 		},
 	}

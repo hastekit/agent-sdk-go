@@ -12,8 +12,10 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 		},
 	}
 
-	// Grok doesn't support reasoning effort except for older models like grok-3
+	// Grok doesn't support reasoning effort except for older models like grok-3,
+	// nor reasoning.display. Work on a copy so the caller's request is untouched.
 	if in.Reasoning != nil {
+		r.Reasoning = in.Reasoning.WithoutDisplay()
 		r.Reasoning.Effort = nil
 	}
 

@@ -63,6 +63,11 @@ type ReasoningParam struct {
 	Summary      *string `json:"summary"` // "auto", "concise", "detailed"
 	Effort       *string `json:"effort"`  // "none", "low", "medium", "high", "xhigh"
 	BudgetTokens *int    `json:",omitempty"`
+
+	// Display selects which reasoning text comes back. Only the Anthropic
+	// provider reads it today (as `thinking.display`); others ignore it, and
+	// it is never sent to OpenAI.
+	Display ReasoningDisplay `json:"display,omitempty"`
 }
 
 type InputUnion struct {
@@ -282,6 +287,8 @@ type EasyMessage struct {
 	ID      string                       `json:"id,omitempty"`
 	Role    constants.Role               `json:"role,omitempty"`
 	Content EasyInputContentUnion        `json:"content"`
+	// Phase labels an assistant message (OpenAI); see OutputMessage.Phase.
+	Phase Phase `json:"phase,omitempty"`
 }
 
 type InputMessage struct {
@@ -342,6 +349,10 @@ type ReasoningMessage struct {
 	ID               string                         `json:"id,omitempty"`
 	Summary          []SummaryTextContent           `json:"summary"`
 	EncryptedContent *string                        `json:"encrypted_content,omitempty"`
+	// Phase is PhaseCommentary when this reasoning item is a progress update
+	// the model wrote between tool calls (Claude, see ReasoningDisplayUpdates),
+	// and empty for ordinary reasoning.
+	Phase Phase `json:"phase,omitempty"`
 }
 
 type ImageGenerationCallMessage struct {
