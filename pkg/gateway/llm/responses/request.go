@@ -292,6 +292,9 @@ type EasyMessage struct {
 	// ThoughtSignature is Gemini's signature for an assistant message; see
 	// OutputMessage.ThoughtSignature.
 	ThoughtSignature *string `json:"thought_signature,omitempty"`
+	// ThinkingSignature is Claude's signature for a progress update; see
+	// OutputMessage.ThinkingSignature.
+	ThinkingSignature *string `json:"thinking_signature,omitempty"`
 }
 
 type InputMessage struct {
@@ -352,10 +355,6 @@ type ReasoningMessage struct {
 	ID               string                         `json:"id,omitempty"`
 	Summary          []SummaryTextContent           `json:"summary"`
 	EncryptedContent *string                        `json:"encrypted_content,omitempty"`
-	// Phase is PhaseCommentary when this reasoning item is a progress update
-	// the model wrote between tool calls (Claude, see ReasoningDisplayUpdates),
-	// and empty for ordinary reasoning.
-	Phase Phase `json:"phase,omitempty"`
 }
 
 // IsRedacted reports whether the item is a redacted reasoning block: encrypted

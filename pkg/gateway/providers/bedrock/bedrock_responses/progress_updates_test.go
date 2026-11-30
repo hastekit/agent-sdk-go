@@ -145,28 +145,32 @@ func TestNativeRequestToConverseRequest_ExtraFieldsOverrideBetas(t *testing.T) {
 	assert.IsType(t, &anthropic_responses.ThinkingParam{}, out.AdditionalModelRequestFields["thinking"])
 }
 
-func TestConverseToNativeResponse_MarksProgressUpdates(t *testing.T) {
+func TestConverseToNativeResponse_ProgressUpdateIsCommentaryMessage(t *testing.T) {
 	var resp ConverseResponse
 	require.NoError(t, sonic.Unmarshal([]byte(converseProgressUpdatesJSON), &resp))
 
 	out := resp.ToNativeResponse(bedrockRequest("anthropic.claude-opus-5-5", "high", responses.ReasoningDisplayUpdates))
 
 	require.Len(t, out.Output, 3)
-	assert.False(t, out.Output[0].IsProgressUpdate())
+	require.NotNil(t, out.Output[0].OfReasoning)
 	assert.Equal(t, "EqMBCkYICxIM-reasoning", *out.Output[0].OfReasoning.EncryptedContent)
-	assert.True(t, out.Output[1].IsProgressUpdate())
-	assert.Equal(t, updateText, out.Output[1].OfReasoning.Summary[0].Text)
-	assert.Equal(t, "Es8CCkYICxIM-update", *out.Output[1].OfReasoning.EncryptedContent)
+
+	require.True(t, out.Output[1].IsProgressUpdate())
+	update := out.Output[1].OfOutputMessage
+	assert.Equal(t, updateText, (*update.Content)[0].OfOutputText.Text)
+	require.NotNil(t, update.ThinkingSignature)
+	assert.Equal(t, "Es8CCkYICxIM-update", *update.ThinkingSignature)
 	require.NotNil(t, out.Output[2].OfFunctionCall)
 
 	// Without "updates" a block with text may be a reasoning summary.
 	plain := resp.ToNativeResponse(bedrockRequest("anthropic.claude-opus-5-5", "high", responses.ReasoningDisplaySummarized))
+	assert.NotNil(t, plain.Output[1].OfReasoning)
 	for _, item := range plain.Output {
 		assert.False(t, item.IsProgressUpdate())
 	}
 }
 
-func TestConverseStream_MarksProgressUpdates(t *testing.T) {
+func TestConverseStream_ProgressUpdateIsCommentaryMessage(t *testing.T) {
 	events := []struct{ typ, payload string }{
 		{"messageStart", `{"role":"assistant"}`},
 		{"contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"signature":"EqMBCkYICxIM-reasoning"}}}`},
@@ -184,30 +188,41 @@ func TestConverseStream_MarksProgressUpdates(t *testing.T) {
 	converter := NewConverseStreamToNativeConverter("anthropic.claude-opus-5-5")
 	converter.ProgressUpdates = true
 
-	var done []responses.ChunkOutputItemData
+	var added, done []responses.ChunkOutputItemData
+	var textDeltas []string
 	var completed []responses.OutputMessageUnion
 	for _, e := range events {
 		event, err := UnmarshalEventPayload(e.typ, []byte(e.payload))
 		require.NoError(t, err)
 		for _, chunk := range converter.ConvertEvent(event) {
-			if chunk.OfOutputItemDone != nil {
+			switch {
+			case chunk.OfOutputItemAdded != nil:
+				added = append(added, chunk.OfOutputItemAdded.Item)
+			case chunk.OfOutputItemDone != nil:
 				done = append(done, chunk.OfOutputItemDone.Item)
-			}
-			if chunk.OfResponseCompleted != nil {
+			case chunk.OfOutputTextDelta != nil:
+				textDeltas = append(textDeltas, chunk.OfOutputTextDelta.Delta)
+			case chunk.OfResponseCompleted != nil:
 				completed = chunk.OfResponseCompleted.Response.Output
 			}
 		}
 	}
 
+	require.Len(t, added, 3)
+	assert.Equal(t, "reasoning", added[0].Type)
+	assert.True(t, added[1].IsProgressUpdate())
+	assert.Equal(t, []string{updateText}, textDeltas)
+
 	require.Len(t, done, 3)
-	assert.False(t, done[0].IsProgressUpdate())
+	assert.Equal(t, "reasoning", done[0].Type)
+	assert.Equal(t, "EqMBCkYICxIM-reasoning", *done[0].EncryptedContent)
 	assert.True(t, done[1].IsProgressUpdate())
-	assert.Equal(t, "Es8CCkYICxIM-update", *done[1].EncryptedContent)
+	assert.Equal(t, "Es8CCkYICxIM-update", *done[1].ThinkingSignature)
 
 	require.Len(t, completed, 3)
-	assert.False(t, completed[0].IsProgressUpdate())
-	assert.True(t, completed[1].IsProgressUpdate())
 	assert.Equal(t, "EqMBCkYICxIM-reasoning", *completed[0].OfReasoning.EncryptedContent)
+	assert.True(t, completed[1].IsProgressUpdate())
+	assert.Equal(t, "Es8CCkYICxIM-update", *completed[1].OfOutputMessage.ThinkingSignature)
 }
 
 func TestProgressUpdates_RoundTripToConverse(t *testing.T) {
@@ -222,14 +237,40 @@ func TestProgressUpdates_RoundTripToConverse(t *testing.T) {
 		history = append(history, in)
 	}
 
-	msgs := nativeInputToConverseMessages(responses.InputUnion{OfInputMessageList: history})
+	check := func(t *testing.T, history responses.InputMessageList) {
+		msgs := nativeInputToConverseMessages(responses.InputUnion{OfInputMessageList: history})
 
-	// Merged into one assistant turn, each block in order with its signature.
-	require.Len(t, msgs, 1)
-	assert.Equal(t, "assistant", msgs[0].Role)
-	require.Len(t, msgs[0].Content, 3)
-	assert.Equal(t, &ReasoningText{Text: "", Signature: "EqMBCkYICxIM-reasoning"}, msgs[0].Content[0].ReasoningContent.ReasoningText)
-	assert.Equal(t, &ReasoningText{Text: updateText, Signature: "Es8CCkYICxIM-update"}, msgs[0].Content[1].ReasoningContent.ReasoningText)
-	require.NotNil(t, msgs[0].Content[2].ToolUse)
-	assert.Equal(t, "tooluse_01", msgs[0].Content[2].ToolUse.ToolUseId)
+		// Merged into one assistant turn, each block in order with its
+		// signature; the commentary message is a reasoning block again.
+		require.Len(t, msgs, 1)
+		assert.Equal(t, "assistant", msgs[0].Role)
+		require.Len(t, msgs[0].Content, 3)
+		assert.Equal(t, &ReasoningText{Text: "", Signature: "EqMBCkYICxIM-reasoning"}, msgs[0].Content[0].ReasoningContent.ReasoningText)
+		require.NotNil(t, msgs[0].Content[1].ReasoningContent)
+		assert.Equal(t, &ReasoningText{Text: updateText, Signature: "Es8CCkYICxIM-update"}, msgs[0].Content[1].ReasoningContent.ReasoningText)
+		require.NotNil(t, msgs[0].Content[2].ToolUse)
+		assert.Equal(t, "tooluse_01", msgs[0].Content[2].ToolUse.ToolUseId)
+	}
+
+	t.Run("in memory", func(t *testing.T) { check(t, history) })
+
+	t.Run("after a JSON round trip", func(t *testing.T) {
+		buf, err := sonic.Marshal(history)
+		require.NoError(t, err)
+		var reloaded responses.InputMessageList
+		require.NoError(t, sonic.Unmarshal(buf, &reloaded))
+		check(t, reloaded)
+	})
+
+	t.Run("OpenAI commentary stays text", func(t *testing.T) {
+		msgs := nativeInputToConverseMessages(responses.InputUnion{OfInputMessageList: responses.InputMessageList{
+			{OfOutputMessage: &responses.OutputMessage{
+				Role: "assistant", Phase: responses.PhaseCommentary,
+				Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "Checking auth.py."}}},
+			}},
+		}})
+		require.Len(t, msgs, 1)
+		require.NotNil(t, msgs[0].Content[0].Text)
+		assert.Equal(t, "Checking auth.py.", *msgs[0].Content[0].Text)
+	})
 }

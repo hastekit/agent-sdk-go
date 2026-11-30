@@ -108,8 +108,9 @@ func (a *Accumulator) readStream(ctx context.Context, stream chan *responses.Res
 								Content: &responses.OutputContent{
 									{OfOutputText: content.OfOutputText},
 								},
-								Phase:            chunk.OfOutputItemDone.Item.Phase,
-								ThoughtSignature: chunk.OfOutputItemDone.Item.ThoughtSignature,
+								Phase:             chunk.OfOutputItemDone.Item.Phase,
+								ThoughtSignature:  chunk.OfOutputItemDone.Item.ThoughtSignature,
+								ThinkingSignature: chunk.OfOutputItemDone.Item.ThinkingSignature,
 							},
 						})
 					}
@@ -155,7 +156,6 @@ func (a *Accumulator) readStream(ctx context.Context, stream chan *responses.Res
 						ID:               chunk.OfOutputItemDone.Item.Id,
 						Summary:          summary,
 						EncryptedContent: encryptedContent,
-						Phase:            chunk.OfOutputItemDone.Item.Phase,
 					},
 				})
 			}

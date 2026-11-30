@@ -14,8 +14,9 @@ const (
 	// encrypted content still carries the reasoning for later turns.
 	ReasoningDisplayOmitted ReasoningDisplay = "omitted"
 	// ReasoningDisplayUpdates hides the reasoning, as Omitted does, but returns
-	// the short progress updates the model writes between tool calls as text.
-	// Those items come back with Phase set to PhaseCommentary.
+	// the short progress updates the model writes between tool calls. Each one
+	// comes back as an assistant message with Phase PhaseCommentary, the way
+	// OpenAI returns its own, carrying Claude's signature in ThinkingSignature.
 	ReasoningDisplayUpdates ReasoningDisplay = "updates"
 )
 
@@ -31,30 +32,27 @@ func (p *ReasoningParam) WithoutDisplay() *ReasoningParam {
 	return &c
 }
 
-// ForOpenAI returns the list with the fields OpenAI's Responses API doesn't
-// define removed, for providers that use that wire format and reject unknown
-// fields (OpenAI, xAI):
-//   - Gemini's thought signatures on assistant messages and function calls;
-//   - Phase on reasoning items. OpenAI defines phase only on messages, so a
-//     message keeps its phase.
+// ForOpenAI returns the list with the provider signatures OpenAI's Responses
+// API doesn't define removed from assistant messages and function calls, for
+// providers that use that wire format and reject unknown fields (OpenAI, xAI):
+// Gemini's thought signatures and Claude's thinking signatures. Messages keep
+// their phase, which OpenAI defines.
 //
-// Items that carry none of these are shared, not copied, and l itself is never
+// Items that carry neither are shared, not copied, and l itself is never
 // modified.
 func (l InputMessageList) ForOpenAI() InputMessageList {
 	var out InputMessageList
 	for i, item := range l {
 		switch {
-		case item.OfReasoning != nil && item.OfReasoning.Phase != "":
-			m := *item.OfReasoning
-			m.Phase = ""
-			item.OfReasoning = &m
-		case item.OfOutputMessage != nil && item.OfOutputMessage.ThoughtSignature != nil:
+		case item.OfOutputMessage != nil &&
+			(item.OfOutputMessage.ThoughtSignature != nil || item.OfOutputMessage.ThinkingSignature != nil):
 			m := *item.OfOutputMessage
-			m.ThoughtSignature = nil
+			m.ThoughtSignature, m.ThinkingSignature = nil, nil
 			item.OfOutputMessage = &m
-		case item.OfEasyInput != nil && item.OfEasyInput.ThoughtSignature != nil:
+		case item.OfEasyInput != nil &&
+			(item.OfEasyInput.ThoughtSignature != nil || item.OfEasyInput.ThinkingSignature != nil):
 			m := *item.OfEasyInput
-			m.ThoughtSignature = nil
+			m.ThoughtSignature, m.ThinkingSignature = nil, nil
 			item.OfEasyInput = &m
 		case item.OfFunctionCall != nil && item.OfFunctionCall.ThoughtSignature != nil:
 			m := *item.OfFunctionCall
@@ -77,44 +75,33 @@ func (l InputMessageList) ForOpenAI() InputMessageList {
 	return out
 }
 
-// Phase labels the part an assistant output item plays in a turn. The values
-// are the ones OpenAI's Responses API uses for the `phase` field of assistant
-// messages.
+// Phase labels the part an assistant message plays in a turn, as the `phase`
+// field of OpenAI's Responses API does, with the same values.
 //
-// Two item types carry it:
-//   - OutputMessage: set by OpenAI, and sent back unchanged on later turns.
-//   - ReasoningMessage: set by the SDK on a Claude progress update, which
-//     Claude returns as a thinking block (see ReasoningDisplayUpdates). The
-//     field is not sent back to Anthropic; the thinking block is.
-//
-// An empty Phase means the provider gave no label.
+// OpenAI sets it on its own messages. The SDK also sets it on Claude progress
+// updates (see ReasoningDisplayUpdates), which it turns into commentary
+// messages. Keep it when a message is sent back on later turns. An empty Phase
+// means the provider gave no label.
 type Phase string
 
 const (
 	// PhaseCommentary marks a short note written for the person watching the
 	// agent between tool calls (what the model found, what it does next),
-	// rather than private reasoning or the final answer.
+	// rather than the final answer.
 	PhaseCommentary Phase = "commentary"
 	// PhaseFinalAnswer marks the turn's final answer.
 	PhaseFinalAnswer Phase = "final_answer"
 )
 
 // IsProgressUpdate reports whether the item is a progress update the model
-// wrote between tool calls: a commentary-phase assistant message (OpenAI) or a
-// commentary-phase reasoning item (Claude).
+// wrote between tool calls: an assistant message with Phase PhaseCommentary,
+// from OpenAI or from Claude.
 func (u *OutputMessageUnion) IsProgressUpdate() bool {
-	switch {
-	case u.OfOutputMessage != nil:
-		return u.OfOutputMessage.Phase == PhaseCommentary
-	case u.OfReasoning != nil:
-		return u.OfReasoning.Phase == PhaseCommentary
-	}
-	return false
+	return u.OfOutputMessage != nil && u.OfOutputMessage.Phase == PhaseCommentary
 }
 
 // IsProgressUpdate reports whether the streamed item is a progress update; see
-// OutputMessageUnion.IsProgressUpdate. Claude progress updates are known only
-// once the item is done, so this is reliable on response.output_item.done.
+// OutputMessageUnion.IsProgressUpdate.
 func (d *ChunkOutputItemData) IsProgressUpdate() bool {
-	return (d.Type == "message" || d.Type == "reasoning") && d.Phase == PhaseCommentary
+	return d.Type == "message" && d.Phase == PhaseCommentary
 }

@@ -642,18 +642,16 @@ func (t *Translator) handleOutputItemDone(item responses.ChunkOutputItemData) []
 	return out
 }
 
-// progressUpdateEvent returns the hastekit.progress_update event for an item
+// progressUpdateEvent returns the hastekit.progress_update event for a message
 // that is a progress update (ChunkOutputItemData.IsProgressUpdate) with text,
-// or nil.
+// or nil. The text has already streamed as a text message; the event marks it
+// as a status line rather than part of the answer.
 func progressUpdateEvent(item responses.ChunkOutputItemData) Event {
 	if !item.IsProgressUpdate() {
 		return nil
 	}
 
 	text := ""
-	if item.Summary != nil {
-		text = reasoningSummaryText(*item.Summary)
-	}
 	if item.Content != nil {
 		for _, c := range *item.Content {
 			if c.OfOutputText != nil {

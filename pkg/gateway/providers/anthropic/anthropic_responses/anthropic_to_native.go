@@ -387,14 +387,28 @@ func (msg *MessageUnion) ToNativeMessage() responses2.InputMessageUnion {
 	}
 }
 
-// ProgressUpdatePhase returns the phase of a thinking block with the given
-// text. When the request returns progress updates (see
-// Request.ReturnsProgressUpdates), every thinking block with text is one.
-func ProgressUpdatePhase(thinking string, progressUpdates bool) responses2.Phase {
-	if progressUpdates && thinking != "" {
-		return responses2.PhaseCommentary
+// IsProgressUpdateBlock reports whether a thinking block with this text is a
+// progress update. When the request returns progress updates (see
+// Request.ReturnsProgressUpdates), every thinking block with text is one; the
+// others are reasoning.
+func IsProgressUpdateBlock(thinking string, progressUpdates bool) bool {
+	return progressUpdates && thinking != ""
+}
+
+// ProgressUpdateMessage is the native form of a Claude progress update: an
+// assistant message with Phase commentary, as OpenAI returns its own, holding
+// the thinking block's text and, in ThinkingSignature, its signature, so it
+// can go back to Claude as the same block (see ProgressUpdateToThinking).
+func ProgressUpdateMessage(id, text, signature string) *responses2.OutputMessage {
+	return &responses2.OutputMessage{
+		ID:   id,
+		Role: constants.RoleAssistant,
+		Content: &responses2.OutputContent{
+			{OfOutputText: &responses2.OutputTextContent{Text: text}},
+		},
+		Phase:             responses2.PhaseCommentary,
+		ThinkingSignature: utils.Ptr(signature),
 	}
-	return ""
 }
 
 // ToNativeResponse converts a Messages API response. req is the request it
@@ -438,14 +452,17 @@ func (in *Response) ToNativeResponse(req *Request) *responses2.Response {
 			})
 		}
 
-		if content.OfThinking != nil {
+		if content.OfThinking != nil && IsProgressUpdateBlock(content.OfThinking.Thinking, progressUpdates) {
+			output = append(output, responses2.OutputMessageUnion{
+				OfOutputMessage: ProgressUpdateMessage("", content.OfThinking.Thinking, content.OfThinking.Signature),
+			})
+		} else if content.OfThinking != nil {
 			output = append(output, responses2.OutputMessageUnion{
 				OfReasoning: &responses2.ReasoningMessage{
 					Summary: []responses2.SummaryTextContent{
 						{Text: content.OfThinking.Thinking},
 					},
 					EncryptedContent: utils.Ptr(content.OfThinking.Signature),
-					Phase:            ProgressUpdatePhase(content.OfThinking.Thinking, progressUpdates),
 				},
 			})
 		}
@@ -559,10 +576,16 @@ type ResponseChunkToNativeResponseChunkConverter struct {
 	currentBlock *ChunkContentBlock[ChunkTypeContentBlockStart]
 
 	// ProgressUpdates is set when the request returns Claude's progress
-	// updates (Request.ReturnsProgressUpdates): each thinking block that
-	// streams text is then a progress update, and its output_item.done and
-	// final output carry Phase = PhaseCommentary.
+	// updates (Request.ReturnsProgressUpdates). A thinking block is then held
+	// back until its first text arrives: one with text streams as a commentary
+	// message (see ProgressUpdateMessage), one without as reasoning.
 	ProgressUpdates bool
+	// pendingThinking: a thinking block is open under ProgressUpdates and no
+	// text has arrived yet, so nothing has been emitted for it.
+	pendingThinking bool
+	// progressUpdate: the open thinking block is streaming as a commentary
+	// message.
+	progressUpdate bool
 
 	// Tracking
 	sequenceNumber   int
@@ -643,6 +666,11 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockStart(bl
 		c.currentOutputID = responses2.NewOutputItemFunctionCallID()
 		return c.handleToolUseBlockStart(content.OfToolUse)
 	case content.OfThinking != nil:
+		if c.ProgressUpdates {
+			// Not yet known whether this is a progress update.
+			c.pendingThinking = true
+			return nil
+		}
 		c.currentOutputID = responses2.NewOutputItemReasoningID()
 		return c.handleThinkingBlockStart(content.OfThinking)
 	case content.OfRedactedThinking != nil:
@@ -759,12 +787,34 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockDelta(de
 func (c *ResponseChunkToNativeResponseChunkConverter) handleThinkingDelta(delta *ChunkContentBlockDeltaUnion) []*responses2.ResponseChunk {
 	if delta.OfThinking != nil {
 		text := delta.OfThinking.Thinking
+		if c.pendingThinking {
+			if text == "" {
+				return nil
+			}
+			// The first text: this block is a progress update.
+			c.pendingThinking = false
+			c.progressUpdate = true
+			c.currentOutputID = responses2.NewOutputItemMessageID()
+			c.accumulatedDelta += text
+
+			added := c.buildOutputItemAddedMessage()
+			added.OfOutputItemAdded.Item.Role = constants.RoleAssistant
+			added.OfOutputItemAdded.Item.Phase = responses2.PhaseCommentary
+			return []*responses2.ResponseChunk{added, c.buildContentPartAddedText(), c.buildOutputTextDelta(text)}
+		}
 		c.accumulatedDelta += text
+		if c.progressUpdate {
+			return []*responses2.ResponseChunk{c.buildOutputTextDelta(text)}
+		}
 		return []*responses2.ResponseChunk{c.buildReasoningSummaryTextDelta(text)}
 	}
 	if delta.OfThinkingSignature != nil {
 		sig := delta.OfThinkingSignature.Signature
 		c.accumulatedSig += sig
+		if c.pendingThinking || c.progressUpdate {
+			// Carried on the item when the block completes.
+			return nil
+		}
 		return []*responses2.ResponseChunk{c.buildReasoningSignatureDelta(sig)}
 	}
 	return nil
@@ -784,6 +834,10 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockStop() [
 		result = c.completeTextBlock()
 	case content.OfToolUse != nil:
 		result = c.completeToolUseBlock(content.OfToolUse)
+	case content.OfThinking != nil && c.progressUpdate:
+		result = c.completeProgressUpdateBlock()
+	case content.OfThinking != nil && c.pendingThinking:
+		result = c.completeHeldThinkingBlock()
 	case content.OfThinking != nil:
 		result = c.completeThinkingBlock()
 	case content.OfRedactedThinking != nil:
@@ -800,6 +854,8 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockStop() [
 	c.outputIndex++
 	c.accumulatedDelta = ""
 	c.accumulatedSig = ""
+	c.pendingThinking = false
+	c.progressUpdate = false
 
 	return result
 }
@@ -851,7 +907,6 @@ func (c *ResponseChunkToNativeResponseChunkConverter) completeToolUseBlock(toolU
 func (c *ResponseChunkToNativeResponseChunkConverter) completeThinkingBlock() []*responses2.ResponseChunk {
 	text := c.accumulatedDelta
 	sig := c.accumulatedSig
-	phase := ProgressUpdatePhase(text, c.ProgressUpdates)
 
 	// Store for final response
 	c.completedOutputs = append(c.completedOutputs, responses2.OutputMessageUnion{
@@ -859,14 +914,46 @@ func (c *ResponseChunkToNativeResponseChunkConverter) completeThinkingBlock() []
 			ID:               c.currentOutputID,
 			Summary:          []responses2.SummaryTextContent{{Text: text}},
 			EncryptedContent: utils.Ptr(sig),
-			Phase:            phase,
 		},
 	})
 
 	return []*responses2.ResponseChunk{
 		c.buildReasoningSummaryTextDone(text),
 		c.buildReasoningSummaryPartDone(text),
-		c.buildOutputItemDoneReasoning(text, sig, phase),
+		c.buildOutputItemDoneReasoning(text, sig),
+	}
+}
+
+// completeHeldThinkingBlock emits a thinking block that was held back under
+// ProgressUpdates and got no text: it is reasoning, sent whole now.
+func (c *ResponseChunkToNativeResponseChunkConverter) completeHeldThinkingBlock() []*responses2.ResponseChunk {
+	c.currentOutputID = responses2.NewOutputItemReasoningID()
+	out := []*responses2.ResponseChunk{
+		c.buildOutputItemAddedReasoning(""),
+		c.buildReasoningSummaryPartAdded(),
+	}
+	if c.accumulatedSig != "" {
+		out = append(out, c.buildReasoningSignatureDelta(c.accumulatedSig))
+	}
+	return append(out, c.completeThinkingBlock()...)
+}
+
+// completeProgressUpdateBlock finishes a progress update streamed as a
+// commentary message; the done item carries the block's signature.
+func (c *ResponseChunkToNativeResponseChunkConverter) completeProgressUpdateBlock() []*responses2.ResponseChunk {
+	text := c.accumulatedDelta
+	msg := ProgressUpdateMessage(c.currentOutputID, text, c.accumulatedSig)
+
+	c.completedOutputs = append(c.completedOutputs, responses2.OutputMessageUnion{OfOutputMessage: msg})
+
+	done := c.buildOutputItemDoneMessage(text, constants.RoleAssistant)
+	done.OfOutputItemDone.Item.Phase = msg.Phase
+	done.OfOutputItemDone.Item.ThinkingSignature = msg.ThinkingSignature
+
+	return []*responses2.ResponseChunk{
+		c.buildOutputTextDone(text),
+		c.buildContentPartDoneText(text),
+		done,
 	}
 }
 
@@ -1398,7 +1485,7 @@ func (c *ResponseChunkToNativeResponseChunkConverter) buildReasoningSummaryPartD
 	}
 }
 
-func (c *ResponseChunkToNativeResponseChunkConverter) buildOutputItemDoneReasoning(text, sig string, phase responses2.Phase) *responses2.ResponseChunk {
+func (c *ResponseChunkToNativeResponseChunkConverter) buildOutputItemDoneReasoning(text, sig string) *responses2.ResponseChunk {
 	return &responses2.ResponseChunk{
 		OfOutputItemDone: &responses2.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
 			Type:           constants.ChunkTypeOutputItemDone(""),
@@ -1410,7 +1497,6 @@ func (c *ResponseChunkToNativeResponseChunkConverter) buildOutputItemDoneReasoni
 				Status:           "completed",
 				EncryptedContent: utils.Ptr(sig),
 				Summary:          &[]responses2.SummaryTextContent{{Text: text}},
-				Phase:            phase,
 			},
 		},
 	}

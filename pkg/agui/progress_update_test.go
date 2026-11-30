@@ -16,23 +16,7 @@ func itemDone(item responses.ChunkOutputItemData) *responses.ResponseChunk {
 }
 
 func TestProgressUpdateEvent(t *testing.T) {
-	t.Run("Claude progress update in a reasoning item", func(t *testing.T) {
-		tr := NewTranslator("thread-1", "run-1")
-		tr.Start()
-		tr.Translate(reasoningDelta("rs_1", "Found the bug; editing auth.py."))
-
-		events := tr.Translate(itemDone(responses.ChunkOutputItemData{
-			Type: "reasoning", Id: "rs_1", Phase: responses.PhaseCommentary,
-			Summary: &[]responses.SummaryTextContent{{Text: "Found the bug; editing auth.py."}},
-		}))
-
-		require.Equal(t, []EventType{EventReasoningMessageEnd, EventReasoningEnd, EventCustom}, eventTypes(events))
-		custom := events[2].(*CustomEvent)
-		assert.Equal(t, CustomNameProgressUpdate, custom.Name)
-		assert.Equal(t, ProgressUpdate{MessageID: "rs_1", Text: "Found the bug; editing auth.py."}, custom.Value)
-	})
-
-	t.Run("OpenAI commentary message", func(t *testing.T) {
+	t.Run("commentary message, from OpenAI or Claude", func(t *testing.T) {
 		tr := NewTranslator("thread-1", "run-1")
 		tr.Start()
 		tr.Translate(messageAdded("msg_1"))

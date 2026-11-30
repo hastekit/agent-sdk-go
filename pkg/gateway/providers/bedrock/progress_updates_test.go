@@ -59,7 +59,7 @@ func TestBedrockStreaming_ProgressUpdates(t *testing.T) {
 	for chunk := range chunks {
 		require.Nil(t, chunk.OfError)
 		if chunk.OfOutputItemDone != nil && chunk.OfOutputItemDone.Item.IsProgressUpdate() {
-			updates = append(updates, (*chunk.OfOutputItemDone.Item.Summary)[0].Text)
+			updates = append(updates, (*chunk.OfOutputItemDone.Item.Content)[0].OfOutputText.Text)
 		}
 		if chunk.OfResponseCompleted != nil {
 			completed = chunk.OfResponseCompleted.Response.Output

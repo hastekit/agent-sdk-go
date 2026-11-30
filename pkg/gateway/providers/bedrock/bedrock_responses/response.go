@@ -106,6 +106,14 @@ func (r *ConverseResponse) ToNativeResponse(in *responses.Request) *responses.Re
 				rm := &responses.ReasoningMessage{
 					ID: responses.NewOutputItemReasoningID(),
 				}
+				if rt := block.ReasoningContent.ReasoningText; rt != nil && anthropic_responses.IsProgressUpdateBlock(rt.Text, progressUpdates) {
+					// A Claude progress update: a commentary message, as for
+					// the Anthropic provider.
+					output = append(output, responses.OutputMessageUnion{
+						OfOutputMessage: anthropic_responses.ProgressUpdateMessage(responses.NewOutputItemMessageID(), rt.Text, rt.Signature),
+					})
+					continue
+				}
 				if block.ReasoningContent.ReasoningText != nil {
 					rm.Summary = []responses.SummaryTextContent{
 						{Text: block.ReasoningContent.ReasoningText.Text},
@@ -114,7 +122,6 @@ func (r *ConverseResponse) ToNativeResponse(in *responses.Request) *responses.Re
 						sig := block.ReasoningContent.ReasoningText.Signature
 						rm.EncryptedContent = &sig
 					}
-					rm.Phase = anthropic_responses.ProgressUpdatePhase(block.ReasoningContent.ReasoningText.Text, progressUpdates)
 				}
 				if block.ReasoningContent.RedactedContent != nil {
 					rm.EncryptedContent = block.ReasoningContent.RedactedContent

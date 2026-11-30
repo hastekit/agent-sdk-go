@@ -549,14 +549,15 @@ const (
 	CustomNameContextUsage = "hastekit.context_usage"
 
 	// Progress update: a short note the model wrote for the user between
-	// tool calls (a Claude progress update, an OpenAI commentary message).
-	// Sent when the item finishes, after its usual reasoning or text events,
-	// so a client can show it as a status line. The value is a ProgressUpdate.
+	// tool calls (a commentary message, from OpenAI or Claude). Sent when the
+	// message finishes, after its text events, so a client can show it as a
+	// status line rather than part of the answer. The value is a
+	// ProgressUpdate.
 	CustomNameProgressUpdate = "hastekit.progress_update"
 )
 
 // ProgressUpdate is the value of a CustomNameProgressUpdate event. MessageID
-// is the id of the reasoning or text message that carried the text.
+// is the id of the text message that carried the text.
 type ProgressUpdate struct {
 	MessageID string `json:"messageId"`
 	Text      string `json:"text"`
