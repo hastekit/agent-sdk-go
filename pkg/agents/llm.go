@@ -108,6 +108,9 @@ func (a *Accumulator) readStream(ctx context.Context, stream chan *responses.Res
 								Content: &responses.OutputContent{
 									{OfOutputText: content.OfOutputText},
 								},
+								Phase:             chunk.OfOutputItemDone.Item.Phase,
+								ThoughtSignature:  chunk.OfOutputItemDone.Item.ThoughtSignature,
+								ThinkingSignature: chunk.OfOutputItemDone.Item.ThinkingSignature,
 							},
 						})
 					}

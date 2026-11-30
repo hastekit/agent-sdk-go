@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	responses "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/anthropic/anthropic_responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
@@ -24,14 +25,28 @@ type ConverseStreamToNativeConverter struct {
 	currentOutputID  string
 	blockStarted     bool // whether output_item.added / content_part.added have been emitted
 
-	completedOutputs []responses.OutputMessageUnion
-	accumulatedText  string
-	accumulatedArgs  string
-	accumulatedSig   string // accumulated reasoning signature
-	stopReason       string // from messageStop event
+	completedOutputs    []responses.OutputMessageUnion
+	accumulatedText     string
+	accumulatedArgs     string
+	accumulatedSig      string // accumulated reasoning signature
+	accumulatedRedacted string // accumulated redacted reasoning (base64)
+	stopReason          string // from messageStop event
 
 	// Usage from metadata event (arrives after messageStop in Bedrock)
 	usage *responses.Usage
+
+	// ProgressUpdates is set when the request returns Claude's progress
+	// updates (see ReturnsProgressUpdates). A reasoning block is then held back
+	// until its first text arrives: one with text streams as a commentary
+	// message (anthropic_responses.ProgressUpdateMessage), one without as
+	// reasoning.
+	ProgressUpdates bool
+	// pendingReasoning: a reasoning block is open under ProgressUpdates and no
+	// text has arrived yet, so nothing has been emitted for it.
+	pendingReasoning bool
+	// progressUpdate: the open reasoning block is streaming as a commentary
+	// message.
+	progressUpdate bool
 }
 
 // NewConverseStreamToNativeConverter creates a new converter.
@@ -107,6 +122,7 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockStart(block *StreamC
 	c.accumulatedText = ""
 	c.accumulatedArgs = ""
 	c.accumulatedSig = ""
+	c.accumulatedRedacted = ""
 	c.blockStarted = false
 
 	if block.Start != nil && block.Start.ToolUse != nil {
@@ -123,8 +139,13 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockStart(block *StreamC
 
 	if block.Start != nil && block.Start.ReasoningContent != nil {
 		c.currentBlockType = "reasoning"
-		c.currentOutputID = responses.NewOutputItemReasoningID()
 		c.blockStarted = true
+		if c.ProgressUpdates {
+			// Not yet known whether this is a progress update.
+			c.pendingReasoning = true
+			return nil
+		}
+		c.currentOutputID = responses.NewOutputItemReasoningID()
 
 		return []*responses.ResponseChunk{
 			c.buildOutputItemAddedReasoning(),
@@ -237,6 +258,25 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockDelta(delta *StreamC
 
 	if delta.Delta.ReasoningContent != nil {
 		var chunks []*responses.ResponseChunk
+
+		if redacted := delta.Delta.ReasoningContent.RedactedContent; redacted != "" {
+			// A redacted block has no summary, so no summary part is opened.
+			if !c.blockStarted {
+				c.blockStarted = true
+				c.currentBlockType = "reasoning"
+				if c.currentOutputID == "" {
+					c.currentOutputID = responses.NewOutputItemReasoningID()
+				}
+				chunks = append(chunks, c.buildOutputItemAddedReasoning())
+			}
+			c.accumulatedRedacted += redacted
+			return chunks
+		}
+
+		if c.ProgressUpdates && (c.pendingReasoning || c.progressUpdate || !c.blockStarted) {
+			return c.handleProgressUpdateDelta(delta.Delta.ReasoningContent)
+		}
+
 		chunks = append(chunks, c.ensureReasoningBlockStarted()...)
 
 		if delta.Delta.ReasoningContent.Text != "" {
@@ -251,6 +291,45 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockDelta(delta *StreamC
 	}
 
 	return nil
+}
+
+// handleProgressUpdateDelta handles a reasoning delta under ProgressUpdates
+// while the block is held back or streaming as a progress update. The first
+// text makes the block a progress update, streamed as a commentary message;
+// signatures are kept for the item's completion.
+func (c *ConverseStreamToNativeConverter) handleProgressUpdateDelta(delta *StreamReasoningContentDelta) []*responses.ResponseChunk {
+	if !c.blockStarted {
+		c.blockStarted = true
+		c.currentBlockType = "reasoning"
+		c.pendingReasoning = true
+	}
+	c.accumulatedSig += delta.Signature
+
+	if delta.Text == "" {
+		return nil
+	}
+
+	var chunks []*responses.ResponseChunk
+	if c.pendingReasoning {
+		c.pendingReasoning = false
+		c.progressUpdate = true
+		c.currentOutputID = responses.NewOutputItemMessageID()
+		added := c.buildOutputItemAddedMessage()
+		added.OfOutputItemAdded.Item.Phase = responses.PhaseCommentary
+		chunks = append(chunks, added, c.buildContentPartAddedText())
+	}
+
+	c.accumulatedText += delta.Text
+	return append(chunks, &responses.ResponseChunk{
+		OfOutputTextDelta: &responses.ChunkOutputText[constants.ChunkTypeOutputTextDelta]{
+			Type:           constants.ChunkTypeOutputTextDelta("response.output_text.delta"),
+			SequenceNumber: c.nextSeqNum(),
+			ItemId:         c.currentOutputID,
+			OutputIndex:    c.outputIndex,
+			ContentIndex:   0,
+			Delta:          delta.Text,
+		},
+	})
 }
 
 func (c *ConverseStreamToNativeConverter) handleContentBlockStop(block *StreamContentBlockStop) []*responses.ResponseChunk {
@@ -323,8 +402,61 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockStop(block *StreamCo
 				Arguments: c.accumulatedArgs,
 			},
 		})
+	} else if c.currentBlockType == "reasoning" && c.accumulatedRedacted != "" {
+		// Stored with no summary, which marks it redacted
+		// (ReasoningMessage.IsRedacted), so it goes back as redactedContent.
+		chunks = append(chunks, &responses.ResponseChunk{
+			OfOutputItemDone: &responses.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
+				Type:           constants.ChunkTypeOutputItemDone("response.output_item.done"),
+				SequenceNumber: c.nextSeqNum(),
+				OutputIndex:    c.outputIndex,
+				Item: responses.ChunkOutputItemData{
+					Type:             "reasoning",
+					Id:               c.currentOutputID,
+					Status:           "completed",
+					EncryptedContent: utils.Ptr(c.accumulatedRedacted),
+				},
+			},
+		})
+
+		c.completedOutputs = append(c.completedOutputs, responses.OutputMessageUnion{
+			OfReasoning: &responses.ReasoningMessage{
+				ID:               c.currentOutputID,
+				EncryptedContent: utils.Ptr(c.accumulatedRedacted),
+			},
+		})
+	} else if c.currentBlockType == "reasoning" && c.progressUpdate {
+		// A progress update: finish the commentary message, carrying the
+		// block's signature.
+		msg := anthropic_responses.ProgressUpdateMessage(c.currentOutputID, c.accumulatedText, c.accumulatedSig)
+
+		chunks = append(chunks, &responses.ResponseChunk{
+			OfOutputTextDone: &responses.ChunkOutputText[constants.ChunkTypeOutputTextDone]{
+				Type:           constants.ChunkTypeOutputTextDone("response.output_text.done"),
+				SequenceNumber: c.nextSeqNum(),
+				ItemId:         c.currentOutputID,
+				OutputIndex:    c.outputIndex,
+				ContentIndex:   0,
+				Text:           utils.Ptr(c.accumulatedText),
+			},
+		})
+		chunks = append(chunks, c.buildContentPartDoneText()...)
+		done := c.buildOutputItemDoneMessage()
+		done[0].OfOutputItemDone.Item.Phase = msg.Phase
+		done[0].OfOutputItemDone.Item.ThinkingSignature = msg.ThinkingSignature
+		chunks = append(chunks, done...)
+
+		c.completedOutputs = append(c.completedOutputs, responses.OutputMessageUnion{OfOutputMessage: msg})
 	} else if c.currentBlockType == "reasoning" {
-		// Ensure start events were emitted
+		// Ensure start events were emitted. A block held back under
+		// ProgressUpdates that got no text is reasoning, sent whole now.
+		if c.pendingReasoning {
+			c.blockStarted = false
+			chunks = append(chunks, c.ensureReasoningBlockStarted()...)
+			if c.accumulatedSig != "" {
+				chunks = append(chunks, c.buildReasoningSignatureDelta(c.accumulatedSig))
+			}
+		}
 		chunks = append(chunks, c.ensureReasoningBlockStarted()...)
 
 		chunks = append(chunks, c.buildReasoningSummaryTextDone(c.accumulatedText))
@@ -346,6 +478,9 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockStop(block *StreamCo
 	c.currentOutputID = ""
 	c.accumulatedText = ""
 	c.accumulatedSig = ""
+	c.accumulatedRedacted = ""
+	c.pendingReasoning = false
+	c.progressUpdate = false
 
 	return chunks
 }

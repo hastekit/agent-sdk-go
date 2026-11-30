@@ -852,6 +852,12 @@ type ChunkOutputItemData struct {
 	Content *ChunkOutputItemContent `json:"content,omitempty"`
 	Role    constants.Role          `json:"role,omitempty"`
 
+	// For "message": PhaseCommentary marks a progress update between tool
+	// calls, and ThinkingSignature carries Claude's signature for one. See
+	// OutputMessage.
+	Phase             Phase   `json:"phase,omitempty"`
+	ThinkingSignature *string `json:"thinking_signature,omitempty"`
+
 	// For output_item of type "function_call"
 	CallID           *string `json:"call_id,omitempty"`
 	Name             *string `json:"name,omitempty"`

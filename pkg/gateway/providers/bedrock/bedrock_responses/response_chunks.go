@@ -101,6 +101,8 @@ type ContentBlockDeltaData struct {
 type StreamReasoningContentDelta struct {
 	Text      string `json:"text,omitempty"`
 	Signature string `json:"signature,omitempty"`
+	// RedactedContent carries a redacted reasoning block (base64).
+	RedactedContent string `json:"redactedContent,omitempty"`
 }
 
 type StreamToolUseDelta struct {

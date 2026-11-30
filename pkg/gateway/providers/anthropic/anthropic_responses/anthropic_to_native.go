@@ -74,6 +74,18 @@ func (in *Request) ToNativeRequest() *responses2.Request {
 				}
 			}
 		}
+
+		if in.Thinking.Type != nil && *in.Thinking.Type == ThinkingTypeBetweenTools {
+			// Thinking off on Claude Sonnet 5.5, which still returns progress
+			// updates. NativeRequestToRequest maps "none" back to it there.
+			out.Reasoning = &responses2.ReasoningParam{
+				Effort: utils.Ptr("none"),
+			}
+		}
+
+		if out.Reasoning != nil && in.Thinking.Display != "" {
+			out.Reasoning.Display = responses2.ReasoningDisplay(in.Thinking.Display)
+		}
 	}
 
 	if in.OutputFormat != nil {
@@ -375,7 +387,34 @@ func (msg *MessageUnion) ToNativeMessage() responses2.InputMessageUnion {
 	}
 }
 
-func (in *Response) ToNativeResponse() *responses2.Response {
+// IsProgressUpdateBlock reports whether a thinking block with this text is a
+// progress update. When the request returns progress updates (see
+// Request.ReturnsProgressUpdates), every thinking block with text is one; the
+// others are reasoning.
+func IsProgressUpdateBlock(thinking string, progressUpdates bool) bool {
+	return progressUpdates && thinking != ""
+}
+
+// ProgressUpdateMessage is the native form of a Claude progress update: an
+// assistant message with Phase commentary, as OpenAI returns its own, holding
+// the thinking block's text and, in ThinkingSignature, its signature, so it
+// can go back to Claude as the same block (see ProgressUpdateToThinking).
+func ProgressUpdateMessage(id, text, signature string) *responses2.OutputMessage {
+	return &responses2.OutputMessage{
+		ID:   id,
+		Role: constants.RoleAssistant,
+		Content: &responses2.OutputContent{
+			{OfOutputText: &responses2.OutputTextContent{Text: text}},
+		},
+		Phase:             responses2.PhaseCommentary,
+		ThinkingSignature: utils.Ptr(signature),
+	}
+}
+
+// ToNativeResponse converts a Messages API response. req is the request it
+// answers; it tells which thinking blocks are progress updates, and may be nil.
+func (in *Response) ToNativeResponse(req *Request) *responses2.Response {
+	progressUpdates := req.ReturnsProgressUpdates()
 	output := []responses2.OutputMessageUnion{}
 
 	var previousWebSearchCall *ServerToolUseContent
@@ -413,7 +452,11 @@ func (in *Response) ToNativeResponse() *responses2.Response {
 			})
 		}
 
-		if content.OfThinking != nil {
+		if content.OfThinking != nil && IsProgressUpdateBlock(content.OfThinking.Thinking, progressUpdates) {
+			output = append(output, responses2.OutputMessageUnion{
+				OfOutputMessage: ProgressUpdateMessage("", content.OfThinking.Thinking, content.OfThinking.Signature),
+			})
+		} else if content.OfThinking != nil {
 			output = append(output, responses2.OutputMessageUnion{
 				OfReasoning: &responses2.ReasoningMessage{
 					Summary: []responses2.SummaryTextContent{
@@ -532,6 +575,18 @@ type ResponseChunkToNativeResponseChunkConverter struct {
 	// Current content block being processed
 	currentBlock *ChunkContentBlock[ChunkTypeContentBlockStart]
 
+	// ProgressUpdates is set when the request returns Claude's progress
+	// updates (Request.ReturnsProgressUpdates). A thinking block is then held
+	// back until its first text arrives: one with text streams as a commentary
+	// message (see ProgressUpdateMessage), one without as reasoning.
+	ProgressUpdates bool
+	// pendingThinking: a thinking block is open under ProgressUpdates and no
+	// text has arrived yet, so nothing has been emitted for it.
+	pendingThinking bool
+	// progressUpdate: the open thinking block is streaming as a commentary
+	// message.
+	progressUpdate bool
+
 	// Tracking
 	sequenceNumber   int
 	outputIndex      int
@@ -611,8 +666,17 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockStart(bl
 		c.currentOutputID = responses2.NewOutputItemFunctionCallID()
 		return c.handleToolUseBlockStart(content.OfToolUse)
 	case content.OfThinking != nil:
+		if c.ProgressUpdates {
+			// Not yet known whether this is a progress update.
+			c.pendingThinking = true
+			return nil
+		}
 		c.currentOutputID = responses2.NewOutputItemReasoningID()
 		return c.handleThinkingBlockStart(content.OfThinking)
+	case content.OfRedactedThinking != nil:
+		// Arrives whole in content_block_start, with no deltas.
+		c.currentOutputID = responses2.NewOutputItemReasoningID()
+		return []*responses2.ResponseChunk{c.buildOutputItemRedactedReasoning(content.OfRedactedThinking.Data, false)}
 	case content.OfServerToolUse != nil:
 		c.currentOutputID = content.OfServerToolUse.Id
 		return c.handleServerToolUseBlockStart(content.OfServerToolUse)
@@ -723,12 +787,34 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockDelta(de
 func (c *ResponseChunkToNativeResponseChunkConverter) handleThinkingDelta(delta *ChunkContentBlockDeltaUnion) []*responses2.ResponseChunk {
 	if delta.OfThinking != nil {
 		text := delta.OfThinking.Thinking
+		if c.pendingThinking {
+			if text == "" {
+				return nil
+			}
+			// The first text: this block is a progress update.
+			c.pendingThinking = false
+			c.progressUpdate = true
+			c.currentOutputID = responses2.NewOutputItemMessageID()
+			c.accumulatedDelta += text
+
+			added := c.buildOutputItemAddedMessage()
+			added.OfOutputItemAdded.Item.Role = constants.RoleAssistant
+			added.OfOutputItemAdded.Item.Phase = responses2.PhaseCommentary
+			return []*responses2.ResponseChunk{added, c.buildContentPartAddedText(), c.buildOutputTextDelta(text)}
+		}
 		c.accumulatedDelta += text
+		if c.progressUpdate {
+			return []*responses2.ResponseChunk{c.buildOutputTextDelta(text)}
+		}
 		return []*responses2.ResponseChunk{c.buildReasoningSummaryTextDelta(text)}
 	}
 	if delta.OfThinkingSignature != nil {
 		sig := delta.OfThinkingSignature.Signature
 		c.accumulatedSig += sig
+		if c.pendingThinking || c.progressUpdate {
+			// Carried on the item when the block completes.
+			return nil
+		}
 		return []*responses2.ResponseChunk{c.buildReasoningSignatureDelta(sig)}
 	}
 	return nil
@@ -748,8 +834,14 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockStop() [
 		result = c.completeTextBlock()
 	case content.OfToolUse != nil:
 		result = c.completeToolUseBlock(content.OfToolUse)
+	case content.OfThinking != nil && c.progressUpdate:
+		result = c.completeProgressUpdateBlock()
+	case content.OfThinking != nil && c.pendingThinking:
+		result = c.completeHeldThinkingBlock()
 	case content.OfThinking != nil:
 		result = c.completeThinkingBlock()
+	case content.OfRedactedThinking != nil:
+		result = c.completeRedactedThinkingBlock(content.OfRedactedThinking.Data)
 	case content.OfServerToolUse != nil:
 		return c.completeServerToolUseBlock(content.OfServerToolUse)
 	case content.OfWebSearchResult != nil:
@@ -762,6 +854,8 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleContentBlockStop() [
 	c.outputIndex++
 	c.accumulatedDelta = ""
 	c.accumulatedSig = ""
+	c.pendingThinking = false
+	c.progressUpdate = false
 
 	return result
 }
@@ -827,6 +921,85 @@ func (c *ResponseChunkToNativeResponseChunkConverter) completeThinkingBlock() []
 		c.buildReasoningSummaryTextDone(text),
 		c.buildReasoningSummaryPartDone(text),
 		c.buildOutputItemDoneReasoning(text, sig),
+	}
+}
+
+// completeHeldThinkingBlock emits a thinking block that was held back under
+// ProgressUpdates and got no text: it is reasoning, sent whole now.
+func (c *ResponseChunkToNativeResponseChunkConverter) completeHeldThinkingBlock() []*responses2.ResponseChunk {
+	c.currentOutputID = responses2.NewOutputItemReasoningID()
+	out := []*responses2.ResponseChunk{
+		c.buildOutputItemAddedReasoning(""),
+		c.buildReasoningSummaryPartAdded(),
+	}
+	if c.accumulatedSig != "" {
+		out = append(out, c.buildReasoningSignatureDelta(c.accumulatedSig))
+	}
+	return append(out, c.completeThinkingBlock()...)
+}
+
+// completeProgressUpdateBlock finishes a progress update streamed as a
+// commentary message; the done item carries the block's signature.
+func (c *ResponseChunkToNativeResponseChunkConverter) completeProgressUpdateBlock() []*responses2.ResponseChunk {
+	text := c.accumulatedDelta
+	msg := ProgressUpdateMessage(c.currentOutputID, text, c.accumulatedSig)
+
+	c.completedOutputs = append(c.completedOutputs, responses2.OutputMessageUnion{OfOutputMessage: msg})
+
+	done := c.buildOutputItemDoneMessage(text, constants.RoleAssistant)
+	done.OfOutputItemDone.Item.Phase = msg.Phase
+	done.OfOutputItemDone.Item.ThinkingSignature = msg.ThinkingSignature
+
+	return []*responses2.ResponseChunk{
+		c.buildOutputTextDone(text),
+		c.buildContentPartDoneText(text),
+		done,
+	}
+}
+
+// completeRedactedThinkingBlock stores a redacted_thinking block as a reasoning
+// item with encrypted content and no summary (ReasoningMessage.IsRedacted), so
+// it goes back to Claude as redacted_thinking.
+func (c *ResponseChunkToNativeResponseChunkConverter) completeRedactedThinkingBlock(data string) []*responses2.ResponseChunk {
+	c.completedOutputs = append(c.completedOutputs, responses2.OutputMessageUnion{
+		OfReasoning: &responses2.ReasoningMessage{
+			ID:               c.currentOutputID,
+			EncryptedContent: utils.Ptr(data),
+		},
+	})
+
+	return []*responses2.ResponseChunk{c.buildOutputItemRedactedReasoning(data, true)}
+}
+
+// buildOutputItemRedactedReasoning builds output_item.added (done=false) or
+// output_item.done (done=true) for a redacted reasoning item. Summary stays
+// nil: that is what marks the item as redacted.
+func (c *ResponseChunkToNativeResponseChunkConverter) buildOutputItemRedactedReasoning(data string, done bool) *responses2.ResponseChunk {
+	item := responses2.ChunkOutputItemData{
+		Type:             "reasoning",
+		Id:               c.currentOutputID,
+		Status:           "in_progress",
+		EncryptedContent: utils.Ptr(data),
+	}
+	if !done {
+		return &responses2.ResponseChunk{
+			OfOutputItemAdded: &responses2.ChunkOutputItem[constants.ChunkTypeOutputItemAdded]{
+				Type:           constants.ChunkTypeOutputItemAdded(""),
+				SequenceNumber: c.nextSeqNum(),
+				OutputIndex:    c.outputIndex,
+				Item:           item,
+			},
+		}
+	}
+
+	item.Status = "completed"
+	return &responses2.ResponseChunk{
+		OfOutputItemDone: &responses2.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
+			Type:           constants.ChunkTypeOutputItemDone(""),
+			SequenceNumber: c.nextSeqNum(),
+			OutputIndex:    c.outputIndex,
+			Item:           item,
+		},
 	}
 }
 

@@ -547,7 +547,21 @@ const (
 	// Context usage: the context token count after each model call.
 	// The value is a ContextUsage.
 	CustomNameContextUsage = "hastekit.context_usage"
+
+	// Progress update: a short note the model wrote for the user between
+	// tool calls (a commentary message, from OpenAI or Claude). Sent when the
+	// message finishes, after its text events, so a client can show it as a
+	// status line rather than part of the answer. The value is a
+	// ProgressUpdate.
+	CustomNameProgressUpdate = "hastekit.progress_update"
 )
+
+// ProgressUpdate is the value of a CustomNameProgressUpdate event. MessageID
+// is the id of the text message that carried the text.
+type ProgressUpdate struct {
+	MessageID string `json:"messageId"`
+	Text      string `json:"text"`
+}
 
 // ContextUsage is the number of tokens the next prompt starts from.
 type ContextUsage struct {
