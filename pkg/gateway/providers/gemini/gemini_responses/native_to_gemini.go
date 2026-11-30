@@ -176,10 +176,34 @@ func NativeMessagesToMessages(in responses2.InputUnion) []Content {
 					}
 				}
 
+				// Gemini puts the signature on a response's last part, and
+				// wants it back on the same part.
+				if sig := nativeMessage.OfEasyInput.ThoughtSignature; sig != nil && len(parts) > 0 {
+					parts[len(parts)-1].ThoughtSignature = sig
+				}
+
 				out = append(out, Content{
 					Role:  NativeRoleToRole(nativeMessage.OfEasyInput.Role),
 					Parts: parts,
 				})
+			}
+
+			// Assistant reply from an earlier turn, as the agent loop keeps it
+			// in memory (it comes back as an EasyMessage once stored and
+			// reloaded).
+			if nativeMessage.OfOutputMessage != nil && nativeMessage.OfOutputMessage.Content != nil {
+				parts := []Part{}
+				for _, nativeContent := range *nativeMessage.OfOutputMessage.Content {
+					if nativeContent.OfOutputText != nil {
+						parts = append(parts, Part{Text: utils.Ptr(nativeContent.OfOutputText.Text)})
+					}
+				}
+				if sig := nativeMessage.OfOutputMessage.ThoughtSignature; sig != nil && len(parts) > 0 {
+					parts[len(parts)-1].ThoughtSignature = sig
+				}
+				if len(parts) > 0 {
+					out = append(out, Content{Role: RoleModel, Parts: parts})
+				}
 			}
 
 			// Text Message
@@ -314,6 +338,9 @@ func NativeResponseToResponse(in *responses2.Response) *Response {
 					Text: utils.Ptr(nativeContent.OfOutputText.Text),
 				})
 			}
+			if sig := nativeOutput.OfOutputMessage.ThoughtSignature; sig != nil && len(parts) > 0 {
+				parts[len(parts)-1].ThoughtSignature = sig
+			}
 		}
 
 		if nativeOutput.OfFunctionCall != nil {
@@ -322,6 +349,7 @@ func NativeResponseToResponse(in *responses2.Response) *Response {
 					Name: nativeOutput.OfFunctionCall.Name,
 					Args: nativeOutput.OfFunctionCall.Arguments,
 				},
+				ThoughtSignature: nativeOutput.OfFunctionCall.ThoughtSignature,
 			})
 		}
 

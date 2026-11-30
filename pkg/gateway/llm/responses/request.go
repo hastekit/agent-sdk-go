@@ -289,6 +289,9 @@ type EasyMessage struct {
 	Content EasyInputContentUnion        `json:"content"`
 	// Phase labels an assistant message (OpenAI); see OutputMessage.Phase.
 	Phase Phase `json:"phase,omitempty"`
+	// ThoughtSignature is Gemini's signature for an assistant message; see
+	// OutputMessage.ThoughtSignature.
+	ThoughtSignature *string `json:"thought_signature,omitempty"`
 }
 
 type InputMessage struct {
@@ -353,6 +356,14 @@ type ReasoningMessage struct {
 	// the model wrote between tool calls (Claude, see ReasoningDisplayUpdates),
 	// and empty for ordinary reasoning.
 	Phase Phase `json:"phase,omitempty"`
+}
+
+// IsRedacted reports whether the item is a redacted reasoning block: encrypted
+// content with no summary at all (a nil Summary, not an empty one). Claude's
+// redacted_thinking blocks, and Bedrock's redactedContent, are stored this way
+// and must be sent back as redacted blocks, not as thinking with a signature.
+func (m *ReasoningMessage) IsRedacted() bool {
+	return m.Summary == nil && m.EncryptedContent != nil && *m.EncryptedContent != ""
 }
 
 type ImageGenerationCallMessage struct {

@@ -1,0 +1,43 @@
+package responses
+
+import (
+	"testing"
+
+	"github.com/hastekit/agent-sdk-go/pkg/utils"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWithoutThoughtSignatures(t *testing.T) {
+	user := InputMessageUnion{OfEasyInput: &EasyMessage{Role: "user", Content: EasyInputContentUnion{OfString: utils.Ptr("hi")}}}
+	text := InputMessageUnion{OfOutputMessage: &OutputMessage{ID: "msg_1", ThoughtSignature: utils.Ptr("sig-text")}}
+	call := InputMessageUnion{OfFunctionCall: &FunctionCallMessage{CallID: "c1", ThoughtSignature: utils.Ptr("sig-call")}}
+	easy := InputMessageUnion{OfEasyInput: &EasyMessage{Role: "assistant", ThoughtSignature: utils.Ptr("sig-easy")}}
+	in := InputMessageList{user, text, call, easy}
+
+	out := in.WithoutThoughtSignatures()
+
+	require.Len(t, out, 4)
+	assert.Same(t, user.OfEasyInput, out[0].OfEasyInput, "items without signatures are shared")
+	assert.Nil(t, out[1].OfOutputMessage.ThoughtSignature)
+	assert.Equal(t, "msg_1", out[1].OfOutputMessage.ID)
+	assert.Nil(t, out[2].OfFunctionCall.ThoughtSignature)
+	assert.Nil(t, out[3].OfEasyInput.ThoughtSignature)
+
+	// The caller's history keeps its signatures for the next Gemini call.
+	assert.Equal(t, "sig-text", *text.OfOutputMessage.ThoughtSignature)
+	assert.Equal(t, "sig-call", *call.OfFunctionCall.ThoughtSignature)
+	assert.Equal(t, "sig-easy", *easy.OfEasyInput.ThoughtSignature)
+
+	t.Run("no signatures returns the same list", func(t *testing.T) {
+		plain := InputMessageList{user}
+		assert.Same(t, &plain[0], &plain.WithoutThoughtSignatures()[0])
+	})
+}
+
+func TestReasoningMessage_IsRedacted(t *testing.T) {
+	assert.True(t, (&ReasoningMessage{EncryptedContent: utils.Ptr("data")}).IsRedacted())
+	assert.False(t, (&ReasoningMessage{Summary: []SummaryTextContent{}, EncryptedContent: utils.Ptr("sig")}).IsRedacted())
+	assert.False(t, (&ReasoningMessage{}).IsRedacted())
+	assert.False(t, (&ReasoningMessage{EncryptedContent: utils.Ptr("")}).IsRedacted())
+}

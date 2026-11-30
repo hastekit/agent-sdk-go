@@ -490,8 +490,13 @@ func convertFunctionCallOutputToUser(fco *responses.FunctionCallOutputMessage) C
 func convertReasoningToAssistant(rm *responses.ReasoningMessage) *ConverseMessage {
 	var blocks []ContentBlock
 
-	// If we have encrypted content (signature), send as reasoning with signature
-	if rm.EncryptedContent != nil && *rm.EncryptedContent != "" {
+	if rm.IsRedacted() {
+		// Redacted reasoning goes back as redactedContent, as it arrived.
+		blocks = append(blocks, ContentBlock{
+			ReasoningContent: &ReasoningContent{RedactedContent: rm.EncryptedContent},
+		})
+	} else if rm.EncryptedContent != nil && *rm.EncryptedContent != "" {
+		// If we have encrypted content (signature), send as reasoning with signature
 		summaryText := ""
 		if len(rm.Summary) > 0 {
 			summaryText = rm.Summary[0].Text
@@ -805,15 +810,13 @@ func ClaudeThinkingConfig(in *responses.Request) (*anthropic_responses.ThinkingP
 
 	switch effort {
 	case "none":
-		if anthropic_responses.IsBetweenToolsThinkingModel(in.Model) {
-			// Claude Sonnet 5.5's thinking-off setting; it still returns
-			// progress updates and takes no other field.
-			return &anthropic_responses.ThinkingParam{
-				Type: utils.Ptr(anthropic_responses.ThinkingTypeBetweenTools),
-			}, nil
+		// Omitting thinking leaves it on for the Claude 5 family, so send the
+		// model's own thinking-off setting (see anthropic_responses.ThinkingOff).
+		thinking, outputConfig := anthropic_responses.ThinkingOff(in.Model)
+		if *thinking.Type == anthropic_responses.ThinkingTypeAdaptive {
+			thinking.Display = display
 		}
-		// As before, send no thinking config.
-		return nil, nil
+		return thinking, outputConfig
 	case "":
 		if display == "" {
 			// As before, no effort means no thinking config.

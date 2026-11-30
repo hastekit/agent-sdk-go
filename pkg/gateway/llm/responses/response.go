@@ -141,6 +141,10 @@ type OutputMessage struct {
 	// progress update between tool calls, PhaseFinalAnswer for the answer.
 	// Keep it when the message is sent back on later turns.
 	Phase Phase `json:"phase,omitempty"`
+	// ThoughtSignature is the signature Gemini attached to this text part
+	// (Gemini only, like FunctionCallMessage.ThoughtSignature). Gemini asks
+	// for it back on the same part on later turns.
+	ThoughtSignature *string `json:"thought_signature,omitempty"`
 }
 
 type OutputContent []OutputContentUnion

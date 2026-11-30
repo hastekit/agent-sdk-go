@@ -216,7 +216,7 @@ func (in *Response) ToNativeResponse() *responses2.Response {
 
 	var previousExecutableCodePart *ExecutableCodePart
 	for _, part := range in.Candidates[0].Content.Parts {
-		if part.Text != nil {
+		if part.Text != nil && !part.IsThought() {
 			output = append(output, responses2.OutputMessageUnion{
 				OfOutputMessage: &responses2.OutputMessage{
 					Role: constants.RoleAssistant,
@@ -227,6 +227,18 @@ func (in *Response) ToNativeResponse() *responses2.Response {
 							},
 						},
 					},
+					ThoughtSignature: part.ThoughtSignature,
+				},
+			})
+		}
+
+		// Thought summaries are reasoning, as on the streaming path, not
+		// assistant text.
+		if part.Text != nil && part.IsThought() {
+			output = append(output, responses2.OutputMessageUnion{
+				OfReasoning: &responses2.ReasoningMessage{
+					ID:      responses2.NewOutputItemReasoningID(),
+					Summary: []responses2.SummaryTextContent{{Text: *part.Text}},
 				},
 			})
 		}
@@ -244,6 +256,9 @@ func (in *Response) ToNativeResponse() *responses2.Response {
 					CallID:    callId,
 					Name:      part.FunctionCall.Name,
 					Arguments: string(args),
+					// Gemini 3 rejects the next turn if the first function
+					// call of a step comes back without its signature.
+					ThoughtSignature: part.ThoughtSignature,
 				},
 			})
 		}
@@ -335,6 +350,9 @@ type ResponseChunkToNativeResponseChunkConverter struct {
 	// Accumulation
 	accumulatedData  string
 	completedOutputs []responses2.OutputMessageUnion
+	// textSignature is the thoughtSignature seen on the open text item's
+	// parts; Gemini puts it on the last part, sometimes one with empty text.
+	textSignature *string
 
 	// Message-level state
 	sequenceNumber int
@@ -445,8 +463,9 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleStreamEnd() []*respo
 func (c *ResponseChunkToNativeResponseChunkConverter) handlePart(part *Part) []*responses2.ResponseChunk {
 	var out []*responses2.ResponseChunk
 
-	// Check if it is an empty part
-	if part.Text != nil && *part.Text == "" {
+	// Check if it is an empty part. An empty text part can still carry the
+	// response's thought signature, which must be kept.
+	if part.Text != nil && *part.Text == "" && !hasThoughtSignature(part) {
 		return []*responses2.ResponseChunk{}
 	}
 
@@ -541,8 +560,12 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleTextPart(part *Part)
 		)
 	}
 
+	if hasThoughtSignature(part) {
+		c.textSignature = part.ThoughtSignature
+	}
+
 	// Avoid emitting empty text if thought signature is present
-	if (part.Text == nil || *part.Text == "") && (part.ThoughtSignature != nil && *part.ThoughtSignature != "") {
+	if (part.Text == nil || *part.Text == "") && hasThoughtSignature(part) {
 		return out
 	}
 
@@ -555,6 +578,8 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleTextPart(part *Part)
 
 func (c *ResponseChunkToNativeResponseChunkConverter) completeTextPart() []*responses2.ResponseChunk {
 	text := c.accumulatedData
+	signature := c.textSignature
+	c.textSignature = nil
 
 	// Store completed output for final response
 	c.completedOutputs = append(c.completedOutputs, responses2.OutputMessageUnion{
@@ -564,14 +589,22 @@ func (c *ResponseChunkToNativeResponseChunkConverter) completeTextPart() []*resp
 			Content: &responses2.OutputContent{
 				{OfOutputText: &responses2.OutputTextContent{Text: text}},
 			},
+			ThoughtSignature: signature,
 		},
 	})
+
+	done := c.buildOutputItemDoneMessage(text)
+	done.OfOutputItemDone.Item.ThoughtSignature = signature
 
 	return []*responses2.ResponseChunk{
 		c.buildOutputTextDone(text),
 		c.buildContentPartDoneText(text),
-		c.buildOutputItemDoneMessage(text),
+		done,
 	}
+}
+
+func hasThoughtSignature(part *Part) bool {
+	return part.ThoughtSignature != nil && *part.ThoughtSignature != ""
 }
 
 // =============================================================================

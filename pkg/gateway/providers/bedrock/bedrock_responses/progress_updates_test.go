@@ -90,12 +90,34 @@ func TestNativeRequestToConverseRequest_EffortNone(t *testing.T) {
 		assert.True(t, ReturnsProgressUpdates(in))
 	})
 
-	t.Run("other models send no thinking config, as before", func(t *testing.T) {
+	t.Run("models that can't turn thinking off run at low effort", func(t *testing.T) {
 		in := bedrockRequest("anthropic.claude-opus-5-5", "none", responses.ReasoningDisplayUpdates)
 		out := NativeRequestToConverseRequest(in)
 
-		assert.Nil(t, out.AdditionalModelRequestFields)
+		body, err := sonic.Marshal(out.AdditionalModelRequestFields)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{
+			"thinking": {"type": "adaptive", "display": "updates"},
+			"output_config": {"effort": "low"},
+			"anthropic_beta": ["thinking-display-updates-2026-08-18"]
+		}`, string(body))
+		assert.True(t, ReturnsProgressUpdates(in))
+	})
+
+	t.Run("other adaptive models disable thinking", func(t *testing.T) {
+		// Omitting thinking would leave it on for Claude Opus 5.
+		in := bedrockRequest("global.anthropic.claude-opus-5", "none", responses.ReasoningDisplayUpdates)
+		out := NativeRequestToConverseRequest(in)
+
+		body, err := sonic.Marshal(out.AdditionalModelRequestFields)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"thinking": {"type": "disabled"}}`, string(body), "display is invalid with disabled")
 		assert.False(t, ReturnsProgressUpdates(in))
+	})
+
+	t.Run("budget models send no thinking config, as before", func(t *testing.T) {
+		in := bedrockRequest("anthropic.claude-sonnet-4-5-20250929-v1:0", "none", "")
+		assert.Nil(t, NativeRequestToConverseRequest(in).AdditionalModelRequestFields)
 	})
 }
 

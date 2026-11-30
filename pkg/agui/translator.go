@@ -635,6 +635,45 @@ func (t *Translator) handleOutputItemAdded(item responses.ChunkOutputItemData) [
 // the upstream item's type, and (for terminal items like image gen)
 // fires off the actual payload event.
 func (t *Translator) handleOutputItemDone(item responses.ChunkOutputItemData) []Event {
+	out := t.closeOutputItem(item)
+	if ev := progressUpdateEvent(item); ev != nil {
+		out = append(out, ev)
+	}
+	return out
+}
+
+// progressUpdateEvent returns the hastekit.progress_update event for an item
+// that is a progress update (ChunkOutputItemData.IsProgressUpdate) with text,
+// or nil.
+func progressUpdateEvent(item responses.ChunkOutputItemData) Event {
+	if !item.IsProgressUpdate() {
+		return nil
+	}
+
+	text := ""
+	if item.Summary != nil {
+		text = reasoningSummaryText(*item.Summary)
+	}
+	if item.Content != nil {
+		for _, c := range *item.Content {
+			if c.OfOutputText != nil {
+				text += c.OfOutputText.Text
+			}
+		}
+	}
+	if text == "" {
+		return nil
+	}
+
+	return &CustomEvent{
+		BaseEvent: baseNow(),
+		Name:      CustomNameProgressUpdate,
+		Value:     ProgressUpdate{MessageID: item.Id, Text: text},
+	}
+}
+
+// closeOutputItem closes the AG-UI bracket events for a finished item.
+func (t *Translator) closeOutputItem(item responses.ChunkOutputItemData) []Event {
 	switch item.Type {
 	case "message":
 		if t.openTextMessageID != item.Id {

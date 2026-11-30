@@ -31,6 +31,43 @@ func (p *ReasoningParam) WithoutDisplay() *ReasoningParam {
 	return &c
 }
 
+// WithoutThoughtSignatures returns the list with Gemini's thought signatures
+// removed from assistant messages and function calls, for providers whose
+// wire format has no such field and would reject it. Items that carry none are
+// shared, not copied, and l itself is never modified.
+func (l InputMessageList) WithoutThoughtSignatures() InputMessageList {
+	var out InputMessageList
+	for i, item := range l {
+		switch {
+		case item.OfOutputMessage != nil && item.OfOutputMessage.ThoughtSignature != nil:
+			m := *item.OfOutputMessage
+			m.ThoughtSignature = nil
+			item.OfOutputMessage = &m
+		case item.OfEasyInput != nil && item.OfEasyInput.ThoughtSignature != nil:
+			m := *item.OfEasyInput
+			m.ThoughtSignature = nil
+			item.OfEasyInput = &m
+		case item.OfFunctionCall != nil && item.OfFunctionCall.ThoughtSignature != nil:
+			m := *item.OfFunctionCall
+			m.ThoughtSignature = nil
+			item.OfFunctionCall = &m
+		default:
+			if out != nil {
+				out = append(out, item)
+			}
+			continue
+		}
+		if out == nil {
+			out = append(make(InputMessageList, 0, len(l)), l[:i]...)
+		}
+		out = append(out, item)
+	}
+	if out == nil {
+		return l
+	}
+	return out
+}
+
 // Phase labels the part an assistant output item plays in a turn. The values
 // are the ones OpenAI's Responses API uses for the `phase` field of assistant
 // messages.

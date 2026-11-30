@@ -25,11 +25,12 @@ type ConverseStreamToNativeConverter struct {
 	currentOutputID  string
 	blockStarted     bool // whether output_item.added / content_part.added have been emitted
 
-	completedOutputs []responses.OutputMessageUnion
-	accumulatedText  string
-	accumulatedArgs  string
-	accumulatedSig   string // accumulated reasoning signature
-	stopReason       string // from messageStop event
+	completedOutputs    []responses.OutputMessageUnion
+	accumulatedText     string
+	accumulatedArgs     string
+	accumulatedSig      string // accumulated reasoning signature
+	accumulatedRedacted string // accumulated redacted reasoning (base64)
+	stopReason          string // from messageStop event
 
 	// Usage from metadata event (arrives after messageStop in Bedrock)
 	usage *responses.Usage
@@ -114,6 +115,7 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockStart(block *StreamC
 	c.accumulatedText = ""
 	c.accumulatedArgs = ""
 	c.accumulatedSig = ""
+	c.accumulatedRedacted = ""
 	c.blockStarted = false
 
 	if block.Start != nil && block.Start.ToolUse != nil {
@@ -244,6 +246,21 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockDelta(delta *StreamC
 
 	if delta.Delta.ReasoningContent != nil {
 		var chunks []*responses.ResponseChunk
+
+		if redacted := delta.Delta.ReasoningContent.RedactedContent; redacted != "" {
+			// A redacted block has no summary, so no summary part is opened.
+			if !c.blockStarted {
+				c.blockStarted = true
+				c.currentBlockType = "reasoning"
+				if c.currentOutputID == "" {
+					c.currentOutputID = responses.NewOutputItemReasoningID()
+				}
+				chunks = append(chunks, c.buildOutputItemAddedReasoning())
+			}
+			c.accumulatedRedacted += redacted
+			return chunks
+		}
+
 		chunks = append(chunks, c.ensureReasoningBlockStarted()...)
 
 		if delta.Delta.ReasoningContent.Text != "" {
@@ -330,6 +347,29 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockStop(block *StreamCo
 				Arguments: c.accumulatedArgs,
 			},
 		})
+	} else if c.currentBlockType == "reasoning" && c.accumulatedRedacted != "" {
+		// Stored with no summary, which marks it redacted
+		// (ReasoningMessage.IsRedacted), so it goes back as redactedContent.
+		chunks = append(chunks, &responses.ResponseChunk{
+			OfOutputItemDone: &responses.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
+				Type:           constants.ChunkTypeOutputItemDone("response.output_item.done"),
+				SequenceNumber: c.nextSeqNum(),
+				OutputIndex:    c.outputIndex,
+				Item: responses.ChunkOutputItemData{
+					Type:             "reasoning",
+					Id:               c.currentOutputID,
+					Status:           "completed",
+					EncryptedContent: utils.Ptr(c.accumulatedRedacted),
+				},
+			},
+		})
+
+		c.completedOutputs = append(c.completedOutputs, responses.OutputMessageUnion{
+			OfReasoning: &responses.ReasoningMessage{
+				ID:               c.currentOutputID,
+				EncryptedContent: utils.Ptr(c.accumulatedRedacted),
+			},
+		})
 	} else if c.currentBlockType == "reasoning" {
 		// Ensure start events were emitted
 		chunks = append(chunks, c.ensureReasoningBlockStarted()...)
@@ -356,6 +396,7 @@ func (c *ConverseStreamToNativeConverter) handleContentBlockStop(block *StreamCo
 	c.currentOutputID = ""
 	c.accumulatedText = ""
 	c.accumulatedSig = ""
+	c.accumulatedRedacted = ""
 
 	return chunks
 }

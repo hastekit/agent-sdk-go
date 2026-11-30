@@ -19,6 +19,9 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 		r.Reasoning.Effort = nil
 	}
 
+	// Gemini's thought signatures are not part of the OpenAI-style format.
+	r.Input.OfInputMessageList = in.Input.OfInputMessageList.WithoutThoughtSignatures()
+
 	// Filter out image generation tools as xAI doesn't support image generation as a tool.
 	// xAI supports image generation via a separate api.
 	tools := []responses2.ToolUnion{}
