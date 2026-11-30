@@ -31,14 +31,23 @@ func (p *ReasoningParam) WithoutDisplay() *ReasoningParam {
 	return &c
 }
 
-// WithoutThoughtSignatures returns the list with Gemini's thought signatures
-// removed from assistant messages and function calls, for providers whose
-// wire format has no such field and would reject it. Items that carry none are
-// shared, not copied, and l itself is never modified.
-func (l InputMessageList) WithoutThoughtSignatures() InputMessageList {
+// ForOpenAI returns the list with the fields OpenAI's Responses API doesn't
+// define removed, for providers that use that wire format and reject unknown
+// fields (OpenAI, xAI):
+//   - Gemini's thought signatures on assistant messages and function calls;
+//   - Phase on reasoning items. OpenAI defines phase only on messages, so a
+//     message keeps its phase.
+//
+// Items that carry none of these are shared, not copied, and l itself is never
+// modified.
+func (l InputMessageList) ForOpenAI() InputMessageList {
 	var out InputMessageList
 	for i, item := range l {
 		switch {
+		case item.OfReasoning != nil && item.OfReasoning.Phase != "":
+			m := *item.OfReasoning
+			m.Phase = ""
+			item.OfReasoning = &m
 		case item.OfOutputMessage != nil && item.OfOutputMessage.ThoughtSignature != nil:
 			m := *item.OfOutputMessage
 			m.ThoughtSignature = nil
