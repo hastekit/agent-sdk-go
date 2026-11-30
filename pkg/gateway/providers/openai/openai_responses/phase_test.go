@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/bytedance/sonic"
-	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"github.com/stretchr/testify/assert"
@@ -116,103 +115,26 @@ func TestNativeRequestToRequest_DropsGeminiThoughtSignatures(t *testing.T) {
 		"the caller's history is not modified")
 }
 
-func TestNativeRequestToRequest_DropsPhaseFromReasoningOnly(t *testing.T) {
-	// A Claude progress update is a reasoning item with phase "commentary";
-	// OpenAI defines phase only on messages.
+// The gateway's OpenAI endpoint serves native output to OpenAI clients; the
+// phase on Claude progress updates (reasoning items) is not part of OpenAI's
+
+func TestNativeRequestToRequest_ClaudeProgressUpdateIsCommentary(t *testing.T) {
+	// A conversation that moves from Claude to OpenAI: the progress update is
+	// already an OpenAI commentary message; only Claude's signature goes.
 	in := &responses.Request{
 		Model: "gpt-5.5",
 		Input: responses.InputUnion{OfInputMessageList: responses.InputMessageList{
-			{OfReasoning: &responses.ReasoningMessage{
-				ID: "rs_1", Phase: responses.PhaseCommentary, EncryptedContent: utils.Ptr("sig"),
-				Summary: []responses.SummaryTextContent{{Text: "Editing auth.py."}},
-			}},
 			{OfOutputMessage: &responses.OutputMessage{
-				ID: "msg_1", Role: "assistant", Phase: responses.PhaseCommentary,
-				Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "Checking auth.py."}}},
+				ID: "msg_1", Role: "assistant", Phase: responses.PhaseCommentary, ThinkingSignature: utils.Ptr("sig-claude"),
+				Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "Editing auth.py."}}},
 			}},
 		}},
 	}
 
-	out := NativeRequestToRequest(in)
-
-	list := out.Input.OfInputMessageList
-	require.Len(t, list, 2)
-	reasoning, err := sonic.Marshal(&list[0])
+	body, err := sonic.Marshal(NativeRequestToRequest(in))
 	require.NoError(t, err)
-	assert.NotContains(t, string(reasoning), `"phase"`)
-	message, err := sonic.Marshal(&list[1])
-	require.NoError(t, err)
-	assert.Contains(t, string(message), `"phase":"commentary"`)
-	assert.Equal(t, responses.PhaseCommentary, in.Input.OfInputMessageList[0].OfReasoning.Phase,
+	assert.Contains(t, string(body), `"phase":"commentary"`)
+	assert.NotContains(t, string(body), "thinking_signature")
+	assert.Equal(t, "sig-claude", *in.Input.OfInputMessageList[0].OfOutputMessage.ThinkingSignature,
 		"the caller's history is not modified")
-}
-
-// The gateway's OpenAI endpoint serves native output to OpenAI clients; the
-// phase on Claude progress updates (reasoning items) is not part of OpenAI's
-// schema, so it is dropped there. Messages keep theirs.
-func TestNativeResponseToResponse_DropsPhaseFromReasoningOnly(t *testing.T) {
-	in := &responses.Response{
-		ID: "resp_1",
-		Output: []responses.OutputMessageUnion{
-			{OfReasoning: &responses.ReasoningMessage{
-				ID: "rs_1", Phase: responses.PhaseCommentary, EncryptedContent: utils.Ptr("sig"),
-				Summary: []responses.SummaryTextContent{{Text: "Editing auth.py."}},
-			}},
-			{OfOutputMessage: &responses.OutputMessage{
-				ID: "msg_1", Role: "assistant", Phase: responses.PhaseFinalAnswer,
-				Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "Fixed."}}},
-			}},
-		},
-	}
-
-	out := NativeResponseToResponse(in)
-
-	body, err := sonic.Marshal(out)
-	require.NoError(t, err)
-	assert.NotContains(t, string(body), `"phase":"commentary"`)
-	assert.Contains(t, string(body), `"phase":"final_answer"`)
-	assert.Contains(t, string(body), `"text":"Editing auth.py."`, "the update's text is still served")
-	assert.Equal(t, responses.PhaseCommentary, in.Output[0].OfReasoning.Phase, "the native response is not modified")
-}
-
-func TestNativeResponseChunkToResponseChunk_DropsPhaseFromReasoningOnly(t *testing.T) {
-	update := &responses.ReasoningMessage{
-		ID: "rs_1", Phase: responses.PhaseCommentary, EncryptedContent: utils.Ptr("sig"),
-		Summary: []responses.SummaryTextContent{{Text: "Editing auth.py."}},
-	}
-	chunks := []*responses.ResponseChunk{
-		{OfOutputItemDone: &responses.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
-			Item: responses.ChunkOutputItemData{
-				Type: "reasoning", Id: "rs_1", Phase: responses.PhaseCommentary,
-				Summary: &update.Summary, EncryptedContent: update.EncryptedContent,
-			},
-		}},
-		{OfOutputItemDone: &responses.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{
-			Item: responses.ChunkOutputItemData{
-				Type: "message", Id: "msg_1", Role: "assistant", Phase: responses.PhaseCommentary,
-				Content: &responses.ChunkOutputItemContent{{OfOutputText: &responses.OutputTextContent{Text: "Checking auth.py."}}},
-			},
-		}},
-		{OfResponseCompleted: &responses.ChunkResponse[constants.ChunkTypeResponseCompleted]{
-			Response: responses.ChunkResponseData{Id: "resp_1", Output: []responses.OutputMessageUnion{{OfReasoning: update}}},
-		}},
-		{OfOutputTextDelta: &responses.ChunkOutputText[constants.ChunkTypeOutputTextDelta]{ItemId: "msg_2", Delta: "Fixed."}},
-	}
-
-	var bodies []string
-	for _, in := range chunks {
-		out := NativeResponseChunkToResponseChunk(in)
-		assert.Equal(t, in.ChunkType(), out.ChunkType())
-		body, err := sonic.Marshal(out)
-		require.NoError(t, err)
-		bodies = append(bodies, string(body))
-	}
-
-	assert.NotContains(t, bodies[0], `"phase"`, "reasoning item done")
-	assert.Contains(t, bodies[1], `"phase":"commentary"`, "messages keep their phase")
-	assert.NotContains(t, bodies[2], `"phase"`, "reasoning item in response.completed")
-	assert.Contains(t, bodies[3], `"delta":"Fixed."`, "other chunks pass through")
-
-	assert.Equal(t, responses.PhaseCommentary, chunks[0].OfOutputItemDone.Item.Phase, "native chunks are not modified")
-	assert.Equal(t, responses.PhaseCommentary, update.Phase)
 }

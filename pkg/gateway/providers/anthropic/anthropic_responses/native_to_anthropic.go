@@ -138,6 +138,44 @@ func nativeReasoningToThinking(model string, reasoning *responses2.ReasoningPara
 	return thinking
 }
 
+// nativeOutputMessageToContents turns an assistant message into Claude content:
+// the thinking block a Claude progress update came from, or text blocks.
+func nativeOutputMessageToContents(m *responses2.OutputMessage) Contents {
+	contents := Contents{}
+	if m.Content == nil {
+		return contents
+	}
+	for _, c := range *m.Content {
+		if c.OfOutputText != nil {
+			contents = append(contents, ContentUnion{OfText: &TextContent{
+				Text:      c.OfOutputText.Text,
+				Citations: NativeAnnotationsToCitations(c.OfOutputText.Annotations),
+			}})
+		}
+	}
+	if thinking := progressUpdateThinking(m.Phase, m.ThinkingSignature, contents); thinking != nil {
+		return Contents{{OfThinking: thinking}}
+	}
+	return contents
+}
+
+// progressUpdateThinking returns the thinking block a Claude progress update
+// came from (see ProgressUpdateMessage), rebuilt from the message's text and
+// signature, or nil when the message isn't one. A commentary message with no
+// Claude signature, such as OpenAI's own, stays text.
+func progressUpdateThinking(phase responses2.Phase, signature *string, contents Contents) *ThinkingContent {
+	if phase != responses2.PhaseCommentary || signature == nil || *signature == "" {
+		return nil
+	}
+	text := ""
+	for _, c := range contents {
+		if c.OfText != nil {
+			text += c.OfText.Text
+		}
+	}
+	return &ThinkingContent{Thinking: text, Signature: *signature}
+}
+
 // nativeReasoningToContent turns a reasoning item back into the block Claude
 // returned: redacted_thinking for a redacted item (see
 // ReasoningMessage.IsRedacted), thinking with its text and signature otherwise.
@@ -329,10 +367,28 @@ func NativeMessagesToMessage(in responses2.InputUnion) []MessageUnion {
 					}
 				}
 
+				// A Claude progress update, reloaded from stored history,
+				// goes back as the thinking block it came from.
+				if thinking := progressUpdateThinking(nativeMessage.OfEasyInput.Phase, nativeMessage.OfEasyInput.ThinkingSignature, contents); thinking != nil {
+					contents = Contents{{OfThinking: thinking}}
+				}
+
 				out = append(out, MessageUnion{
 					Role:    NativeRoleToRole(nativeMessage.OfEasyInput.Role),
 					Content: ContentUnionParam{OfList: contents},
 				})
+			}
+
+			// Assistant reply from an earlier step, as the agent loop keeps it
+			// in memory (it comes back as an EasyMessage once stored and
+			// reloaded).
+			if nativeMessage.OfOutputMessage != nil {
+				if contents := nativeOutputMessageToContents(nativeMessage.OfOutputMessage); len(contents) > 0 {
+					out = append(out, MessageUnion{
+						Role:    RoleAssistant,
+						Content: ContentUnionParam{OfList: contents},
+					})
+				}
 			}
 
 			if nativeMessage.OfInputMessage != nil {
@@ -581,15 +637,7 @@ func NativeResponseToResponse(in *responses2.Response) *Response {
 
 	for _, nativeOutput := range in.Output {
 		if nativeOutput.OfOutputMessage != nil {
-			for _, nativeContent := range *nativeOutput.OfOutputMessage.Content {
-				contents = append(contents, ContentUnion{
-					OfText: &TextContent{
-						Type:      "text",
-						Text:      nativeContent.OfOutputText.Text,
-						Citations: NativeAnnotationsToCitations(nativeContent.OfOutputText.Annotations),
-					},
-				})
-			}
+			contents = append(contents, nativeOutputMessageToContents(nativeOutput.OfOutputMessage)...)
 		}
 
 		if nativeOutput.OfFunctionCall != nil {
@@ -726,12 +774,31 @@ func NativeResponseToResponse(in *responses2.Response) *Response {
 type NativeResponseChunkToResponseChunkConverter struct {
 	OfResponseCreated *responses2.ChunkResponse[constants.ChunkTypeResponseCreated]
 	outputIndex       int
+
+	// heldCommentary is set while a commentary message streams. Whether it is
+	// a Claude progress update (a thinking block) or text is known only from
+	// the signature on its output_item.done, so its events are held until then.
+	heldCommentary bool
+	heldText       string
 }
 
 // NativeResponseChunkToResponseChunk converts a single native chunk to zero or more Anthropic chunks.
 func (c *NativeResponseChunkToResponseChunkConverter) NativeResponseChunkToResponseChunk(in *responses2.ResponseChunk) []ResponseChunk {
 	if in == nil {
 		return nil
+	}
+
+	if c.heldCommentary {
+		switch {
+		case in.OfOutputTextDelta != nil:
+			c.heldText += in.OfOutputTextDelta.Delta
+			return nil
+		case in.OfContentPartAdded != nil, in.OfOutputTextAnnotationAdded != nil,
+			in.OfOutputTextDone != nil, in.OfContentPartDone != nil:
+			return nil
+		case in.OfOutputItemDone != nil && in.OfOutputItemDone.Item.Type == "message":
+			return c.releaseCommentary(in.OfOutputItemDone.Item)
+		}
 	}
 
 	switch {
@@ -803,6 +870,12 @@ func (c *NativeResponseChunkToResponseChunkConverter) handleResponseCreated(resp
 // handleOutputItemAdded emits content_block_start for function_call only
 // (text/message items defer to content_part.added since content type isn't known yet)
 func (c *NativeResponseChunkToResponseChunkConverter) handleOutputItemAdded(item *responses2.ChunkOutputItem[constants.ChunkTypeOutputItemAdded]) []ResponseChunk {
+	if item.Item.IsProgressUpdate() {
+		c.heldCommentary = true
+		c.heldText = ""
+		return nil
+	}
+
 	if item.Item.Type == "function_call" {
 		return []ResponseChunk{
 			c.buildContentBlockStartToolUse(item.OutputIndex, *item.Item.CallID, *item.Item.Name, item.Item.Arguments),
@@ -822,6 +895,37 @@ func (c *NativeResponseChunkToResponseChunkConverter) handleOutputItemAdded(item
 	}
 
 	return nil
+}
+
+// releaseCommentary emits a held commentary message once it is done: as the
+// thinking block it came from when it carries a Claude signature, otherwise as
+// text.
+func (c *NativeResponseChunkToResponseChunkConverter) releaseCommentary(item responses2.ChunkOutputItemData) []ResponseChunk {
+	c.heldCommentary = false
+
+	text := c.heldText
+	if item.Content != nil {
+		text = ""
+		for _, content := range *item.Content {
+			if content.OfOutputText != nil {
+				text += content.OfOutputText.Text
+			}
+		}
+	}
+
+	if sig := item.ThinkingSignature; sig != nil && *sig != "" {
+		return []ResponseChunk{
+			c.buildContentBlockStartThinking(c.outputIndex),
+			c.buildContentBlockDeltaThinking(c.outputIndex, text),
+			c.buildContentBlockDeltaSignature(c.outputIndex, *sig),
+			c.buildContentBlockStop(c.outputIndex),
+		}
+	}
+	return []ResponseChunk{
+		c.buildContentBlockStartText(c.outputIndex, ""),
+		c.buildContentBlockDeltaText(c.outputIndex, text),
+		c.buildContentBlockStop(c.outputIndex),
+	}
 }
 
 // handleContentPartAdded emits content_block_start for text

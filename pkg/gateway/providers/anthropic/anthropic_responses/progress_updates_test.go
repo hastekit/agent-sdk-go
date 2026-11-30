@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/bytedance/sonic"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"github.com/stretchr/testify/assert"
@@ -129,7 +130,7 @@ func TestNativeRequestToRequest_BudgetModelKeepsBudget(t *testing.T) {
 	assert.Equal(t, ThinkingDisplaySummarized, out.Thinking.Display)
 }
 
-func TestToNativeResponse_MarksProgressUpdates(t *testing.T) {
+func TestToNativeResponse_ProgressUpdateIsCommentaryMessage(t *testing.T) {
 	var resp Response
 	require.NoError(t, sonic.Unmarshal([]byte(progressUpdatesResponseJSON), &resp))
 
@@ -139,28 +140,30 @@ func TestToNativeResponse_MarksProgressUpdates(t *testing.T) {
 	require.Len(t, out.Output, 3)
 
 	reasoning := out.Output[0].OfReasoning
-	require.NotNil(t, reasoning)
-	assert.Equal(t, responses.Phase(""), reasoning.Phase, "an empty block is reasoning, not an update")
+	require.NotNil(t, reasoning, "an empty block is reasoning, not an update")
 	assert.Equal(t, "EqMBCkYICxIM-reasoning", *reasoning.EncryptedContent)
-	assert.False(t, out.Output[0].IsProgressUpdate())
 
-	update := out.Output[1].OfReasoning
+	// The update is an assistant message with phase "commentary", as OpenAI
+	// returns its own, carrying the thinking block's signature.
+	update := out.Output[1].OfOutputMessage
 	require.NotNil(t, update)
-	assert.Equal(t, responses.PhaseCommentary, update.Phase)
-	assert.Equal(t, progressUpdateText, update.Summary[0].Text)
-	assert.Equal(t, "Es8CCkYICxIM-update", *update.EncryptedContent)
 	assert.True(t, out.Output[1].IsProgressUpdate())
+	assert.Equal(t, responses.PhaseCommentary, update.Phase)
+	assert.Equal(t, constants.RoleAssistant, update.Role)
+	assert.Equal(t, progressUpdateText, (*update.Content)[0].OfOutputText.Text)
+	require.NotNil(t, update.ThinkingSignature)
+	assert.Equal(t, "Es8CCkYICxIM-update", *update.ThinkingSignature)
 
 	require.NotNil(t, out.Output[2].OfFunctionCall)
 	assert.Equal(t, "edit_file", out.Output[2].OfFunctionCall.Name)
 }
 
-func TestToNativeResponse_NoPhaseWithoutUpdatesDisplay(t *testing.T) {
+func TestToNativeResponse_NoUpdatesWithoutUpdatesDisplay(t *testing.T) {
 	var resp Response
 	require.NoError(t, sonic.Unmarshal([]byte(progressUpdatesResponseJSON), &resp))
 
 	// Under "summarized" (or with no request at hand) a block with text can
-	// be either kind, so nothing is marked.
+	// be either kind, so every thinking block stays reasoning.
 	summarized := updatesRequest("claude-opus-5-5")
 	summarized.Reasoning.Display = responses.ReasoningDisplaySummarized
 
@@ -170,80 +173,102 @@ func TestToNativeResponse_NoPhaseWithoutUpdatesDisplay(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := resp.ToNativeResponse(req)
-			for _, item := range out.Output {
-				assert.False(t, item.IsProgressUpdate())
-			}
+			require.Len(t, out.Output, 3)
+			assert.NotNil(t, out.Output[0].OfReasoning)
+			assert.NotNil(t, out.Output[1].OfReasoning)
+			assert.False(t, out.Output[1].IsProgressUpdate())
 		})
 	}
 }
 
-func TestStreaming_MarksProgressUpdates(t *testing.T) {
-	// Documented "updates" event sequence: an empty reasoning block, a
-	// progress-update block, then the tool_use it introduces.
-	events := []string{
-		`{"type":"message_start","message":{"id":"msg_01","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":120,"output_tokens":1}}}`,
-		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
-		`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}`,
-		`{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"EqMBCkYICxIM-reasoning"}}`,
-		`{"type":"content_block_stop","index":0}`,
-		`{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
-		`{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"` + progressUpdateText + `"}}`,
-		`{"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"Es8CCkYICxIM-update"}}`,
-		`{"type":"content_block_stop","index":1}`,
-		`{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_01D7FLrfh4GYq7yT1ULFeyMV","name":"edit_file","input":{}}}`,
-		`{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"auth.py\"}"}}`,
-		`{"type":"content_block_stop","index":2}`,
-		`{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":80}}`,
-		`{"type":"message_stop"}`,
-	}
+// progressUpdatesEvents is the documented "updates" event sequence: an empty
+// reasoning block, a progress-update block, then the tool_use it introduces.
+var progressUpdatesEvents = []string{
+	`{"type":"message_start","message":{"id":"msg_01","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":120,"output_tokens":1}}}`,
+	`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
+	`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}`,
+	`{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"EqMBCkYICxIM-reasoning"}}`,
+	`{"type":"content_block_stop","index":0}`,
+	`{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
+	`{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"` + progressUpdateText + `"}}`,
+	`{"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"Es8CCkYICxIM-update"}}`,
+	`{"type":"content_block_stop","index":1}`,
+	`{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_01D7FLrfh4GYq7yT1ULFeyMV","name":"edit_file","input":{}}}`,
+	`{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"auth.py\"}"}}`,
+	`{"type":"content_block_stop","index":2}`,
+	`{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":80}}`,
+	`{"type":"message_stop"}`,
+}
 
-	converter := &ResponseChunkToNativeResponseChunkConverter{ProgressUpdates: true}
-	var done []responses.ChunkOutputItemData
-	var completed *responses.ChunkResponseData
-	for _, e := range events {
+func streamProgressUpdates(t *testing.T, progressUpdates bool) []*responses.ResponseChunk {
+	t.Helper()
+	converter := &ResponseChunkToNativeResponseChunkConverter{ProgressUpdates: progressUpdates}
+	var out []*responses.ResponseChunk
+	for _, e := range progressUpdatesEvents {
 		chunk := &ResponseChunk{}
 		require.NoError(t, sonic.Unmarshal([]byte(e), chunk), e)
-		for _, native := range converter.ResponseChunkToNativeResponseChunk(chunk) {
-			if native.OfOutputItemDone != nil {
-				done = append(done, native.OfOutputItemDone.Item)
-			}
-			if native.OfResponseCompleted != nil {
-				completed = &native.OfResponseCompleted.Response
-			}
+		out = append(out, converter.ResponseChunkToNativeResponseChunk(chunk)...)
+	}
+	return out
+}
+
+func TestStreaming_ProgressUpdateIsCommentaryMessage(t *testing.T) {
+	chunks := streamProgressUpdates(t, true)
+
+	var added, done []responses.ChunkOutputItemData
+	var textDeltas []string
+	var completed *responses.ChunkResponseData
+	for _, c := range chunks {
+		switch {
+		case c.OfOutputItemAdded != nil:
+			added = append(added, c.OfOutputItemAdded.Item)
+		case c.OfOutputItemDone != nil:
+			done = append(done, c.OfOutputItemDone.Item)
+		case c.OfOutputTextDelta != nil:
+			textDeltas = append(textDeltas, c.OfOutputTextDelta.Delta)
+		case c.OfReasoningSummaryTextDelta != nil && c.OfReasoningSummaryTextDelta.Delta != "":
+			t.Errorf("the update streamed as reasoning: %q", c.OfReasoningSummaryTextDelta.Delta)
+		case c.OfResponseCompleted != nil:
+			completed = &c.OfResponseCompleted.Response
 		}
 	}
 
+	// The update is announced as a commentary message once its text arrives,
+	// and streams as ordinary output text.
+	require.Len(t, added, 3)
+	assert.Equal(t, "reasoning", added[0].Type)
+	assert.Equal(t, "message", added[1].Type)
+	assert.True(t, added[1].IsProgressUpdate())
+	assert.Equal(t, []string{progressUpdateText}, textDeltas)
+
 	require.Len(t, done, 3)
-	assert.False(t, done[0].IsProgressUpdate())
+	assert.Equal(t, "reasoning", done[0].Type)
 	assert.Equal(t, "EqMBCkYICxIM-reasoning", *done[0].EncryptedContent)
 	assert.True(t, done[1].IsProgressUpdate())
-	assert.Equal(t, progressUpdateText, (*done[1].Summary)[0].Text)
-	assert.Equal(t, "Es8CCkYICxIM-update", *done[1].EncryptedContent)
+	assert.Equal(t, progressUpdateText, (*done[1].Content)[0].OfOutputText.Text)
+	require.NotNil(t, done[1].ThinkingSignature)
+	assert.Equal(t, "Es8CCkYICxIM-update", *done[1].ThinkingSignature)
 	assert.Equal(t, "function_call", done[2].Type)
 
 	require.NotNil(t, completed)
 	require.Len(t, completed.Output, 3)
-	assert.False(t, completed.Output[0].IsProgressUpdate())
+	assert.NotNil(t, completed.Output[0].OfReasoning)
 	assert.True(t, completed.Output[1].IsProgressUpdate())
-	assert.NotEqual(t, completed.Output[0].OfReasoning.ID, completed.Output[1].OfReasoning.ID,
-		"each thinking block stays its own reasoning item")
+	assert.Equal(t, "Es8CCkYICxIM-update", *completed.Output[1].OfOutputMessage.ThinkingSignature)
 }
 
-func TestStreaming_NoPhaseWhenNotRequested(t *testing.T) {
-	converter := &ResponseChunkToNativeResponseChunkConverter{}
-	converter.ResponseChunkToNativeResponseChunk(createMessageStartChunk("msg_01", "claude-opus-4-6"))
-	converter.ResponseChunkToNativeResponseChunk(createThinkingBlockStartChunk(0, ""))
-	converter.ResponseChunkToNativeResponseChunk(createThinkingDeltaChunk(0, "summarized reasoning"))
-	result := converter.ResponseChunkToNativeResponseChunk(createBlockStopChunk(0))
-
-	var item *responses.ChunkOutputItemData
-	for _, c := range result {
+func TestStreaming_NoUpdatesWhenNotRequested(t *testing.T) {
+	var done []responses.ChunkOutputItemData
+	for _, c := range streamProgressUpdates(t, false) {
 		if c.OfOutputItemDone != nil {
-			item = &c.OfOutputItemDone.Item
+			done = append(done, c.OfOutputItemDone.Item)
 		}
 	}
-	require.NotNil(t, item)
-	assert.Equal(t, responses.Phase(""), item.Phase)
+
+	require.Len(t, done, 3)
+	assert.Equal(t, "reasoning", done[0].Type)
+	assert.Equal(t, "reasoning", done[1].Type, "without updates requested a block with text is reasoning")
+	assert.Equal(t, progressUpdateText, (*done[1].Summary)[0].Text)
 }
 
 func TestProgressUpdates_RoundTripUnchanged(t *testing.T) {
@@ -251,38 +276,124 @@ func TestProgressUpdates_RoundTripUnchanged(t *testing.T) {
 	require.NoError(t, sonic.Unmarshal([]byte(progressUpdatesResponseJSON), &resp))
 	out := resp.ToNativeResponse(NativeRequestToRequest(updatesRequest("claude-opus-5-5")))
 
-	// The agent loop feeds the output back as input on the next turn.
+	// The agent loop feeds the output back as input on the next step.
 	var history responses.InputMessageList
 	for _, item := range out.Output {
 		in, err := item.AsInput()
 		require.NoError(t, err)
 		history = append(history, in)
 	}
+
+	check := func(t *testing.T, history responses.InputMessageList) {
+		msgs := NativeMessagesToMessage(responses.InputUnion{OfInputMessageList: history})
+
+		var blocks []ContentUnion
+		for _, m := range msgs {
+			assert.Equal(t, RoleAssistant, m.Role)
+			blocks = append(blocks, m.Content.OfList...)
+		}
+		require.Len(t, blocks, 3)
+
+		require.NotNil(t, blocks[0].OfThinking)
+		assert.Equal(t, "", blocks[0].OfThinking.Thinking)
+		assert.Equal(t, "EqMBCkYICxIM-reasoning", blocks[0].OfThinking.Signature)
+
+		// The commentary message goes back as the thinking block it came from.
+		require.NotNil(t, blocks[1].OfThinking)
+		wire, err := sonic.Marshal(&blocks[1])
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"type":"thinking","thinking":"`+progressUpdateText+`","signature":"Es8CCkYICxIM-update"}`, string(wire))
+
+		require.NotNil(t, blocks[2].OfToolUse)
+		assert.Equal(t, "toolu_01D7FLrfh4GYq7yT1ULFeyMV", blocks[2].OfToolUse.ID)
+	}
+
+	t.Run("in memory", func(t *testing.T) { check(t, history) })
+
+	t.Run("after a JSON round trip", func(t *testing.T) {
+		// Stored history reloads assistant messages as EasyMessage.
+		buf, err := sonic.Marshal(history)
+		require.NoError(t, err)
+		var reloaded responses.InputMessageList
+		require.NoError(t, sonic.Unmarshal(buf, &reloaded))
+		require.NotNil(t, reloaded[1].OfEasyInput)
+		check(t, reloaded)
+	})
+}
+
+func TestOpenAICommentaryGoesToClaudeAsText(t *testing.T) {
+	// OpenAI's own commentary has no Claude signature, so Claude gets text.
+	history := responses.InputMessageList{{OfOutputMessage: &responses.OutputMessage{
+		ID: "msg_1", Role: constants.RoleAssistant, Phase: responses.PhaseCommentary,
+		Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "Checking auth.py."}}},
+	}}}
+
 	msgs := NativeMessagesToMessage(responses.InputUnion{OfInputMessageList: history})
 
-	var blocks []ContentUnion
-	for _, m := range msgs {
-		assert.Equal(t, RoleAssistant, m.Role)
-		blocks = append(blocks, m.Content.OfList...)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].Content.OfList, 1)
+	require.NotNil(t, msgs[0].Content.OfList[0].OfText)
+	assert.Equal(t, "Checking auth.py.", msgs[0].Content.OfList[0].OfText.Text)
+}
+
+func TestAssistantTextFromEarlierStepIsSent(t *testing.T) {
+	// Within a run the agent loop keeps the model's replies as OutputMessage
+	// items; these used to be dropped from the next request.
+	history := responses.InputMessageList{
+		{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: utils.Ptr("Fix the test.")}}},
+		{OfOutputMessage: &responses.OutputMessage{
+			ID: "msg_1", Role: constants.RoleAssistant,
+			Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "Looking at auth.py first."}}},
+		}},
 	}
-	require.Len(t, blocks, 3)
 
-	require.NotNil(t, blocks[0].OfThinking)
-	assert.Equal(t, "", blocks[0].OfThinking.Thinking)
-	assert.Equal(t, "EqMBCkYICxIM-reasoning", blocks[0].OfThinking.Signature)
+	msgs := NativeMessagesToMessage(responses.InputUnion{OfInputMessageList: history})
 
-	require.NotNil(t, blocks[1].OfThinking)
-	assert.Equal(t, progressUpdateText, blocks[1].OfThinking.Thinking)
-	assert.Equal(t, "Es8CCkYICxIM-update", blocks[1].OfThinking.Signature)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, RoleAssistant, msgs[1].Role)
+	assert.Equal(t, "Looking at auth.py first.", msgs[1].Content.OfList[0].OfText.Text)
+}
 
-	require.NotNil(t, blocks[2].OfToolUse)
-	assert.Equal(t, "toolu_01D7FLrfh4GYq7yT1ULFeyMV", blocks[2].OfToolUse.ID)
+func TestGatewayOutbound_ProgressUpdateIsThinking(t *testing.T) {
+	var resp Response
+	require.NoError(t, sonic.Unmarshal([]byte(progressUpdatesResponseJSON), &resp))
+	native := resp.ToNativeResponse(NativeRequestToRequest(updatesRequest("claude-opus-5-5")))
 
-	// The SDK's phase label stays on the SDK side; the wire block is the one
-	// Claude returned.
-	wire, err := sonic.Marshal(&blocks[1])
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"type":"thinking","thinking":"`+progressUpdateText+`","signature":"Es8CCkYICxIM-update"}`, string(wire))
+	t.Run("non-streaming", func(t *testing.T) {
+		out := NativeResponseToResponse(native)
+		require.Len(t, out.Content, 3)
+		require.NotNil(t, out.Content[1].OfThinking)
+		assert.Equal(t, progressUpdateText, out.Content[1].OfThinking.Thinking)
+		assert.Equal(t, "Es8CCkYICxIM-update", out.Content[1].OfThinking.Signature)
+	})
+
+	t.Run("streaming", func(t *testing.T) {
+		// Native chunks back out to an Anthropic-format client: the update is
+		// a thinking block again, OpenAI-style commentary would be text.
+		outbound := &NativeResponseChunkToResponseChunkConverter{}
+		var blocks []*ContentUnion
+		var thinking, signatures []string
+		for _, native := range streamProgressUpdates(t, true) {
+			for _, c := range outbound.NativeResponseChunkToResponseChunk(native) {
+				if c.OfContentBlockStart != nil {
+					blocks = append(blocks, c.OfContentBlockStart.ContentBlock)
+				}
+				if c.OfContentBlockDelta != nil && c.OfContentBlockDelta.Delta.OfThinking != nil && c.OfContentBlockDelta.Delta.OfThinking.Thinking != "" {
+					thinking = append(thinking, c.OfContentBlockDelta.Delta.OfThinking.Thinking)
+				}
+				if c.OfContentBlockDelta != nil && c.OfContentBlockDelta.Delta.OfThinkingSignature != nil {
+					signatures = append(signatures, c.OfContentBlockDelta.Delta.OfThinkingSignature.Signature)
+				}
+			}
+		}
+
+		require.Len(t, blocks, 3)
+		assert.NotNil(t, blocks[0].OfThinking)
+		assert.NotNil(t, blocks[1].OfThinking, "the update goes out as a thinking block, not text")
+		assert.NotNil(t, blocks[2].OfToolUse)
+		assert.Equal(t, []string{progressUpdateText}, thinking)
+		assert.Equal(t, []string{"EqMBCkYICxIM-reasoning", "Es8CCkYICxIM-update"}, signatures)
+	})
 }
 
 func TestToNativeRequest_CarriesDisplay(t *testing.T) {

@@ -64,10 +64,13 @@ func assertProgressUpdateOutput(t *testing.T, output []responses.OutputMessageUn
 	require.Len(t, output, 3)
 	assert.False(t, output[0].IsProgressUpdate())
 	assert.Equal(t, "EqMBCkYICxIM-reasoning", *output[0].OfReasoning.EncryptedContent)
+	// The progress update is a commentary message carrying Claude's signature.
 	require.True(t, output[1].IsProgressUpdate())
+	update := output[1].OfOutputMessage
 	assert.Equal(t, "Confirmed the retry path never refreshes the expired token. Editing auth.py to add the refresh call.",
-		output[1].OfReasoning.Summary[0].Text)
-	assert.Equal(t, "Es8CCkYICxIM-update", *output[1].OfReasoning.EncryptedContent)
+		(*update.Content)[0].OfOutputText.Text)
+	require.NotNil(t, update.ThinkingSignature)
+	assert.Equal(t, "Es8CCkYICxIM-update", *update.ThinkingSignature)
 	require.NotNil(t, output[2].OfFunctionCall)
 	assert.Equal(t, "toolu_01D7FLrfh4GYq7yT1ULFeyMV", output[2].OfFunctionCall.CallID)
 }
@@ -99,7 +102,7 @@ func TestNewStreamingResponses_ProgressUpdates(t *testing.T) {
 	for chunk := range chunks {
 		require.Nil(t, chunk.OfError)
 		if chunk.OfOutputItemDone != nil && chunk.OfOutputItemDone.Item.IsProgressUpdate() {
-			updates = append(updates, (*chunk.OfOutputItemDone.Item.Summary)[0].Text)
+			updates = append(updates, (*chunk.OfOutputItemDone.Item.Content)[0].OfOutputText.Text)
 		}
 		if chunk.OfResponseCompleted != nil {
 			completed = chunk.OfResponseCompleted.Response.Output

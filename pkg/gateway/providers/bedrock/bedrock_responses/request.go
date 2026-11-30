@@ -387,6 +387,12 @@ func convertEasyMessage(msg *responses.EasyMessage) *ConverseMessage {
 		return nil
 	}
 
+	// A Claude progress update, reloaded from stored history, goes back as
+	// the reasoning block it came from.
+	if reasoning := progressUpdateReasoning(msg.Phase, msg.ThinkingSignature, blocks); reasoning != nil {
+		blocks = []ContentBlock{*reasoning}
+	}
+
 	return &ConverseMessage{
 		Role:    nativeRoleToConverseRole(msg.Role),
 		Content: blocks,
@@ -418,6 +424,10 @@ func convertOutputMessage(msg *responses.OutputMessage) *ConverseMessage {
 
 	if len(blocks) == 0 {
 		return nil
+	}
+
+	if reasoning := progressUpdateReasoning(msg.Phase, msg.ThinkingSignature, blocks); reasoning != nil {
+		blocks = []ContentBlock{*reasoning}
 	}
 
 	return &ConverseMessage{
@@ -485,6 +495,26 @@ func convertFunctionCallOutputToUser(fco *responses.FunctionCallOutputMessage) C
 			},
 		},
 	}
+}
+
+// progressUpdateReasoning returns the reasoning block a Claude progress update
+// came from (see anthropic_responses.ProgressUpdateMessage), rebuilt from the
+// message's text and signature, or nil when the message isn't one. A
+// commentary message with no Claude signature, such as OpenAI's own, stays
+// text.
+func progressUpdateReasoning(phase responses.Phase, signature *string, blocks []ContentBlock) *ContentBlock {
+	if phase != responses.PhaseCommentary || signature == nil || *signature == "" {
+		return nil
+	}
+	text := ""
+	for _, b := range blocks {
+		if b.Text != nil {
+			text += *b.Text
+		}
+	}
+	return &ContentBlock{ReasoningContent: &ReasoningContent{
+		ReasoningText: &ReasoningText{Text: text, Signature: *signature},
+	}}
 }
 
 func convertReasoningToAssistant(rm *responses.ReasoningMessage) *ConverseMessage {
