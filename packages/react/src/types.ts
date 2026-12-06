@@ -1,16 +1,15 @@
 import type { RoutineTransport } from "./routines.js";
 
-// Describe one of the user's own skills. These are shared by every agent, so the
-// catalog is not scoped to one; each is on unless disabled. An agent's global
-// skills are configured on the server, always on, and never listed here.
-export interface UserSkill {
+// One of the agent's skills. Always-on skills (built in, or picked by the
+// agent's config) cannot be turned off; the others are on unless disabled.
+export interface AgentSkill {
   name: string;
   description: string;
-  resources?: string[];
+  alwaysOn: boolean;
   enabled: boolean;
 }
 
-// Turn off the user's own skills by plain name for an outgoing run.
+// Turn off the agent's optional skills by plain name for an outgoing run.
 export interface SkillSelection {
   disable: string[];
 }
@@ -228,7 +227,8 @@ export interface ChatTransport {
     input: RunInput,
     signal?: AbortSignal,
   ): Promise<boolean>;
-  listSkills?(signal: AbortSignal): Promise<UserSkill[]>;
+  // The agent's skills, always-on and optional; skills are read-only here.
+  listSkills?(agent: string, signal: AbortSignal): Promise<AgentSkill[]>;
   listThreads(
     agent: string,
     group: string,
@@ -266,7 +266,7 @@ export interface ChatTransport {
 
 // Expose rendering state without leaking controllers or network handles.
 export interface ChatSnapshot {
-  skills: UserSkill[];
+  skills: AgentSkill[];
   skillSelection: SkillSelection;
   loadingSkills: boolean;
   skillsError: Error | null;

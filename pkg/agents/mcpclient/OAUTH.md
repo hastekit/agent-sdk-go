@@ -2,7 +2,8 @@
 
 MCP connection definitions and tokens have separate stores:
 
-- `Store` holds server endpoints and OAuth application settings.
+- The client's definitions, from `WithInlineServers` and its `Store`, hold
+  server endpoints and OAuth application settings.
 - `CredentialStore` holds tokens under **namespace + credential key**. The key,
   `OAuthCredentialKey(connector)`, binds the definition's owner (global or the
   user's own), its server name, and the OAuth client ID and token URL (for
@@ -12,16 +13,16 @@ MCP connection definitions and tokens have separate stores:
   was issued to (`OAuthClientStore`, which `FileCredentialStore` implements).
 
 The client passes the current server configuration to the credential provider.
-The HTTP handler reads OAuth settings from the same config store by server name
-and authenticated namespace. There is no registration map to keep synchronized,
+The HTTP handler reads OAuth settings from the same client by server name and
+authenticated namespace. There is no registration map to keep synchronized,
 and connecting an account does not require listing tools first.
 
 ```go
-configs, err := mcpclient.NewFileStore("./data/mcp-config.json") // users' connectors
+configs, err := mcpclient.NewFileStore("./data/mcp") // users' connectors
 if err != nil {
     return err
 }
-builtins := mcpclient.NewInlineStore(mcpclient.ServerConfig{
+gmail := mcpclient.ServerConfig{
     Name: "gmail",
     Endpoint: "https://gmailmcp.googleapis.com/mcp/v1",
     Transport: mcpclient.TransportStreamableHTTP,
@@ -35,7 +36,7 @@ builtins := mcpclient.NewInlineStore(mcpclient.ServerConfig{
         Scopes: []string{"https://www.googleapis.com/auth/gmail.readonly"},
         AuthCodeParams: map[string]string{"prompt": "consent"},
     },
-})
+}
 
 // Share token refresh coordination between agent execution and browser callbacks.
 tokens, err := mcpclient.NewFileCredentialStore("./data/mcp-credentials")
@@ -49,23 +50,26 @@ provider, err := mcpclient.NewOAuthCredentialProvider(mcpclient.OAuthCredentialP
 if err != nil {
     return err
 }
-client := mcpclient.NewClient(builtins, mcpclient.WithUserStore(configs), mcpclient.WithCredentials(provider))
+client := mcpclient.NewClient(configs,
+    mcpclient.WithInlineServers(gmail),
+    mcpclient.WithCredentials(provider),
+)
 ```
 
-Give `client` to the agent's `MCPClient` option, then mount the same two config
-stores. The handler finds Gmail's OAuth settings in the built-in store without
-ever writing to it:
+Give `client` to the agent's `MCPClient` option, then mount the same client.
+The handler finds Gmail's OAuth settings among its global servers without ever
+writing them:
 
 ```go
 handler := web.Handler(registry,
     agui.WithNamespaceResolver(authenticatedNamespace),
-    agui.WithMCPStore(configs, mcpclient.WithBuiltInStore(builtins), mcpclient.WithOAuth(provider)),
+    agui.WithMCPClient(client, mcpclient.WithOAuth(provider)),
 )
 ```
 
 Use the same authenticated namespace for agent runs and HTTP requests. For the
-standalone handler, use `NewHandler(configs, WithBuiltInStore(builtins),
-WithNamespaceResolver(...), WithOAuth(provider))` and mount it with `http.StripPrefix`.
+standalone handler, use `NewHandler(client, WithNamespaceResolver(...),
+WithOAuth(provider))` and mount it with `http.StripPrefix`.
 
 Visit `/api/agui/mcp/gmail/connect`. The handler resolves Gmail's OAuth config,
 creates expiring browser-bound state and an S256 PKCE challenge, then redirects
@@ -160,7 +164,7 @@ func (p *platformTokens) Resolve(ctx context.Context, namespace string, connecto
     return &mcpclient.Credential{Principal: namespace, TokenSource: source}, nil
 }
 
-client := mcpclient.NewClient(mcpclient.NewInlineStore(
+client := mcpclient.NewClient(nil, mcpclient.WithInlineServers(
     // Its own provider.
     mcpclient.ServerConfig{Name: "planner", Endpoint: "https://mcp.example.com/planner/mcp", CredentialsProvider: &platformTokens{tokens}},
     // Connected by each user, through the client's provider.
@@ -182,10 +186,9 @@ routine included. Keep the user's own token from reaching the server, as the
 MCP authorization spec's no-passthrough rule requires: give it a token minted
 for it.
 
-It is for definitions written in code alone, such as `NewInlineStore`'s or a
-store you implement in Go. The field is never JSON, so no stored definition
-carries one: `NewMemoryStore` and `NewFileStore` refuse to save one, and a
-user-owned definition that sets one is invalid, since its endpoint is the
+It is for definitions given with `WithInlineServers` alone. The field is never
+JSON, so no stored definition carries one: `FileStore` refuses to save one, and
+a user-owned definition that sets one is invalid, since its endpoint is the
 user's choice. It needs an HTTP transport, as a stdio server has no request to
 put a token on, and a definition sets at most one of `Authorization`,
 `UseCredentials` and `CredentialsProvider`. Connections are pooled by the
@@ -205,7 +208,7 @@ refreshes of one grant rotate its refresh token once.
 
 OAuth state is process-local and expires after ten minutes; connect and callback
 must reach the same handler instance. A flow uses the OAuth configuration captured
-when it started. Future flows use the latest config in the store. A grant is
+when it started. Future flows use the latest definition. A grant is
 never reused by a different definition that takes the same name, and changing a
 definition's client ID or token URL requires the user to reconnect; the old record
 is left in the credential store for the application to clean up. Other edits keep

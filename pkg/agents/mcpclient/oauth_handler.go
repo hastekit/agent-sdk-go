@@ -53,7 +53,7 @@ func (h *oauthHandler) resolve(w http.ResponseWriter, r *http.Request) (string, 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	namespace, err := h.namespace(r)
-	if err != nil || strings.TrimSpace(namespace) == "" {
+	if err != nil || strings.TrimSpace(namespace) == "" || namespace == SystemNamespace {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return "", oauthServerConfig{}, false
 	}

@@ -3,7 +3,7 @@ import { HTTPError, resumableStream } from "./stream.js";
 import type {
   ChatTransport,
   RunInput,
-  UserSkill,
+  AgentSkill,
   MCPServer,
   MessagePage,
   Thread,
@@ -216,37 +216,38 @@ export function createAGUITransport(
       callbackUrl: (name) => absolute(`${mcpPath(name)}/callback`),
     },
 
-    // Load the user's own skills, shared by every agent, with the same credentials
-    // as chat requests. A server without a skill store has none.
-    async listSkills(signal) {
-      const skills: UserSkill[] = [];
-      const seen = new Set<string>();
-      let cursor = "";
-      for (;;) {
-        let response: Response;
-        try {
-          response = await request(
-            `${base}/skills?limit=200&cursor=${encodeURIComponent(cursor)}`,
-            { signal },
-          );
-        } catch (error) {
-          if (error instanceof HTTPError && error.status === 404) return [];
-          throw error;
-        }
-        if (response.status === 501)
-          throw new HTTPError(501, "Skill listing is not supported");
-        const page = (await response.json()) as {
-          skills?: Omit<UserSkill, "enabled">[];
-          nextCursor?: string;
-        };
-        for (const skill of page.skills ?? [])
-          skills.push({ ...skill, enabled: true });
-        if (!page.nextCursor) return skills;
-        if (seen.has(page.nextCursor))
-          throw new Error("Skill listing repeated a pagination cursor");
-        seen.add(page.nextCursor);
-        cursor = page.nextCursor;
+    // Load the agent's skills with the same credentials as chat requests:
+    // "skills" are always on, "optional" are on unless a run turns them off.
+    // An unknown agent, or a server without skills, has none.
+    async listSkills(agent, signal) {
+      let response: Response;
+      try {
+        response = await request(`${agentPath(agent)}/skills`, { signal });
+      } catch (error) {
+        if (error instanceof HTTPError && error.status === 404) return [];
+        throw error;
       }
+      if (response.status === 501)
+        throw new HTTPError(501, "Skill listing is not supported");
+      type Listed = Pick<AgentSkill, "name" | "description">;
+      const body = (await response.json()) as {
+        skills?: Listed[] | null;
+        optional?: Listed[] | null;
+      };
+      return [
+        ...(body.skills ?? []).map((skill) => ({
+          name: skill.name,
+          description: skill.description ?? "",
+          alwaysOn: true,
+          enabled: true,
+        })),
+        ...(body.optional ?? []).map((skill) => ({
+          name: skill.name,
+          description: skill.description ?? "",
+          alwaysOn: false,
+          enabled: true,
+        })),
+      ];
     },
 
     // Fetch persisted sidebar rows for the selected conversation group.

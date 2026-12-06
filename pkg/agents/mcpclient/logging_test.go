@@ -86,7 +86,7 @@ func TestClientLogsRequestsConnectionsAndToolCalls(t *testing.T) {
 		"apikey":          "secret-apikey",
 		"Authorization":   "Bearer secret-bearer",
 	}
-	client := NewClient(NewInlineStore(
+	client := NewClient(nil, WithInlineServers(
 		ServerConfig{Name: "adp", Endpoint: up.URL, Transport: TransportStreamableHTTP, Headers: headers},
 		ServerConfig{Name: "down", Endpoint: down.URL, Transport: TransportStreamableHTTP},
 	))
@@ -162,7 +162,7 @@ func TestToolErrorsAreLoggedWithTheirText(t *testing.T) {
 	httpServer := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
 	t.Cleanup(func() { httpServer.CloseClientConnections(); httpServer.Close() })
 
-	client := NewClient(NewInlineStore(ServerConfig{Name: "adp", Endpoint: httpServer.URL, Transport: TransportStreamableHTTP}))
+	client := NewClient(nil, WithInlineServers(ServerConfig{Name: "adp", Endpoint: httpServer.URL, Transport: TransportStreamableHTTP}))
 	_, tools, err := client.ListTools(t.Context(), "acc-alice", nil)
 	require.NoError(t, err)
 	_, err = tools[0].Execute(t.Context(), &agents.ToolCall{

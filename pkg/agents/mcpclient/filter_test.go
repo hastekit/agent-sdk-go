@@ -8,18 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// filterFixture stores three globals, under the empty namespace, and two of
-// alice's own servers. One of alice's shares its name with a global. It fills
-// both of a client's roles.
-func filterFixture(t *testing.T) MutableStore {
+// filterFixture stores three globals, under SystemNamespace, and two of
+// alice's own servers. One of alice's shares its name with a global.
+func filterFixture(t *testing.T) *FileStore {
 	t.Helper()
 	ctx := t.Context()
-	store := NewMemoryStore()
-	require.NoError(t, store.Put(ctx, "", catalogConfig("docs", catalogServer(t, "global docs"))))
-	require.NoError(t, store.Put(ctx, "", catalogConfig("search", catalogServer(t, "global search"))))
+	store := newTestStore(t)
+	require.NoError(t, store.Put(ctx, SystemNamespace, catalogConfig("docs", catalogServer(t, "global docs"))))
+	require.NoError(t, store.Put(ctx, SystemNamespace, catalogConfig("search", catalogServer(t, "global search"))))
 	ops := catalogConfig("ops", catalogServer(t, "global ops"))
 	ops.ToolFilter = ToolFilter{Include: []string{"read", "write"}}
-	require.NoError(t, store.Put(ctx, "", ops))
+	require.NoError(t, store.Put(ctx, SystemNamespace, ops))
 	require.NoError(t, store.Put(ctx, "alice", catalogConfig("search", userCatalogServer(t, "alice search"))))
 	require.NoError(t, store.Put(ctx, "alice", catalogConfig("notes", userCatalogServer(t, "alice notes"))))
 	return store
@@ -37,22 +36,21 @@ func toolsByName(tools []agents.Tool) map[string]agents.Tool {
 	return byName
 }
 
-// listedFilters lists store's empty namespace and namespace, by
-// "namespace/name".
-func listedFilters(t *testing.T, store Store, namespace string) map[string]ToolFilter {
+// listedFilters lists the client's servers for namespace, globals and the
+// namespace's own, by "namespace/name".
+func listedFilters(t *testing.T, client *Client, namespace string) map[string]ToolFilter {
 	t.Helper()
+	resolved, err := client.listServerConfigs(t.Context(), namespace, nil)
+	require.NoError(t, err)
+	require.Empty(t, resolved.invalid)
 	listed := map[string]ToolFilter{}
-	for _, scope := range []string{"", namespace} {
-		configs, err := store.ListServerConfigs(t.Context(), scope, nil)
-		require.NoError(t, err)
-		for _, config := range configs {
-			listed[config.Namespace+"/"+config.Name] = config.ToolFilter
-		}
+	for _, config := range resolved.configs {
+		listed[config.Namespace+"/"+config.Name] = config.ToolFilter
 	}
 	return listed
 }
 
-func TestFilterListsOnlyNamedServersAndTools(t *testing.T) {
+func TestOnlyListsOnlyNamedServersAndTools(t *testing.T) {
 	ctx := t.Context()
 	store := filterFixture(t)
 	servers := map[string]ToolFilter{
@@ -61,7 +59,8 @@ func TestFilterListsOnlyNamedServersAndTools(t *testing.T) {
 		"notes":   {Include: []string{"read"}},            // alice's own server
 		"missing": {Include: []string{"read"}},
 	}
-	filtered := Filter(store, servers)
+	whole := NewClient(store)
+	client := whole.Only(servers)
 	servers["search"] = ToolFilter{} // later changes to the caller's map do not apply
 
 	// Named servers of either scope are kept and narrowed; alice's unnamed search is dropped.
@@ -69,9 +68,8 @@ func TestFilterListsOnlyNamedServersAndTools(t *testing.T) {
 		"/docs":       {},
 		"/ops":        {Include: []string{"write", "hidden"}, Exclude: []string{"hidden"}},
 		"alice/notes": {Include: []string{"read"}},
-	}, listedFilters(t, filtered, "alice"))
+	}, listedFilters(t, client, "alice"))
 
-	client := NewClient(filtered, WithUserStore(filtered))
 	statuses, tools, err := client.ListTools(ctx, "alice", nil)
 	require.NoError(t, err)
 	require.Equal(t, []agents.ConnectorStatus{
@@ -89,9 +87,10 @@ func TestFilterListsOnlyNamedServersAndTools(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, *output.Output.OfString, "alice notes")
 
-	// Execution re-lists through the filter, so tools and servers left out are not callable.
+	// Execution re-lists through the picks, so tools and servers left out are
+	// not callable; the client Only came from is not narrowed.
 	unfiltered := map[string]*agents.BaseTool{}
-	_, tools, err = NewClient(store, WithUserStore(store)).ListTools(ctx, "alice", nil)
+	_, tools, err = whole.ListTools(ctx, "alice", nil)
 	require.NoError(t, err)
 	for name, tool := range toolsByName(tools) {
 		unfiltered[name] = tool.GetToolDescriptor()
@@ -104,42 +103,40 @@ func TestFilterListsOnlyNamedServersAndTools(t *testing.T) {
 	require.ErrorContains(t, err, "no longer configured")
 
 	// No tools in common leaves the server connected with none, never all of them.
-	hidden := Filter(store, map[string]ToolFilter{"ops": {Include: []string{"hidden"}}})
-	statuses, tools, err = NewClient(hidden, WithUserStore(hidden)).ListTools(ctx, "bob", nil)
+	hidden := whole.Only(map[string]ToolFilter{"ops": {Include: []string{"hidden"}}})
+	statuses, tools, err = hidden.ListTools(ctx, "bob", nil)
 	require.NoError(t, err)
 	require.Equal(t, []agents.ConnectorStatus{agents.ConnectedConnectorStatus("ops", 0)}, statuses)
 	require.Empty(t, tools)
 
 	// An empty map lists nothing, and so does a missing store.
-	require.Empty(t, listedFilters(t, Filter(store, nil), "alice"))
-	statuses, _, err = NewClient(Filter(nil, map[string]ToolFilter{"docs": {}})).ListTools(ctx, "alice", nil)
+	require.Empty(t, listedFilters(t, whole.Only(nil), "alice"))
+	statuses, _, err = NewClient(nil).Only(map[string]ToolFilter{"docs": {}}).ListTools(ctx, "alice", nil)
 	require.NoError(t, err)
 	require.Empty(t, statuses)
 }
 
-func TestFilterNarrowsEachStoreOnItsOwn(t *testing.T) {
+func TestOnlyNamesGlobalAndNamespaceServersAlike(t *testing.T) {
 	ctx := t.Context()
 	store := filterFixture(t)
+	whole := NewClient(store, WithInlineServers(catalogConfig("wiki", catalogServer(t, "inline wiki"))))
 
-	// A built-in left out does not shadow alice's server with its name.
-	client := NewClient(
-		Filter(store, map[string]ToolFilter{"docs": {}}),
-		WithUserStore(Filter(store, map[string]ToolFilter{"search": {}, "notes": {Include: []string{"read"}}})),
-	)
+	// One map picks globals, inline or stored, and alice's own; a name left
+	// out drops the global and alice's server of that name alike.
+	client := whole.Only(map[string]ToolFilter{"docs": {}, "wiki": {Include: []string{"read"}}, "notes": {Include: []string{"read"}}})
 	statuses, tools, err := client.ListTools(ctx, "alice", nil)
 	require.NoError(t, err)
 	require.Equal(t, []agents.ConnectorStatus{
 		agents.ConnectedConnectorStatus("docs", 3),
+		agents.ConnectedConnectorStatus("wiki", 1),
 		agents.ConnectedConnectorStatus("notes", 1),
-		agents.ConnectedConnectorStatus("search", 3),
 	}, statuses)
-	output, err := toolsByName(tools)["search__read"].Execute(ctx, filterCall("alice", "search__read"))
+	output, err := toolsByName(tools)["wiki__read"].Execute(ctx, filterCall("alice", "wiki__read"))
 	require.NoError(t, err)
-	require.Contains(t, *output.Output.OfString, "alice search")
+	require.Contains(t, *output.Output.OfString, "inline wiki")
 
-	// A kept built-in still shadows the user's server with the same name.
-	search := Filter(store, map[string]ToolFilter{"search": {}})
-	_, tools, err = NewClient(search, WithUserStore(search)).ListTools(ctx, "alice", nil)
+	// A kept global still shadows the user's server with the same name.
+	_, tools, err = whole.Only(map[string]ToolFilter{"search": {}}).ListTools(ctx, "alice", nil)
 	require.NoError(t, err)
 	output, err = toolsByName(tools)["search__read"].Execute(ctx, filterCall("alice", "search__read"))
 	require.NoError(t, err)
@@ -163,4 +160,18 @@ func TestToolFilterNarrowAllowsOnlyToolsBothAllow(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Narrowing a narrowed client never brings back what the first Only left out.
+func TestOnlyNarrowsFurther(t *testing.T) {
+	client := NewClient(filterFixture(t)).
+		Only(map[string]ToolFilter{"docs": {Include: []string{"a", "b"}}, "notes": {}}).
+		Only(map[string]ToolFilter{"docs": {Include: []string{"b", "c"}}, "search": {}})
+	listed := listedFilters(t, client, "alice")
+	require.Len(t, listed, 1)
+	docs, ok := listed["/docs"]
+	require.True(t, ok, "%v", listed)
+	require.True(t, docs.allows("b"))
+	require.False(t, docs.allows("a"))
+	require.False(t, docs.allows("c"))
 }

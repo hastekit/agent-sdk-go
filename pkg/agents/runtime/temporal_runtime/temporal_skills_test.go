@@ -2,8 +2,9 @@ package temporal_runtime_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
-	"testing/fstest"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
@@ -14,32 +15,33 @@ import (
 	"go.temporal.io/sdk/converter"
 )
 
-func skillSource(t *testing.T) *skills.Client {
+func skillSource(t *testing.T) *skills.FSStore {
 	t.Helper()
 
-	store, err := skills.NewFSStore(fstest.MapFS{
-		"skills/changelog/SKILL.md": &fstest.MapFile{Data: []byte(
-			"---\nname: changelog\ndescription: Write a release changelog entry.\n---\n\nGroup by Added and Fixed.\n")},
-	})
+	root := t.TempDir()
+	dir := filepath.Join(root, "changelog")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(
+		"---\nname: changelog\ndescription: Write a release changelog entry.\n---\n\nGroup by Added and Fixed.\n"), 0o644))
+	client, err := skills.NewDirStore(root, skills.WithMountPath("/skills"))
 	require.NoError(t, err)
-
-	return skills.NewClient(store)
+	return client
 }
 
 // The agent adds the tool that reads its skills itself, so it never appears in
 // AgentOptions.Tools. Without an activity registered under its name, the
 // workflow's first read_skill call fails on an unknown activity type.
-func TestGetActivities_RegistersTheSkillReaderTool(t *testing.T) {
+func TestGetActivities_RegistersTheSkillActivities(t *testing.T) {
 	options := &agents.AgentOptions{
 		Name:        "Release_Agent",
-		SkillClient: skillSource(t),
+		SkillClient: skills.NewClient(skillSource(t)),
 		History:     history.NewConversationManager(history.NewInMemoryConversationPersistence()),
 	}
 
 	activities := temporal_runtime.NewTemporalAgent(nil, options, nil).GetActivities()
 
 	assert.Contains(t, activities, "Release_Agent_Skills_ListSkills")
-	assert.Contains(t, activities, "Release_Agent_Skills_ReadSkill")
+	assert.Contains(t, activities, "Release_Agent_Skills_ExecuteSkillTool")
 }
 
 func TestGetActivities_RegistersNothingExtraWithoutSkills(t *testing.T) {
@@ -60,12 +62,12 @@ func TestGetActivities_RegistersNothingExtraWithoutSkills(t *testing.T) {
 // never uses.
 func TestDependencies_CarrySkillsAcrossTheActivityBoundary(t *testing.T) {
 	registry := skillSource(t)
-	skills, err := registry.ListSkills(context.Background(), "default", nil)
+	listed, err := registry.ListSkills(context.Background(), "default", nil)
 	require.NoError(t, err)
-	hint := "Read enabled skills using " + agents.ReadSkillToolName
+	hint := skills.NewClient(registry).GetSkillHint()
 
 	payload, err := converter.GetDefaultDataConverter().ToPayload(&agents.Dependencies{
-		Skills:    skills,
+		Skills:    listed,
 		SkillHint: hint,
 	})
 	require.NoError(t, err)
@@ -76,7 +78,7 @@ func TestDependencies_CarrySkillsAcrossTheActivityBoundary(t *testing.T) {
 	require.Len(t, got.Skills, 1)
 	assert.Equal(t, "changelog", got.Skills[0].Name)
 	assert.Equal(t, "Write a release changelog entry.", got.Skills[0].Description)
-	assert.Equal(t, "skills/changelog/SKILL.md", got.Skills[0].FileLocation)
+	assert.Equal(t, "/skills/changelog/SKILL.md", got.Skills[0].FileLocation)
 	assert.Equal(t, hint, got.SkillHint)
-	assert.Contains(t, got.SkillHint, agents.ReadSkillToolName)
+	assert.Contains(t, got.SkillHint, skills.ReadSkillToolName)
 }

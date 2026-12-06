@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 // useCatalogChoices holds a list of things the user can turn on and off, such as
-// their own skills or MCP servers. The list is the same for every agent, and
+// their own MCP servers. The list is the same for every agent, and
 // choices are remembered once per browser, then resent on every run and resume.
 //
 // Items not `optional` (the developer's global servers, say) are always on, so a

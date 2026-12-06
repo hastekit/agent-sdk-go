@@ -793,46 +793,50 @@ built on it.
 
 #### MCP Tools Integration
 
-Define MCP servers through two configuration stores — the developer's and the users' — and give one client to the agent:
+An `mcpclient.Client` gives an agent its MCP servers. Global servers belong to the developer: write them in code with `WithInlineServers`, or keep them in the client's store under `mcpclient.SystemNamespace`. Each namespace's own servers come from the same store, under that namespace:
 
 ```go
-store, err := mcpclient.NewFileStore("./data/mcp-config.json") // users' connectors
+store, err := mcpclient.NewFileStore("./data/mcp") // global servers in system/, users' in user/<namespace>/
 if err != nil {
     log.Fatal(err)
 }
 
-// Servers defined in code are global, developer-owned and read-only.
-builtins := mcpclient.NewInlineStore(mcpclient.ServerConfig{
-    Name: "sample", Endpoint: "http://localhost:9001/sse", Transport: "sse",
-    ToolPrefix: "sample__",
-    ToolFilter: mcpclient.ToolFilter{Include: []string{"list_users", "get_user"}},
-    Meta: map[string]any{"thread_id": "{{thread_id}}", "run_id": "{{run_id}}"},
-})
+client := mcpclient.NewClient(store,
+    // Servers defined in code are global, developer-owned and read-only.
+    mcpclient.WithInlineServers(mcpclient.ServerConfig{
+        Name: "sample", Endpoint: "http://localhost:9001/sse", Transport: mcpclient.TransportSSE,
+        ToolPrefix: "sample__",
+        ToolFilter: mcpclient.ToolFilter{Include: []string{"list_users", "get_user"}},
+        Meta: map[string]any{"thread_id": "{{thread_id}}", "run_id": "{{run_id}}"},
+    }),
+)
 
 agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
     Name: "MCP Agent", LLM: model,
     Instruction: hastekit.NewPrompt("You are a helpful assistant."),
-    MCPClient: mcpclient.NewClient(builtins, mcpclient.WithUserStore(store)),
+    MCPClient: client,
 })
 ```
 
-`NewClient(builtIn, mcpclient.WithUserStore(user))` reads the built-in store's servers as global —
-developer-owned, always on, and winning over a user's server with the same name —
-and the user store's as each namespace's own. A store does not know which role it
-plays: the client reads the built-in store under the empty namespace and the user
-store under the run's, so any store can fill either slot, one store can fill both,
-and either may be nil. `NewInlineStore(configs...)` serves servers written in
-code, `NewMemoryStore()` and `NewFileStore(path)` persist definitions by
-namespace, and you can implement `mcpclient.Store` for database storage.
-`mcpclient.Filter(store, servers)` gives an agent only the named servers of a
-store, each narrowed to the tools it names, such as
-`mcpclient.Filter(builtins, map[string]mcpclient.ToolFilter{"docs": {}, "github":
-{Include: []string{"get_issue"}}})`; filter either store, or both.
-Stores receive their namespace and the run context. `AgentInput.MCP` lets a run
-disable or narrow the user's own servers; global servers are mandatory and ignore it. Discovery returns tools and connector statuses for the prompt.
+Global servers are always on and win over a namespace's server with the same
+name; an invalid or duplicate one fails the listing. The store may be nil, for
+a client of inline servers alone. `NewFileStore(root)` keeps one JSON file per
+server, `<root>/system/<name>.json` for global servers and
+`<root>/user/<namespace>/<name>.json` for each namespace's, readable by their
+owner alone. Implement `mcpclient.Store`, or `MutableStore` to let users save
+servers, for database storage. Stores receive their namespace and the run
+context; runs may not use the `system` namespace.
 
-See [MCP configuration stores](pkg/agents/mcpclient/CATALOG.md) for store composition,
-selection, caching, and connector management APIs.
+`client.Only(servers)` gives an agent only the named servers, global or the
+namespace's, each narrowed to the tools it names, such as
+`client.Only(map[string]mcpclient.ToolFilter{"docs": {}, "github": {Include:
+[]string{"get_issue"}}})`. The narrowed client shares the client's connections
+and caches. `AgentInput.MCP` lets a run disable or narrow the user's own
+servers; global servers are mandatory and ignore it. Discovery returns tools and
+connector statuses for the prompt.
+
+See [MCP configuration stores](pkg/agents/mcpclient/CATALOG.md) for the store
+contract, selection, caching, and connector management APIs.
 
 - `ToolFilter` accepts Include/Exclude lists of original server tool names. An empty
   Include allows all tools; Exclude wins.
@@ -857,13 +861,12 @@ activities or Restate steps, so retries use the persisted run context.
 Developer-owned configs can start an MCP process on demand:
 
 ```go
-store := mcpclient.NewInlineStore(mcpclient.ServerConfig{
+client := mcpclient.NewClient(nil, mcpclient.WithInlineServers(mcpclient.ServerConfig{
     Name: "filesystem", Transport: mcpclient.TransportStdio,
     Command: []string{"npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
     Env: map[string]string{"WORKSPACE": "{{workspace}}"},
     ToolPrefix: "fs__",
-})
-client := mcpclient.NewClient(store)
+}))
 ```
 
 The child process inherits the host environment plus configured values. Filters,
@@ -871,31 +874,33 @@ approvals, deferral, prefixes, and caching work across transports.
 
 #### User connectors and OAuth
 
-`mcpclient.NewHandler(store, ...)` lists visible connectors and lets users save or
-delete their namespace-owned HTTP configs in `store`, the client's user store.
-Pass the client's built-in store with `mcpclient.WithBuiltInStore(builtins)`: its
-servers are listed and reserved, and can be connected with OAuth, but never written. `ServerConfig.Authorization` contains
-OAuth application settings. A shared `OAuthCredentialProvider` resolves and refreshes
-tokens stored by **namespace + `OAuthCredentialKey`** (owner, server name, and OAuth
-client), without a separate server registry.
+`mcpclient.NewHandler(client, ...)` lists the connectors visible to the
+requester and lets them save or delete their namespace's HTTP configs in the
+client's store, when it is a `MutableStore`. Global servers are listed, reserve
+their names, and can be connected with OAuth, but are never written. Pass the
+agents' whole client, not one narrowed with `Only`. `ServerConfig.Authorization`
+contains OAuth application settings. A shared `OAuthCredentialProvider` resolves
+and refreshes tokens stored by **namespace + `OAuthCredentialKey`** (owner,
+server name, and OAuth client), without a separate server registry.
 
 ```go
-client := mcpclient.NewClient(builtins, mcpclient.WithUserStore(store), mcpclient.WithCredentials(provider))
+// gmail is a ServerConfig with Authorization set; see OAUTH.md.
+client := mcpclient.NewClient(store, mcpclient.WithInlineServers(gmail), mcpclient.WithCredentials(provider))
 handler := web.Handler(registry,
     agui.WithNamespaceResolver(authenticatedNamespace),
-    agui.WithMCPStore(store, mcpclient.WithBuiltInStore(builtins), mcpclient.WithOAuth(provider)),
+    agui.WithMCPClient(client, mcpclient.WithOAuth(provider)),
 )
 ```
 
 The web routes live under `/api/agui/mcp`; OAuth connect/callback routes read settings
-from the store even before the first agent run. A server that publishes its
+from the client's definitions even before the first agent run. A server that publishes its
 authorization metadata needs only its URL and the callback: connecting discovers
 its authorization server and registers a client there (dynamic client
 registration), using the MCP Go SDK's authorization flow, and keeps the
 registration in the credential store. See [persisted MCP credentials, discovery
 and Gmail setup](pkg/agents/mcpclient/OAUTH.md) and `samples/new/main.go`.
 
-A server defined in code can instead carry a `CredentialsProvider` of its own,
+A server given with `WithInlineServers` can instead carry a `CredentialsProvider` of its own,
 as each of the MCP Go SDK's transports takes its own OAuth handler; stored and
 user-owned definitions cannot. Write one for a server whose tokens come from
 somewhere the client's provider knows nothing about, such as a token service of
@@ -1142,8 +1147,10 @@ runtime the trick.
 
 ### Skills
 
-Configure one or more skill sources with `AgentConfig.Skills`. A filesystem source
-loads folders containing `SKILL.md` and optional supporting files:
+Give an agent a `SkillClient` to let it pull in skills on demand. A skill is a
+folder containing `SKILL.md` and optional supporting files, and a store serves
+one folder of them; `hastekit.NewSkillClient(store)` is how the agent reaches
+it:
 
 ```text
 skills/
@@ -1154,60 +1161,49 @@ skills/
     └── SKILL.md
 ```
 
-Each `SKILL.md` needs YAML frontmatter with a description and an optional name
-(defaulting to the folder name), followed by the instructions.
+Each `SKILL.md` needs YAML frontmatter with a `name`, equal to the folder's
+name, and a `description`, followed by the instructions.
 
 ```go
-builtins, err := hastekit.NewDirSkillStore("./skills")
+skillStore, err := hastekit.NewDirSkillStore("./skills")
 if err != nil { log.Fatal(err) }
 agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
     Name: "Release_Agent",
     LLM: model,
-    SkillClient: hastekit.NewSkillClient(builtins),
+    SkillClient: hastekit.NewSkillClient(skillStore),
     Instruction: hastekit.NewPrompt("Help prepare releases.",
         prompts.WithResolver(prompts.DefaultResolvers()...)),
 })
 ```
 
-Skills work like MCP servers. `skills.NewClient(builtIn, skills.WithUserStore(user))` reads two
-`skills.Store`s (`List`, `Get`): the built-in store's skills are global
-(developer-owned), the user store's are each namespace's own. A store does not
-know which role it plays — the client reads the built-in store under the empty
-namespace and the user store under the run's — so any store fills either slot:
-a folder (`skills.NewDirStore`), an `embed.FS` or other `fs.FS`
-(`skills.NewFSStore`), inline bundles (`skills.NewInlineStore`), a
-`skills.MutableStore` such as `NewFileStore` or `NewS3Store`, or your own
-`skills.Store`. Share the user store across agents and give each agent its own
-built-in store. The names match MCP's `mcpclient.Store` and
-`mcpclient.MutableStore`.
+`hastekit.NewSkillStore(fsys)` reads any `fs.FS` the same way, such as an
+`embed.FS` (pass `fs.Sub(embedded, "skills")`). The store is a static catalog:
+every namespace sees the same skills, each on unless a run disables it with
+`Input.Skills.Disable`. A malformed skill fails the listing. A folder store
+reads the folder on every listing, so each run discovers added and removed
+skills without reconstructing the agent; its catalog becomes a snapshot for
+that run, and content is read on demand.
 
-`skills.Filter(store, names)` gives an agent only the named skills of a store
-and drops the rest, including later uploads; filter either store, or both:
+The prompt lists skill names such as `changelog`. One `read_skill` tool reads
+the instructions, and any file in the skill's folder, of every enabled skill.
+It does not list the folder for the model: SKILL.md should name the files worth
+reading. Include `ResolveSkills` in the prompt resolvers to advertise the
+catalog. Resend the selection on new turns and approval resumes. The embedded
+UI's Skills menu lists the agent's skills and lets the user turn the optional
+ones off, remembering choices once per browser.
 
-```go
-everything := skills.NewClient(builtins, skills.WithUserStore(store)) // default agent
-custom := skills.NewClient(skills.Filter(builtins, picks), skills.WithUserStore(skills.Filter(store, picks))) // picks from both
-```
+When the agent's sandbox has the same folder — baked into its image or mounted
+— `hastekit.WithSkillMountPath("/skills")` lists each skill at
+`/skills/<name>/SKILL.md`, so the agent can open skills with its own tools too.
+Putting the files there is up to you.
 
-Global skills are always on: users cannot turn them off, and a global shadows a
-user skill with the same name. Users' own skills are on unless the run disables
-them with `Input.Skills.Disable`. The `/skills` routes refuse the empty
-namespace, so users never write what a built-in store reads. Each run discovers added and removed skills
-without reconstructing the agent; its catalog becomes a snapshot for that run,
-and content is read on demand. An empty namespace sees globals only.
-
-The prompt lists skill names such as `changelog`. One `read_skill` tool
-reads instructions and allowed resources for every enabled skill. Include
-`ResolveSkills` in the prompt resolvers to advertise the catalog. Resend the
-selection on new turns and approval resumes. The embedded UI's Skills menu lists
-the user's own skills from `/skills`, which is not scoped to an agent, and
-remembers choices once per browser. Temporal and Restate execute
-listing and reads within durable steps.
-
-`NewFileStore` and `NewS3Store` implement the pluggable `MutableStore` interface
-for uploaded skills. Enable library APIs and uploads with
-`web.Serve(":8080", registry, agui.WithSkillStore(store))`; uploads cannot reuse a
-registered agent's global skill name. See [persistent skills](pkg/agents/skills/README.md).
+A store only lists and reads (`skills.Store`). The agent takes an
+`agents.SkillClient`, which lists the skills and hands out `read_skill`;
+`NewSkillClient` (`skills.NewClient`) builds one over any store. The Temporal and Restate runtimes
+wrap the agent's client, as they wrap its MCP client, so listings and reads run
+as activities or journaled steps. Hosts that keep skills per namespace, take
+uploads, or store skills elsewhere implement `skills.Store` over their own
+storage and serve their own upload routes; the SDK has no skill upload API. See [skills](pkg/agents/skills/README.md).
 
 See [the dynamic skills example](examples/agents/15_dynamic_skills) for Go and UI usage.
 
@@ -1699,5 +1695,3 @@ files are served as downloads, and upload/dispatch size limits still apply.
 Build workflows from YAML and expose them as agent tools with human-input pause/resume.
 See the [workflow guide](pkg/workflow/README.md) and the
 [approval example](examples/workflow/yaml/review.yaml).
-
-Skill names have no source prefix. When names collide, the last entry in `AgentConfig.Skills` wins, replacing the description, policy, allowed files, and resolver. Within a source, the last listed entry wins. Selection policies apply after merging. Source names must still be unique for runtime registration.

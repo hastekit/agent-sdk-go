@@ -20,9 +20,9 @@ type Dependencies struct {
 	Handoffs      []*Handoff
 	DeferredTools []DeferredToolInfo
 
-	// Skills contains the enabled catalog for this execution. Legacy providers
-	// supply their own hint; dynamic sets share read_skill. Only serializable
-	// metadata crosses a durable prompt boundary, never resolver functions.
+	// Skills contains the enabled catalog for this execution, and SkillHint
+	// the skill client's GetSkillHint. Only serializable metadata crosses a
+	// durable prompt boundary, never resolver functions.
 	Skills    []Skill `json:"skills,omitempty"`
 	SkillHint string  `json:"skill_hint,omitempty"`
 

@@ -34,7 +34,7 @@ func run() error {
 		func(*http.Request) *mcp.Server { return mcpServer }, &mcp.StreamableHTTPOptions{Stateless: true},
 	))
 	defer mcpHTTP.Close()
-	connector := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "payments",
+	connector := mcpclient.NewClient(nil, mcpclient.WithInlineServers(mcpclient.ServerConfig{Name: "payments",
 		Endpoint:  mcpHTTP.URL,
 		Transport: mcpclient.TransportStreamableHTTP}))
 

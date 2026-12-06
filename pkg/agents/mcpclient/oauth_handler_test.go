@@ -34,7 +34,7 @@ func TestOAuthHandlerAuthorization(t *testing.T) {
 	}))
 	defer tokenServer.Close()
 	provider, store := oauthTestProvider(t, tokenServer.URL)
-	handler := NewHandler(nil, WithBuiltInStore(oauthTestStore(tokenServer.URL)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
+	handler := NewHandler(oauthTestClient(tokenServer.URL), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
 
 	// Starting consent sets a browser-bound cookie and never puts the namespace or secrets in state.
 	request := httptest.NewRequest(http.MethodGet, "/gmail/connect", nil)
@@ -108,7 +108,7 @@ func TestOAuthHandlerAuthorizationForScripts(t *testing.T) {
 	}))
 	defer tokenServer.Close()
 	provider, store := oauthTestProvider(t, tokenServer.URL)
-	handler := NewHandler(nil, WithBuiltInStore(oauthTestStore(tokenServer.URL)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
+	handler := NewHandler(oauthTestClient(tokenServer.URL), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
 
 	start := func(server string) string {
 		t.Helper()
@@ -176,7 +176,7 @@ func TestOAuthHandlerRejectsExpiredState(t *testing.T) {
 	provider, store := oauthTestProvider(t, "https://accounts.example/token")
 	handler := &oauthHandler{
 		provider:  provider,
-		client:    NewClient(oauthTestStore("https://accounts.example/token")),
+		client:    oauthTestClient("https://accounts.example/token"),
 		namespace: func(*http.Request) (string, error) { return "ada", nil },
 		pending: map[string]pendingAuthorization{
 			"expired": {namespace: "ada", server: "gmail", expires: time.Now().Add(-time.Second), complete: func(context.Context, *auth.AuthorizationResult) error {

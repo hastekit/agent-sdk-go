@@ -39,11 +39,12 @@ func oauthTestKey(name, tokenURL string) string {
 	return OAuthCredentialKey(Connector{Name: name, Authorization: oauthTestConfig(tokenURL)})
 }
 
-func oauthTestStore(tokenURL string) *InlineStore {
-	return NewInlineStore(
+// oauthTestClient serves two global OAuth connectors written in code.
+func oauthTestClient(tokenURL string) *Client {
+	return NewClient(nil, WithInlineServers(
 		ServerConfig{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(tokenURL)},
 		ServerConfig{Name: "calendar", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(tokenURL)},
-	)
+	))
 }
 
 // Concurrent requests refresh once and persist rotated refresh tokens without changing principal identity.

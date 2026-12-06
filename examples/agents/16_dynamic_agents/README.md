@@ -24,10 +24,11 @@ For Restate, register the service once:
   can replace. **A store** (`NewFileStore` or `NewMemoryStore`) holds each
   namespace's own.
 - **`agentconfig.Builder`** holds everything a config may choose among, in
-  code: the model allowlist, the unfiltered skill and MCP stores, the tool
-  catalog, history and middlewares. It turns a snapshot of configs into a plain
-  `agents.NewAgent`, giving it only the config's picks through `skills.Filter`
-  and `mcpclient.Filter`. It reads no config store.
+  code: the model allowlist, the whole skill and MCP catalogs (any
+  `skills.Store`, such as a `skills.FSStore`, and an `mcpclient.Client`),
+  the tool catalog, history and middlewares. It turns a snapshot of configs
+  into a plain `agents.NewAgent`, giving it only the config's picks. It reads no
+  config store.
 - **`agentconfig.Registry`** takes the built-ins and the store, freezes the snapshot a run
   enters, and hands it to the Builder. It is an `agents.Registry`, so
   `agui.NewHandler` and `routines.AgentExecutor` both take it: it finds code

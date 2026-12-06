@@ -1,34 +1,34 @@
 # MCP configuration stores
 
-All MCP servers are defined by `ServerConfig`. The client takes two stores: a
-built-in store of the developer's servers and a user store of each namespace's
-own.
+All MCP servers are defined by `ServerConfig`. A client reads them from one
+store: global servers, the developer's, under `SystemNamespace` (`"system"`),
+and each namespace's own under that namespace. Servers written in code are
+global too.
 
 ```go
-store, err := mcpclient.NewFileStore("./data/mcp-config.json") // users' connectors
+store, err := mcpclient.NewFileStore("./data/mcp")
 if err != nil {
     return err
 }
 
-// Developer-owned definitions, kept out of the file.
-builtins := mcpclient.NewInlineStore(mcpclient.ServerConfig{
-    Name:       "docs",
-    Endpoint:   "https://example.com/mcp",
-    Transport:  mcpclient.TransportStreamableHTTP,
-    ToolPrefix: "docs__",
-})
-client := mcpclient.NewClient(builtins, mcpclient.WithUserStore(store))
+client := mcpclient.NewClient(store,
+    // Developer-owned definitions, kept out of the store.
+    mcpclient.WithInlineServers(mcpclient.ServerConfig{
+        Name:       "docs",
+        Endpoint:   "https://example.com/mcp",
+        Transport:  mcpclient.TransportStreamableHTTP,
+        ToolPrefix: "docs__",
+    }),
+)
 
 agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
     Name: "Assistant", LLM: model, MCPClient: client,
 })
 ```
 
-`NewInlineStore(configs...)` copies its definitions and serves them for every
-namespace: each must leave `Namespace` empty, and an invalid one is reported
-when the store is listed. It never accepts writes. Use `NewMemoryStore()` for
-process-local persistence and `NewStore(databaseStore)` to validate writes
-before they reach a custom database source.
+`WithInlineServers(configs...)` validates and copies its definitions: each must
+leave `Namespace` empty, and an invalid one fails every listing. They are never
+written. The store may be nil, for a client of inline servers alone.
 
 ## Store contract and ownership
 
@@ -40,61 +40,66 @@ type Store interface {
 
 The arguments are context, namespace, and run context. Run context uses the
 SDK's existing `map[string]any` type. Return the records of the requested
-namespace only; the empty namespace is a key like any other. A store does not
-know whether its servers are global or a user's.
+namespace only. A host can bring its own store, such as one over a database.
 
-- `NewClient(builtIn, WithUserStore(user))` reads the built-in store under the empty namespace
-  and the user store under the run's, and sets each record's `Namespace` from
-  the store it came from: empty for a built-in (developer-owned, global), the
-  namespace for a user's own. So any store can fill either slot, one store can
-  fill both (`NewClient(store, WithUserStore(store))` reads the file's records without a
-  namespace as built-ins), and either may be nil.
-- Built-ins take precedence over user definitions with the same name. An invalid
-  or duplicate built-in fails the listing; invalid or duplicate user-owned
-  records fail only their own connector (see below).
-- `Filter(store, servers)` lists only the servers a store's map names, each
-  narrowed by its `ToolFilter`, so an agent can take part of a store. Filter
-  either of the client's stores, or both.
+- `NewClient(store, ...)` reads the store under `SystemNamespace` for global
+  servers and under the run's namespace for the namespace's own, and sets each
+  record's `Namespace` from where it came from: empty for a global, the
+  namespace for a user's own. A run's namespace is never `system`: the client
+  refuses to list for it, and the handler to manage it.
+- Global servers, inline or stored, take precedence over user definitions with
+  the same name. An invalid or duplicate global fails the listing; invalid or
+  duplicate user-owned records fail only their own connector (see below).
+- `client.Only(servers)` returns a client with only the named servers, global
+  or the namespace's, each narrowed by its `ToolFilter`, so an agent can take
+  part of a catalog:
 
   ```go
-  client := NewClient(
-      Filter(builtins, map[string]ToolFilter{
-          "docs":   {},                                                // all its tools
-          "github": {Include: []string{"get_issue", "search_issues"}}, // only these
-      }),
-      WithUserStore(Filter(users, map[string]ToolFilter{
-          "gmail": {Include: []string{"search"}}, // each user's own gmail
-      })),
-  )
+  picked := client.Only(map[string]mcpclient.ToolFilter{
+      "docs":   {},                                                // all its tools
+      "github": {Include: []string{"get_issue", "search_issues"}}, // only these
+      "gmail":  {Include: []string{"search"}},                     // each user's own gmail
+  })
   ```
 
-  Users' servers a filter on the user store does not name are dropped. A kept
-  built-in wins over a user's server with the same name, as usual.
+  Users' servers the map does not name are dropped, including ones added later.
+  A kept global wins over a user's server with the same name, as usual.
 
   Tool names are original server names, before any prefix. A tool filter narrows
   the server's own `ServerConfig.ToolFilter` and cannot restore a tool it
-  excludes; per-run `MCPSelection.Tools` narrows further. The filter also applies
-  when tools are called, so a server or tool left out is neither listed nor
-  callable. Unknown server names are ignored. A built-in left out does not shadow
-  a kept user server with the same name; OAuth grants stay bound to the built-in
-  definition. The filtered store is read-only: give `NewHandler` the unfiltered
-  user store, and the unfiltered built-in store with `WithBuiltInStore`, so users
-  manage their servers there and every built-in name stays reserved.
+  excludes; per-run `MCPSelection.Tools` narrows further. The narrowing also
+  applies when tools are called, so a server or tool left out is neither listed
+  nor callable. Unknown server names are ignored, an empty map leaves no
+  servers, and calling `Only` on a narrowed client narrows it further. A global
+  left out does not shadow a kept user server with the same name; OAuth grants
+  stay bound to the global definition. The narrowed client shares the client's
+  connections and caches. Give `NewHandler` the whole client, so users manage
+  their servers there and every global name stays reserved.
 - `Put(ctx, namespace, config)` and `Delete(ctx, namespace, name)` form the optional
   `MutableStore` interface. Put uses its namespace argument rather
-  than trusting `config.Namespace`.
-- File stores reload on each listing and atomically replace private files on
-  writes. Share a file store instance for writes in one process. For concurrent
-  writes across processes, implement a transactional database store.
+  than trusting `config.Namespace`. `NewHandler` validates every definition
+  before it reaches Put, and never writes `SystemNamespace`; write global
+  servers through trusted server-side calls such as
+  `store.Put(ctx, mcpclient.SystemNamespace, config)`.
 
-The file format is a JSON array of `ServerConfig` values:
+`NewFileStore(root)` keeps one JSON `ServerConfig` per file, named by its
+server; the path says which server and namespace it is:
+
+```text
+<root>/system/docs.json         a global server
+<root>/user/alice/notes.json    alice's own
+```
 
 ```json
-[
-  {"name":"docs","endpoint":"https://example.com/mcp","transport":"streamable-http","toolPrefix":"docs__"},
-  {"name":"notes","namespace":"alice","endpoint":"https://notes.example/mcp","transport":"streamable-http"}
-]
+{"endpoint":"https://notes.example/mcp","transport":"streamable-http"}
 ```
+
+Every listing reads the folder again, so a definition saved by any process
+sharing the folder appears on the next run. Definitions can hold secrets
+(headers, OAuth client secrets), so folders and files are created readable by
+their owner alone. A file that is not a valid definition is listed by name, so
+the client reports it unusable and its owner can delete or replace it. For
+transactional writes across processes, implement a database store.
 
 ## Discovery and selection
 
@@ -113,8 +118,8 @@ statuses, tools, err = client.ListTools(ctx, namespace, runContext, agents.MCPSe
 Agents pass `AgentInput.MCP` automatically. AG-UI accepts the same selection in
 `forwardedProps.mcp`. Global servers are mandatory: a run can neither disable
 them nor narrow their tools, so their names are ignored in both `Disable` and
-`Tools`, the same rule as global skills. Narrow a global server for an agent with
-`ServerConfig.ToolFilter` or `Filter` instead. Namespace-owned servers are
+`Tools`, the same rule as always-on skills. Narrow a global server for an agent with
+`ServerConfig.ToolFilter` or `client.Only` instead. Namespace-owned servers are
 enabled by default, including newly added servers, unless their names appear in
 Disable. Tool selection narrows a namespace server's configured filter; it cannot
 restore a tool excluded by `ServerConfig.ToolFilter`. Names are the original
@@ -133,7 +138,7 @@ Disabled connectors contribute neither tools nor statuses and do not connect or
 resolve credentials. Prompt rendering uses the returned statuses directly; when
 all connectors are disabled, there are no statuses and no connector section.
 
-Tool calls read the current store configuration. Editing a definition affects
+Tool calls read the current configuration. Editing a definition affects
 subsequent calls, including calls listed before the edit. The server name comes from `BaseTool.MCPServerName`; the authoritative namespace
 comes from `ToolCall.Namespace`. Tool metadata remains separate from routing. Temporal activities and Restate steps resolve configuration and
 credentials at execution time; workflow history contains only descriptors and
@@ -144,8 +149,7 @@ existing schemas remain cached until their TTL expires or they are invalidated.
 ## Connector HTTP API
 
 ```go
-handler := mcpclient.NewHandler(store,
-    mcpclient.WithBuiltInStore(builtins),
+handler := mcpclient.NewHandler(client, // the agents' whole client
     mcpclient.WithNamespaceResolver(authenticatedNamespace),
     mcpclient.WithOAuth(oauthProvider), // optional; share with the client
 )
@@ -157,15 +161,17 @@ mux.Handle("/mcp/", http.StripPrefix("/mcp", handler))
 | `GET /mcp/` | Visible connector summaries, without secrets |
 | `PUT /mcp/{server}` | Create or replace the authenticated user's config |
 | `DELETE /mcp/{server}` | Remove the authenticated user's config |
-| `GET /mcp/{server}/connect` | Start OAuth using the current store definition |
+| `GET /mcp/{server}/connect` | Start OAuth using the current definition |
 | `GET /mcp/{server}/callback` | Validate state/PKCE, exchange code, persist tokens |
+| `POST /mcp/{server}/callback` | Finish an attempt the app's own page relays (see [OAUTH.md](OAUTH.md)) |
 
 OAuth routes require `WithOAuth`. All routes require a trusted namespace resolver;
-without one, requests are forbidden. `NewHandler(store, ...)` takes the
-client's user store, and its built-in store through `WithBuiltInStore`. Writes go
-to the user store; the built-in store's servers are listed, reserve their names, and serve OAuth connect, but are never written.
-A user store that cannot be written lists the user's servers read-only and
-rejects writes. User HTTP writes allow remote MCP transports, not local process
+without one, or for `SystemNamespace`, requests are forbidden. `NewHandler(client, ...)`
+shows the client's catalog for the requester. Writes go to the client's store,
+in the requester's namespace; global servers are listed, reserve their names, and
+serve OAuth connect, but are never written. When the store is not a `MutableStore`,
+or the client has none, the user's servers are listed read-only and writes are
+rejected. User HTTP writes allow remote MCP transports, not local process
 commands or environment variables. Applications own user authentication.
 
 Namespace-owned definitions cannot contain `{{` template delimiters, including
@@ -196,7 +202,7 @@ For the SDK web handler, use:
 ```go
 web.Handler(registry,
     agui.WithNamespaceResolver(authenticatedNamespace),
-    agui.WithMCPStore(store, mcpclient.WithBuiltInStore(builtins), mcpclient.WithOAuth(oauthProvider)),
+    agui.WithMCPClient(client, mcpclient.WithOAuth(oauthProvider)),
 )
 ```
 
@@ -210,8 +216,7 @@ case. Register OAuth redirect URLs using the complete callback path.
 `OAuthCredentialProvider` between client and handler:
 
 ```go
-client := mcpclient.NewClient(builtins,
-    mcpclient.WithUserStore(store),
+client := mcpclient.NewClient(store,
     mcpclient.WithCredentials(provider),
     mcpclient.WithSchemaCache(cache),
 )
@@ -222,9 +227,9 @@ that need it; user-owned configs cannot set it. Public definitions do not use th
 provider. OAuth tokens are keyed by the execution namespace and
 `OAuthCredentialKey`, which binds the definition's owner, name, and OAuth client. OAuth needs no provider-side registration;
 HTTP authorization can start before the first agent run. See [OAuth setup](OAUTH.md).
-A definition written in code, such as `NewInlineStore`'s, can instead carry a
-`CredentialsProvider` of its own for that server alone; it is never JSON, stores
-refuse to save one, and user-owned definitions cannot set one. See [a server's
+A definition given with `WithInlineServers` can instead carry a
+`CredentialsProvider` of its own for that server alone; it is never JSON,
+`FileStore` refuses to save one, and user-owned definitions cannot set one. See [a server's
 own credentials provider](OAUTH.md#a-servers-own-credentials-provider).
 
 Set `CacheTTLSeconds` and `DefaultCacheScope` in each config. Explicit server

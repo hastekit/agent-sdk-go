@@ -15,7 +15,6 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/attachments"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
-	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/hastekit/agent-sdk-go/pkg/agui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -130,41 +129,25 @@ func TestHandlerForwardsNamespaceResolverToAPIAndAttachments(t *testing.T) {
 	require.Equal(t, 2, calls)
 }
 
-func TestHandlerSkillStore(t *testing.T) {
-	store, err := skills.NewFileStore(t.TempDir())
-	require.NoError(t, err)
-	for _, enabled := range []bool{true, false} {
-		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
-			var configured skills.MutableStore
-			if enabled {
-				configured = store
-			}
-			h := Handler(registry{}, agui.WithSkillStore(configured))
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest("GET", APIPrefix+"/agents", nil))
-			require.Equal(t, http.StatusOK, w.Code)
-			var capability struct {
-				SkillStore bool `json:"skill_store"`
-			}
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &capability))
-			require.Equal(t, enabled, capability.SkillStore)
-			w = httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest("GET", APIPrefix+"/skills", nil))
-			if enabled {
-				require.Equal(t, http.StatusOK, w.Code)
-			} else {
-				require.Equal(t, http.StatusNotFound, w.Code)
-			}
-		})
-	}
+// The UI manages no skills: the server says nothing of a skill store, and
+// there are no /skills routes.
+func TestHandlerHasNoSkillRoutes(t *testing.T) {
+	h := Handler(registry{})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", APIPrefix+"/agents", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NotContains(t, w.Body.String(), "skill_store")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", APIPrefix+"/skills", nil))
+	require.Equal(t, http.StatusNotFound, w.Code)
 }
 
-func TestHandlerMCPStore(t *testing.T) {
+func TestHandlerMCPClient(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			var options []agui.Option
 			if enabled {
-				options = append(options, agui.WithMCPStore(mcpclient.NewMemoryStore()))
+				options = append(options, agui.WithMCPClient(mcpTestClient(t)))
 			}
 			h := Handler(registry{}, options...)
 			w := httptest.NewRecorder()
@@ -250,7 +233,7 @@ func TestCollectionRootsWithoutTrailingSlash(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	h := Handler(registry{"Helper": agents.NewAgent(&agents.AgentOptions{Name: "Helper"})},
-		agui.WithAttachmentStore(store), agui.WithMCPStore(mcpclient.NewMemoryStore()))
+		agui.WithAttachmentStore(store), agui.WithMCPClient(mcpTestClient(t)))
 	bodies := map[string][]string{}
 	for _, slash := range []string{"", "/"} {
 		var body bytes.Buffer
@@ -281,4 +264,12 @@ func TestCollectionRootsWithoutTrailingSlash(t *testing.T) {
 		require.Equal(t, got[0], got[1], root)
 	}
 	require.Contains(t, bodies["/a2a"][0], `"Helper"`)
+}
+
+// mcpTestClient reads MCP servers from a folder of its own.
+func mcpTestClient(t *testing.T) *mcpclient.Client {
+	t.Helper()
+	store, err := mcpclient.NewFileStore(t.TempDir())
+	require.NoError(t, err)
+	return mcpclient.NewClient(store)
 }

@@ -1,19 +1,43 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fetchAgentSkills, type SkillInfo } from "../api";
 
-// useAgentSkills loads the skills of the agent the chat is pointed at: those
-// always on — built in, or picked by its config — and the names of the user's
-// own it reads (null when the server does not say, and the whole library
-// applies). Always-on skills are configured on the server, not in the library.
-export function useAgentSkills(agentName: string): { builtIn: SkillInfo[]; optional: string[] | null } {
-  const [skills, setSkills] = useState<{ builtIn: SkillInfo[]; optional: string[] | null }>({ builtIn: [], optional: null });
+const STORAGE_KEY = "hastekit-skills";
+
+function savedChoices(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; } // storage unavailable
+}
+
+// useAgentSkills loads the skills of the agent the chat is pointed at and holds
+// which of its optional ones the user turned off. alwaysOn skills can't be
+// turned off. Choices are remembered by skill name once per browser, and only
+// names among this agent's optional skills are sent (as `disabled`).
+export function useAgentSkills(agentName: string) {
+  const [skills, setSkills] = useState<{ alwaysOn: SkillInfo[]; optional: SkillInfo[] }>({ alwaysOn: [], optional: [] });
+  const [error, setError] = useState("");
+  const [choices, setChoices] = useState<Record<string, boolean>>(savedChoices);
+
   useEffect(() => {
-    setSkills({ builtIn: [], optional: null });
+    setSkills({ alwaysOn: [], optional: [] });
+    setError("");
     if (!agentName) return;
     let cancelled = false;
-    // Informational only: a failure falls back to the whole library.
-    fetchAgentSkills(agentName).then(loaded => { if (!cancelled) setSkills({ builtIn: loaded.always, optional: loaded.optional }); }).catch(() => {});
+    fetchAgentSkills(agentName)
+      .then(loaded => { if (!cancelled) setSkills(loaded); })
+      .catch(err => { if (!cancelled) setError(String(err)); });
     return () => { cancelled = true; };
   }, [agentName]);
-  return skills;
+
+  const toggle = (name: string, enabled: boolean) => {
+    const next = { ...choices, [name]: enabled };
+    setChoices(next);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+  };
+
+  // What to send: the agent's optional skills turned off.
+  const disabled = useMemo(
+    () => skills.optional.filter(skill => choices[skill.name] === false).map(skill => skill.name),
+    [skills.optional, choices]
+  );
+
+  return { ...skills, error, choices, toggle, disabled };
 }

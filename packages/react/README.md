@@ -273,24 +273,26 @@ in `lastEvent` and delivered to `onEvent` without changing the transcript.
 
 ## Skills
 
-The client loads the user's own skills from `GET /skills` on mount. That library
-is not scoped to an agent: every agent using the server's skill store reads the
-same skills. Each entry has a name, description, resources, and effective
-`enabled` state; skills are on unless turned off. An agent's global skills are
-configured on the server, always on, and not listed. Use `loadingSkills`,
-`skillsError`, and `refreshSkills()` for the picker lifecycle. A server without a
-skill store returns an empty list, a catalog failure does not prevent chatting,
-and custom transports may omit `listSkills`.
+The client loads the agent's skills from `GET /agents/{agent}/skills` on mount.
+Skills are configured on the server and read-only here: the client lists them
+and lets the user turn optional ones off for runs, nothing more. Each entry has
+a name, description, `alwaysOn` flag, and effective `enabled` state. Always-on
+skills (built in, or picked by the agent's config) are always enabled, and
+`setSkillEnabled` refuses to turn them off; the agent's other skills are on
+unless turned off. Use `loadingSkills`, `skillsError`, and `refreshSkills()` for
+the picker lifecycle. An agent without skills returns an empty list, a listing
+failure does not prevent chatting, and custom transports may omit `listSkills`.
 
 ```tsx
 const chat = useChatContext();
 
-// Let users turn off their own skills for this conversation's runs.
+// Let users turn off the agent's optional skills for this conversation's runs.
 return chat.skills.map((skill) => (
   <label key={skill.name}>
     <input
       type="checkbox"
       checked={skill.enabled}
+      disabled={skill.alwaysOn}
       onChange={(event) =>
         chat.setSkillEnabled(skill.name, event.target.checked)
       }
@@ -303,7 +305,7 @@ return chat.skills.map((skill) => (
 Selections apply to subsequent sends and resumes in this controller, including
 new conversations. They do not alter an active run or server configuration, and
 are not persisted across page reloads. `resetSkills()` turns every skill back on.
-Refresh keeps choices for skills that still exist and drops the rest.
+Refresh keeps choices for optional skills that still exist and drops the rest.
 
 The client sends turned-off skills as `forwardedProps.skills` with a `disable`
 array. Unrelated forwarded properties are preserved.
@@ -311,7 +313,7 @@ Explicit per-message forwarded properties take precedence, so a caller can use
 `sendMessage("Review this", { skills: { disable: ["drafts"] } })`
 for a single run without changing the picker's selection. If no picker overrides
 exist, configured `forwardedProps.skills` is passed through unchanged; the picker
-reflects catalog defaults, not manually supplied forwarded properties.
+reflects the agent's defaults, not manually supplied forwarded properties.
 
 ## Client tools
 

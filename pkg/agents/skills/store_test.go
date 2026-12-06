@@ -1,201 +1,162 @@
 package skills
 
 import (
-	"bytes"
-	"context"
-	"fmt"
-	"io"
-	"sort"
-	"strconv"
-	"strings"
-	"sync"
+	"os"
+	"path/filepath"
 	"testing"
+	"testing/fstest"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"github.com/aws/smithy-go"
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/stretchr/testify/require"
 )
 
-func bundle(name, body string) Bundle {
-	return Bundle{Files: map[string][]byte{"SKILL.md": []byte("---\nname: " + name + "\ndescription: Review releases\n---\n" + body), "refs/check.md": []byte("check")}}
+func skillFile(name, body string) []byte {
+	return []byte("---\nname: " + name + "\ndescription: About " + name + "\n---\n" + body)
 }
 
-type fakeS3 struct {
-	mu      sync.Mutex
-	objects map[string][]byte
+// writeSkill writes a skill folder by hand, as a developer ships one.
+func writeSkill(t *testing.T, dir, name string, files map[string]string) {
+	t.Helper()
+	files["SKILL.md"] = string(skillFile(name, "Instructions for "+name))
+	for p, data := range files {
+		full := filepath.Join(dir, name, filepath.FromSlash(p))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(data), 0o644))
+	}
 }
 
-func (f *fakeS3) PutObject(ctx context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
-	data, err := io.ReadAll(in.Body)
-	if err != nil {
-		return nil, err
+func names(listed []agents.Skill) []string {
+	out := make([]string, 0, len(listed))
+	for _, skill := range listed {
+		out = append(out, skill.Name)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.objects[aws.ToString(in.Key)] = data
-	return &s3.PutObjectOutput{}, nil
+	return out
 }
-func (f *fakeS3) GetObject(ctx context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	data, ok := f.objects[aws.ToString(in.Key)]
-	if !ok {
-		return nil, &smithy.GenericAPIError{Code: "NoSuchKey"}
-	}
-	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(data))}, nil
-}
-func (f *fakeS3) DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.objects, aws.ToString(in.Key))
-	return &s3.DeleteObjectOutput{}, nil
-}
-func (f *fakeS3) ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var keys []string
-	for key := range f.objects {
-		if strings.HasPrefix(key, aws.ToString(in.Prefix)) {
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	start := 0
-	if in.ContinuationToken != nil {
-		start, _ = strconv.Atoi(*in.ContinuationToken)
-	}
-	end := min(start+int(aws.ToInt32(in.MaxKeys)), len(keys))
-	out := &s3.ListObjectsV2Output{}
-	for _, key := range keys[start:end] {
-		out.Contents = append(out.Contents, types.Object{Key: aws.String(key)})
-	}
-	if end < len(keys) {
-		out.NextContinuationToken = aws.String(strconv.Itoa(end))
-	}
-	return out, nil
-}
-func stores(t *testing.T) map[string]MutableStore {
-	fs, err := NewFileStore(t.TempDir())
-	require.NoError(t, err)
-	remote, err := NewS3Store(&fakeS3{objects: map[string][]byte{}}, S3Config{Bucket: "private", Prefix: "skills"})
-	require.NoError(t, err)
-	return map[string]MutableStore{"filesystem": fs, "s3": remote}
-}
-func TestStoreContract(t *testing.T) {
-	for kind, store := range stores(t) {
-		t.Run(kind, func(t *testing.T) {
-			ctx := context.Background()
-			for _, name := range []string{"a", "b", "c"} {
-				_, err := store.Put(ctx, "tenant-a", bundle(name, "original"))
-				require.NoError(t, err)
-			}
-			_, err := store.Get(ctx, "tenant-b", "a")
-			require.ErrorIs(t, err, ErrNotFound)
-			_, err = store.Get(ctx, "tenant-a", "../a")
-			require.ErrorIs(t, err, ErrInvalid)
-			var names []string
-			cursor := ""
-			for {
-				page, err := store.List(ctx, "tenant-a", ListOptions{Limit: 1, Cursor: cursor})
-				require.NoError(t, err)
-				require.Len(t, page.Skills, 1)
-				names = append(names, page.Skills[0].Name)
-				cursor = page.NextCursor
-				if cursor == "" {
-					break
-				}
-			}
-			require.ElementsMatch(t, []string{"a", "b", "c"}, names)
-			replacement := bundle("a", "updated")
-			delete(replacement.Files, "refs/check.md")
-			_, err = store.Put(ctx, "tenant-a", replacement)
-			require.NoError(t, err)
-			got, err := store.Get(ctx, "tenant-a", "a")
-			require.NoError(t, err)
-			require.Equal(t, replacement, got)
-			require.NoError(t, store.Delete(ctx, "tenant-a", "a"))
-			require.NoError(t, store.Delete(ctx, "tenant-a", "a"))
-			_, err = store.Get(ctx, "tenant-a", "a")
-			require.ErrorIs(t, err, ErrNotFound)
-			cancelled, cancel := context.WithCancel(ctx)
-			cancel()
-			_, err = store.List(cancelled, "tenant-a", ListOptions{})
-			require.ErrorIs(t, err, context.Canceled)
-		})
-	}
-}
-func TestStoreConcurrentReplacementIsAtomic(t *testing.T) {
-	for kind, store := range stores(t) {
-		t.Run(kind, func(t *testing.T) {
-			ctx := context.Background()
-			_, err := store.Put(ctx, "tenant", bundle("a", "initial"))
-			require.NoError(t, err)
-			var wg sync.WaitGroup
-			for i := range 12 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					_, err := store.Put(ctx, "tenant", bundle("a", fmt.Sprint(i)))
-					require.NoError(t, err)
-					got, err := store.Get(ctx, "tenant", "a")
-					require.NoError(t, err)
-					_, err = Validate(got)
-					require.NoError(t, err)
-				}()
-			}
-			wg.Wait()
-		})
-	}
-}
-func TestInvalidBundles(t *testing.T) {
-	bad := []Bundle{{}, bundle("../escape", "x"), bundle("ok", "x"), bundle("ok", "x"), bundle("ok", "x")}
-	bad[2].Files["../secret"] = []byte("x")
-	bad[3].Files["SKILL.md"] = []byte("no frontmatter")
-	bad[4].Files["huge"] = make([]byte, MaxBundleBytes)
-	for _, b := range bad {
-		_, err := Validate(b)
-		require.Error(t, err)
-	}
-}
-func TestClientUsesTheExecutionNamespace(t *testing.T) {
-	store, err := NewFileStore(t.TempDir())
-	require.NoError(t, err)
-	_, err = store.Put(context.Background(), "tenant", bundle("review", "content"))
-	require.NoError(t, err)
-	client := NewClient(nil, WithUserStore(store))
-	empty, err := client.ListSkills(context.Background(), "other", nil)
-	require.NoError(t, err)
-	require.Empty(t, empty)
 
-	// Run context is application data; a Namespace key there never selects storage.
-	rc := map[string]any{"Namespace": "tenant"}
-	empty, err = client.ListSkills(context.Background(), "", rc)
+// An fs.FS store, as an embed.FS gives one, lists and reads the same way as a
+// folder on disk, whatever the namespace.
+func TestStoreReadsAnyFS(t *testing.T) {
+	ctx := t.Context()
+	store, err := NewFSStore(fstest.MapFS{
+		"review/SKILL.md":      {Data: skillFile("review", "Review it")},
+		"review/refs/check.md": {Data: []byte("check")},
+		"deploy/SKILL.md":      {Data: skillFile("deploy", "Ship it")},
+		"README.md":            {Data: []byte("not a skill")},
+		".git/HEAD":            {Data: []byte("ref")},
+		".hidden/SKILL.md":     {Data: []byte("not listed")},
+	})
 	require.NoError(t, err)
-	require.Empty(t, empty)
-	listed, err := client.ListSkills(context.Background(), "tenant", rc)
+	for _, namespace := range []string{"", "alice", "bob"} {
+		listed, err := store.ListSkills(ctx, namespace, nil)
+		require.NoError(t, err)
+		require.Equal(t, []agents.Skill{
+			{Name: "deploy", Description: "About deploy"},
+			{Name: "review", Description: "About review"},
+		}, listed, "every namespace sees the same skills, none always on")
+	}
+
+	instructions, err := store.ReadSkill(ctx, "", nil, "review", "")
 	require.NoError(t, err)
-	require.Len(t, listed, 1)
-	require.False(t, listed[0].Global, "user-owned skills are never global")
-	content, err := client.ReadSkill(context.Background(), "tenant", rc, "review", "refs/check.md")
+	require.Equal(t, "Review it", instructions)
+	ref, err := store.ReadSkill(ctx, "", nil, "review", "refs/check.md")
 	require.NoError(t, err)
-	require.Equal(t, "check", content)
-	_, err = client.ReadSkill(context.Background(), "tenant", rc, "review", "../secret")
+	require.Equal(t, "check", ref)
+
+	_, err = store.ReadSkill(ctx, "", nil, "missing", "")
 	require.ErrorIs(t, err, ErrNotFound)
-	_, err = client.ReadSkill(context.Background(), "other", rc, "review", "")
-	require.ErrorIs(t, err, ErrNotFound)
+	require.NotErrorIs(t, err, ErrFileNotFound)
+	for _, file := range []string{"nope.md", "refs", "../deploy/SKILL.md", "/etc/passwd", `refs\check.md`} {
+		_, err = store.ReadSkill(ctx, "", nil, "review", file)
+		require.ErrorIs(t, err, ErrFileNotFound, file)
+	}
+	for _, name := range []string{"", ".", "..", "a/b", ".hidden/.."} {
+		_, err = store.ReadSkill(ctx, "", nil, name, "")
+		require.ErrorIs(t, err, ErrNotFound, name)
+	}
 }
 
-func TestFileStoreSurvivesReopen(t *testing.T) {
+func TestDirStoreSeesChangesAndStaysInsideItsFolder(t *testing.T) {
+	ctx := t.Context()
 	dir := t.TempDir()
-	first, err := NewFileStore(dir)
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret.md"), []byte("secret"), 0o644))
+	writeSkill(t, dir, "review", map[string]string{})
+	require.NoError(t, os.Symlink(filepath.Join(outside, "secret.md"), filepath.Join(dir, "review", "leak.md")))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "escaped")))
+
+	store, err := NewDirStore(dir)
 	require.NoError(t, err)
-	_, err = first.Put(context.Background(), "tenant", bundle("saved", "persistent"))
+	listed, err := store.ListSkills(ctx, "", nil)
 	require.NoError(t, err)
-	second, err := NewFileStore(dir)
+	require.Equal(t, []string{"review"}, names(listed), "a symlink out of the folder is no skill")
+	_, err = store.ReadSkill(ctx, "", nil, "review", "leak.md")
+	require.ErrorIs(t, err, ErrFileNotFound, "a symlink out of the folder is never read")
+	_, err = store.ReadSkill(ctx, "", nil, "escaped", "secret.md")
+	require.ErrorIs(t, err, ErrNotFound)
+
+	writeSkill(t, dir, "deploy", map[string]string{})
+	listed, err = store.ListSkills(ctx, "", nil)
 	require.NoError(t, err)
-	got, err := second.Get(context.Background(), "tenant", "saved")
+	require.Equal(t, []string{"deploy", "review"}, names(listed), "a skill added on disk appears on the next listing")
+
+	_, err = NewDirStore(filepath.Join(dir, "missing"))
+	require.Error(t, err)
+	_, err = NewDirStore(" ")
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = NewFSStore(nil)
+	require.ErrorIs(t, err, ErrInvalid)
+}
+
+// The folder is the developer's, so a broken skill fails the listing rather
+// than vanishing.
+func TestBrokenSkillFailsTheListing(t *testing.T) {
+	for name, files := range map[string]fstest.MapFS{
+		"no SKILL.md":     {"review/notes.md": {Data: []byte("x")}},
+		"wrong name":      {"review/SKILL.md": {Data: skillFile("other", "x")}},
+		"no description":  {"review/SKILL.md": {Data: []byte("---\nname: review\n---\nx")}},
+		"bad frontmatter": {"review/SKILL.md": {Data: []byte("---\nname: [review\n---\nx")}},
+		"unclosed":        {"review/SKILL.md": {Data: []byte("---\nname: review\n")}},
+		"SKILL.md folder": {"review/SKILL.md/x": {Data: []byte("x")}},
+	} {
+		store, err := NewFSStore(files)
+		require.NoError(t, err)
+		_, err = store.ListSkills(t.Context(), "", nil)
+		require.Error(t, err, name)
+	}
+}
+
+func TestMountPathSetsLocations(t *testing.T) {
+	files := fstest.MapFS{"review/SKILL.md": {Data: skillFile("review", "x")}}
+	for mountPath, want := range map[string]string{
+		"/skills":      "/skills/review/SKILL.md",
+		"/opt/skills/": "/opt/skills/review/SKILL.md",
+		"/mnt/a/../b":  "/mnt/b/review/SKILL.md",
+	} {
+		store, err := NewFSStore(files, WithMountPath(mountPath))
+		require.NoError(t, err)
+		listed, err := store.ListSkills(t.Context(), "", nil)
+		require.NoError(t, err)
+		require.Equal(t, want, listed[0].FileLocation, mountPath)
+	}
+	for _, bad := range []string{"", "skills", "./skills"} {
+		_, err := NewFSStore(files, WithMountPath(bad))
+		require.ErrorIs(t, err, ErrInvalid, "mount path %q", bad)
+	}
+	store, err := NewFSStore(files)
 	require.NoError(t, err)
-	require.Equal(t, bundle("saved", "persistent"), got)
+	listed, err := store.ListSkills(t.Context(), "", nil)
+	require.NoError(t, err)
+	require.Empty(t, listed[0].FileLocation, "no location without a mount path")
+}
+
+func TestParseMetadata(t *testing.T) {
+	m, err := ParseMetadata(skillFile("review", "x"))
+	require.NoError(t, err)
+	require.Equal(t, Metadata{Name: "review", Description: "About review"}, m)
+	for _, bad := range []string{"no frontmatter", "---\nname: a/b\ndescription: d\n---\n", "\xff"} {
+		_, err := ParseMetadata([]byte(bad))
+		require.ErrorIs(t, err, ErrInvalid, bad)
+	}
+	require.True(t, ValidName("release-notes"))
+	require.False(t, ValidName(" x"))
 }

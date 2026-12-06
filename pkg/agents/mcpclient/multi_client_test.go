@@ -34,67 +34,64 @@ func catalogConfig(name, endpoint string) ServerConfig {
 	return ServerConfig{Name: name, Endpoint: endpoint, Transport: TransportStreamableHTTP, ToolPrefix: name + "__"}
 }
 
-func TestConfigStoresScopeIsolationAndRoundTrip(t *testing.T) {
-	type writableStore interface {
-		Store
-		Put(context.Context, string, ServerConfig) error
-		Delete(context.Context, string, string) error
-	}
-	for _, kind := range []string{"memory", "file"} {
-		t.Run(kind, func(t *testing.T) {
-			// Both implementations keep one name per namespace and return only the requested one:
-			// the empty namespace is a key like any other.
-			var store writableStore = NewMemoryStore()
-			path := filepath.Join(t.TempDir(), "servers.json")
-			if kind == "file" {
-				var err error
-				store, err = NewFileStore(path)
-				require.NoError(t, err)
-			}
-			for _, scope := range []string{"", "alice", "bob"} {
-				config := catalogConfig("same", "https://example.test/"+scope)
-				config.Namespace = "forged"
-				require.NoError(t, store.Put(t.Context(), scope, config))
-			}
-			visible, err := store.ListServerConfigs(t.Context(), "alice", nil)
-			require.NoError(t, err)
-			require.Len(t, visible, 1)
-			require.Equal(t, "alice", visible[0].Namespace)
-			visible, err = store.ListServerConfigs(t.Context(), "", nil)
-			require.NoError(t, err)
-			require.Len(t, visible, 1)
-			require.Equal(t, "", visible[0].Namespace)
+// newTestStore is a FileStore in a folder of the test's own.
+func newTestStore(t *testing.T) *FileStore {
+	t.Helper()
+	store, err := NewFileStore(t.TempDir())
+	require.NoError(t, err)
+	return store
+}
 
-			// Namespace writes and deletes never modify another namespace's definition with the same name.
-			require.NoError(t, store.Delete(t.Context(), "alice", "same"))
-			visible, err = store.ListServerConfigs(t.Context(), "alice", nil)
-			require.NoError(t, err)
-			require.Empty(t, visible)
-			visible, err = store.ListServerConfigs(t.Context(), "bob", nil)
-			require.NoError(t, err)
-			require.Len(t, visible, 1)
-			if kind == "file" {
-				reopened, err := NewFileStore(path)
-				require.NoError(t, err)
-				again, err := reopened.ListServerConfigs(t.Context(), "bob", nil)
-				require.NoError(t, err)
-				require.Equal(t, visible, again)
-			}
-		})
+func TestFileStoreScopeIsolationAndRoundTrip(t *testing.T) {
+	// The store keeps one name per namespace and returns only the requested one:
+	// SystemNamespace is a key like any other.
+	root := t.TempDir()
+	store, err := NewFileStore(root)
+	require.NoError(t, err)
+	for _, scope := range []string{SystemNamespace, "alice", "bob"} {
+		config := catalogConfig("same", "https://example.test/"+scope)
+		config.Namespace = "forged"
+		require.NoError(t, store.Put(t.Context(), scope, config))
 	}
+	require.FileExists(t, filepath.Join(root, "system", "same.json"))
+	require.FileExists(t, filepath.Join(root, "user", "alice", "same.json"))
+	visible, err := store.ListServerConfigs(t.Context(), "alice", nil)
+	require.NoError(t, err)
+	require.Len(t, visible, 1)
+	require.Equal(t, "https://example.test/alice", visible[0].Endpoint)
+	// The file's path, not its content, says whose it is.
+	require.Empty(t, visible[0].Namespace)
+	visible, err = store.ListServerConfigs(t.Context(), SystemNamespace, nil)
+	require.NoError(t, err)
+	require.Len(t, visible, 1)
+	require.Equal(t, "https://example.test/system", visible[0].Endpoint)
+
+	// Namespace writes and deletes never modify another namespace's definition with the same name.
+	require.NoError(t, store.Delete(t.Context(), "alice", "same"))
+	visible, err = store.ListServerConfigs(t.Context(), "alice", nil)
+	require.NoError(t, err)
+	require.Empty(t, visible)
+	visible, err = store.ListServerConfigs(t.Context(), "bob", nil)
+	require.NoError(t, err)
+	require.Len(t, visible, 1)
+	reopened, err := NewFileStore(root)
+	require.NoError(t, err)
+	again, err := reopened.ListServerConfigs(t.Context(), "bob", nil)
+	require.NoError(t, err)
+	require.Equal(t, visible, again)
 }
 
 func TestClientGlobalPrecedenceSelectionAndExecution(t *testing.T) {
-	store := NewMemoryStore()
+	store := newTestStore(t)
 	global := catalogConfig("docs", catalogServer(t, "global"))
 	global.ToolFilter = ToolFilter{Include: []string{"read", "write"}}
-	require.NoError(t, store.Put(t.Context(), "", global))
+	require.NoError(t, store.Put(t.Context(), SystemNamespace, global))
 	require.NoError(t, store.Put(t.Context(), "alice", catalogConfig("docs", "https://down.invalid/mcp")))
 	user := catalogConfig("private", userCatalogServer(t, "alice"))
 	require.NoError(t, store.Put(t.Context(), "alice", user))
 	require.NoError(t, store.Put(t.Context(), "bob", catalogConfig("bob", "https://down.invalid/mcp")))
-	// One store fills both roles: its empty namespace holds the built-ins.
-	client := NewClient(store, WithUserStore(store))
+	// One store holds both: SystemNamespace holds the globals.
+	client := NewClient(store)
 
 	// User configuration cannot replace a global destination or re-enable its excluded
 	// tools, and a run narrows only the user's own server: the global keeps every
@@ -137,11 +134,11 @@ func TestClientGlobalPrecedenceSelectionAndExecution(t *testing.T) {
 
 func TestCallToolRoutesByServerNameAndExecutionNamespace(t *testing.T) {
 	// Each namespace owns a distinct destination under the same connector name.
-	store := NewMemoryStore()
+	store := newTestStore(t)
 	for _, namespace := range []string{"alice", "bob"} {
 		require.NoError(t, store.Put(t.Context(), namespace, catalogConfig("docs", userCatalogServer(t, namespace))))
 	}
-	client := NewClient(nil, WithUserStore(store))
+	client := NewClient(store)
 	_, tools, err := client.ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, tools)
@@ -168,12 +165,12 @@ func TestCallToolRoutesByServerNameAndExecutionNamespace(t *testing.T) {
 
 func TestNewNamespaceServersAreEnabledWithExistingSelection(t *testing.T) {
 	// An explicit disable skips discovery and credential setup for that connector.
-	store := NewMemoryStore()
+	store := newTestStore(t)
 	// OAuth without a provider would fail this connector if it were ever configured.
 	disabled := catalogConfig("disabled", "https://down.invalid/mcp")
 	disabled.Authorization = &OAuthConfig{ClientID: "client", RedirectURL: "https://app.example/cb", AuthURL: "https://accounts.example/authorize", TokenURL: "https://accounts.example/token"}
 	require.NoError(t, store.Put(t.Context(), "alice", disabled))
-	client := NewClient(nil, WithUserStore(store))
+	client := NewClient(store)
 	selection := agents.MCPSelection{Disable: []string{"disabled"}}
 	statuses, tools, err := client.ListTools(t.Context(), "alice", nil, selection)
 	require.NoError(t, err)
@@ -201,8 +198,8 @@ func TestNewNamespaceServersAreEnabledWithExistingSelection(t *testing.T) {
 }
 
 func TestClientUsesCurrentStoreConfiguration(t *testing.T) {
-	store := NewMemoryStore()
-	client := NewClient(nil, WithUserStore(store))
+	store := newTestStore(t)
+	client := NewClient(store)
 	input := &agents.AgentInput{Namespace: "alice"}
 	_, tools, err := client.ListTools(t.Context(), input.Namespace, input.RunContext, input.MCP)
 	require.NoError(t, err)
@@ -241,11 +238,11 @@ func (failingConfigStore) ListServerConfigs(context.Context, string, map[string]
 
 func TestClientErrorsAndConcurrentNamespaceIsolation(t *testing.T) {
 	// Store errors abort discovery; a down connector instead contributes an unavailable status.
-	_, _, err := NewClient(nil, WithUserStore(failingConfigStore{})).ListTools(t.Context(), "alice", nil)
+	_, _, err := NewClient(failingConfigStore{}).ListTools(t.Context(), "alice", nil)
 	require.ErrorContains(t, err, "store unavailable")
-	store := NewMemoryStore()
+	store := newTestStore(t)
 	require.NoError(t, store.Put(t.Context(), "alice", catalogConfig("down", "https://down.invalid/mcp")))
-	statuses, tools, err := NewClient(nil, WithUserStore(store)).ListTools(t.Context(), "alice", nil)
+	statuses, tools, err := NewClient(store).ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.Empty(t, tools)
 	require.Equal(t, agents.ToolsetErrorUnavailable, statuses[0].Kind)
@@ -261,7 +258,7 @@ func TestClientErrorsAndConcurrentNamespaceIsolation(t *testing.T) {
 	}
 	require.NoError(t, store.Delete(t.Context(), "alice", "down"))
 	cache := newMemCache()
-	client := NewClient(nil, WithUserStore(store), WithSchemaCache(cache))
+	client := NewClient(store, WithSchemaCache(cache))
 	var workers sync.WaitGroup
 	for _, scope := range []string{"alice", "bob"} {
 		workers.Add(1)
@@ -285,15 +282,15 @@ func TestClientErrorsAndConcurrentNamespaceIsolation(t *testing.T) {
 
 func TestStoredOAuthBindingsAreNamespaceScoped(t *testing.T) {
 	// Different users can configure the same name with different OAuth applications.
-	store := NewMemoryStore()
+	store := newTestStore(t)
 	provider := authorizationProvider(t)
 	for _, namespace := range []string{"alice", "bob"} {
 		config := catalogConfig("mail", "https://mail.example/mcp")
 		config.Authorization = &OAuthConfig{ClientID: namespace, RedirectURL: "https://app.example/mail/callback", AuthURL: "https://accounts.example/authorize", TokenURL: "https://accounts.example/token"}
 		require.NoError(t, store.Put(t.Context(), namespace, config))
 	}
-	client := NewClient(store, WithUserStore(store), WithCredentials(provider))
-	handler := NewHandler(store, WithBuiltInStore(store), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
+	client := NewClient(store, WithCredentials(provider))
+	handler := NewHandler(client, WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
 	for _, namespace := range []string{"alice", "bob"} {
 		statuses, tools, err := client.ListTools(t.Context(), namespace, nil)
 		require.NoError(t, err)
@@ -309,7 +306,7 @@ func TestStoredOAuthBindingsAreNamespaceScoped(t *testing.T) {
 
 	// Shared authorization setup does not force public servers to use OAuth.
 	public := catalogConfig("public", catalogServer(t, "public"))
-	require.NoError(t, store.Put(t.Context(), "", public))
+	require.NoError(t, store.Put(t.Context(), SystemNamespace, public))
 	statuses, tools, err := client.ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.Len(t, tools, 3)

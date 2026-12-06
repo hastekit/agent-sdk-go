@@ -9,14 +9,13 @@ import (
 	"strings"
 )
 
-// HandlerOption configures trusted identity resolution, the built-in servers
-// and optional OAuth routes.
+// HandlerOption configures trusted identity resolution and optional OAuth
+// routes.
 type HandlerOption func(*handlerOptions)
 
 type handlerOptions struct {
 	namespace func(*http.Request) (string, error)
 	oauth     *OAuthCredentialProvider
-	builtIn   Store
 }
 
 // WithNamespaceResolver supplies the authenticated subject used by agent runs.
@@ -28,13 +27,6 @@ func WithNamespaceResolver(resolve func(*http.Request) (string, error)) HandlerO
 // WithOAuth enables authorization routes using the same provider as the MCP client.
 func WithOAuth(provider *OAuthCredentialProvider) HandlerOption {
 	return func(options *handlerOptions) { options.oauth = provider }
-}
-
-// WithBuiltInStore lists the built-in store of the agents' Client read-only, so
-// users see its servers, can connect their OAuth accounts to them, and cannot
-// take their names.
-func WithBuiltInStore(store Store) HandlerOption {
-	return func(options *handlerOptions) { options.builtIn = store }
 }
 
 // ConnectorInfo is the public catalog entry returned by the HTTP handler.
@@ -55,21 +47,25 @@ type ConnectorInfo struct {
 // NewHandler serves GET /, PUT /{server}, DELETE /{server}, and optional OAuth
 // GET /{server}/connect, GET /{server}/callback and POST /{server}/callback
 // routes; the POST finishes an attempt the app's own page relays (see
-// OAUTH.md). Mount with http.StripPrefix. It mirrors skills.NewHandler.
-// Writes go to store, the agents' Client's user store, and are restricted to
-// the authenticated namespace; they are refused when store's source cannot
-// persist them. Pass the Client's built-in store with WithBuiltInStore. Without
-// a namespace resolver requests fail closed. Pending OAuth state is
-// process-local.
-func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
-	// Share one catalog view and OAuth state map for the lifetime of this handler.
+// OAUTH.md). Mount with http.StripPrefix.
+//
+// It shows the requester client's catalog, global servers read-only, so pass
+// the agents' whole client, not one narrowed with Only. Writes go to the
+// client's store, restricted to the authenticated namespace, and are refused
+// when the store is not a MutableStore. Without a namespace resolver, or for
+// SystemNamespace, requests fail closed. Pending OAuth state is process-local.
+func NewHandler(client *Client, options ...HandlerOption) http.Handler {
 	settings := handlerOptions{}
 	for _, option := range options {
 		if option != nil {
 			option(&settings)
 		}
 	}
-	h := &configHandler{store: writableStore(store), client: NewClient(settings.builtIn, WithUserStore(store)), options: settings}
+	if client == nil {
+		client = NewClient(nil)
+	}
+	h := &configHandler{client: client, options: settings}
+	h.store, _ = client.store.(MutableStore)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.list)
 	mux.HandleFunc("PUT /{server}", h.put)
@@ -84,20 +80,10 @@ func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
 }
 
 type configHandler struct {
-	// store is the user store when it can be written, else nil.
+	// store is the client's store when it can be written, else nil.
 	store   MutableStore
 	client  *Client
 	options handlerOptions
-}
-
-// writableStore returns store when it persists writes, else nil.
-func writableStore(store MutableStore) MutableStore {
-	if validated, ok := store.(*validatedStore); ok {
-		if _, err := validated.writable(); err != nil {
-			return nil
-		}
-	}
-	return store
 }
 
 func (h *configHandler) namespace(r *http.Request) (string, error) {
@@ -111,7 +97,7 @@ func (h *configHandler) namespace(r *http.Request) (string, error) {
 func (h *configHandler) resolve(w http.ResponseWriter, r *http.Request) (string, catalog, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	namespace, err := h.namespace(r)
-	if err != nil || strings.TrimSpace(namespace) == "" {
+	if err != nil || strings.TrimSpace(namespace) == "" || namespace == SystemNamespace {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return "", catalog{}, false
 	}

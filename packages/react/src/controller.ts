@@ -186,27 +186,34 @@ export class ChatController {
     }
   };
 
-  // Refresh the catalog independently of chat errors and discard stale responses.
+  // Refresh the agent's skills independently of chat errors and discard stale responses.
   refreshSkills = async (): Promise<void> => {
     this.skillsAbort?.abort();
     const abort = new AbortController();
     this.skillsAbort = abort;
     this.update({ loadingSkills: true, skillsError: null });
     try {
-      const catalog =
-        (await this.options.transport.listSkills?.(abort.signal)) ?? [];
+      const listed =
+        (await this.options.transport.listSkills?.(
+          this.options.agent,
+          abort.signal,
+        )) ?? [];
       if (abort.signal.aborted) return;
 
-      // Retain choices only for skills that still exist.
-      const available = new Set(catalog.map((skill) => skill.name));
+      // Only optional skills can be turned off; drop choices for the rest.
+      const optional = new Set(
+        listed.filter((skill) => !skill.alwaysOn).map((skill) => skill.name),
+      );
       const skillSelection = {
         disable: this.snapshot.skillSelection.disable.filter((name) =>
-          available.has(name),
+          optional.has(name),
         ),
       };
-      const skills = catalog.map((skill) => ({
+      const skills = listed.map((skill) => ({
         ...skill,
-        enabled: !skillSelection.disable.includes(skill.name),
+        enabled:
+          !optional.has(skill.name) ||
+          !skillSelection.disable.includes(skill.name),
       }));
       this.update({ skills, skillSelection });
     } catch (error) {
@@ -219,11 +226,12 @@ export class ChatController {
     }
   };
 
-  // Apply composer choices to subsequent runs. Agents' global skills are not
-  // listed here and are always on.
+  // Apply composer choices to subsequent runs; always-on skills cannot be turned off.
   setSkillEnabled = (name: string, enabled: boolean): void => {
     const skill = this.snapshot.skills.find((item) => item.name === name);
     if (!skill) throw new Error(`Unknown skill: ${name}`);
+    if (skill.alwaysOn && !enabled)
+      throw new Error(`Skill is always on: ${name}`);
 
     // Every skill starts enabled, so the selection only records disabled ones.
     const disable = this.snapshot.skillSelection.disable.filter(

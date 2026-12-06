@@ -3,17 +3,14 @@ package agentconfig
 import (
 	"context"
 	"sort"
-
-	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
-	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 )
 
 // Choice is one thing a config may pick, for a UI building one.
 type Choice struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
-	// BuiltIn marks what the developer owns — a global skill or connector, a
-	// built-in agent — as opposed to the namespace's own.
+	// BuiltIn marks what the developer owns — an always-on skill, a global
+	// connector, a built-in agent — as opposed to the namespace's own.
 	BuiltIn bool `json:"builtIn,omitempty"`
 }
 
@@ -24,7 +21,7 @@ type Choices struct {
 	Models []string `json:"models"`
 	// Tools are the catalog's tools, by catalog key.
 	Tools []Choice `json:"tools"`
-	// Skills are the global skills and the namespace's own.
+	// Skills are the skills the catalog lists for the namespace.
 	Skills []Choice `json:"skills"`
 	// Connectors are the MCP servers the namespace can pick, global or its own.
 	Connectors []Choice `json:"connectors"`
@@ -78,34 +75,22 @@ func (b *Builder) Choices(ctx context.Context, namespace string) (Choices, error
 		}
 		choices.Tools = append(choices.Tools, choice)
 	}
-	if b.deps.BuiltInSkillStore != nil || b.deps.UserSkillStore != nil {
-		listed, err := skills.NewClient(b.deps.BuiltInSkillStore, skills.WithUserStore(b.deps.UserSkillStore)).ListSkills(ctx, namespace, nil)
+	if b.deps.Skills != nil {
+		listed, err := b.deps.Skills.ListSkills(ctx, namespace, nil)
 		if err != nil {
 			return Choices{}, err
 		}
 		for _, skill := range listed {
-			choices.Skills = append(choices.Skills, Choice{Name: skill.Name, Description: skill.Description, BuiltIn: skill.Global})
+			choices.Skills = append(choices.Skills, Choice{Name: skill.Name, Description: skill.Description, BuiltIn: skill.AlwaysOn})
 		}
 	}
-	// Built-ins first, so one shadows a user's server with its name.
-	seen := map[string]bool{}
-	for _, source := range []struct {
-		store     mcpclient.Store
-		namespace string
-		user      bool
-	}{{b.deps.BuiltInMCPStore, "", false}, {b.deps.UserMCPStore, namespace, true}} {
-		if source.store == nil || (source.user && namespace == "") {
-			continue
-		}
-		configs, err := source.store.ListServerConfigs(ctx, source.namespace, nil)
+	if b.deps.MCP != nil {
+		servers, err := b.deps.MCP.ListServers(ctx, namespace, nil)
 		if err != nil {
 			return Choices{}, err
 		}
-		for _, config := range configs {
-			if !seen[config.Name] {
-				seen[config.Name] = true
-				choices.Connectors = append(choices.Connectors, Choice{Name: config.Name, BuiltIn: !source.user})
-			}
+		for _, server := range servers {
+			choices.Connectors = append(choices.Connectors, Choice{Name: server.Name, BuiltIn: server.AlwaysOn})
 		}
 	}
 	sort.Slice(choices.Connectors, func(i, j int) bool { return choices.Connectors[i].Name < choices.Connectors[j].Name })

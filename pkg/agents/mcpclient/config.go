@@ -45,8 +45,8 @@ type ServerConfig struct {
 
 	// CredentialsProvider supplies this server's credentials in place of the
 	// client's provider, as the MCP Go SDK's transports each take an OAuth
-	// handler of their own. It is for definitions written in code, such as
-	// NewInlineStore's: it is never JSON, so no stored definition carries one,
+	// handler of their own. It is for definitions written in code, given with
+	// WithInlineServers: it is never JSON, so no stored definition carries one,
 	// a store refuses to save one, and a user-owned definition cannot set one,
 	// as its endpoint is the user's choice. A stdio server has no request to
 	// put a token on.

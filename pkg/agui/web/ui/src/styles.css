@@ -656,8 +656,6 @@ body {
 .skill-delete-confirm button + button { margin-left: 8px; }
 .skill-library-notice { padding: 12px; background: #1c372b; border-radius: 8px; color: #bce8ce !important; }
 .skill-empty { text-align: center; padding: 28px 16px; border: 1px dashed #555; border-radius: 8px; }
-.skill-preview { margin-top: 24px; padding-top: 16px; border-top: 1px solid #444; }
-.skill-preview ul { display: flex; flex-wrap: wrap; gap: 8px 16px; list-style: none; padding: 0; font-size: 13px; }
 .skill-library button:hover:not(:disabled) { background: #414141; }
 @media (max-width: 600px) {
  .skill-library { padding: 16px; }

@@ -61,7 +61,7 @@ CopilotKit's dependency versions. Thread data and selection still use HasteKit's
 AG-UI endpoints, preserving paginated history and live-run restoration without
 requiring the CopilotKit Intelligence thread store.
 
-HasteKit supplies header/footer/row slots for skills, routines, and unread
+HasteKit supplies header/footer/row slots for navigation, routines, and unread
 indicators. The component owns collapse and mobile overlay behavior. Archive,
 delete, and the archived-thread filter are hidden with its public CSS parts
 until the HasteKit history API supports those operations.

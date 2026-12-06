@@ -72,8 +72,10 @@ type AgentOptions struct {
 	Tools    []Tool
 	Handoffs []*Handoff
 
-	// SkillClient lists global and namespace skills once per run; enabled
-	// skills share the read_skill tool.
+	// SkillClient lists the agent's skills once per run, hands out the skill
+	// tools the enabled ones share and the prompt's hint on reading them.
+	// skills.NewClient reads a skills.Store; durable runtimes wrap the client
+	// to journal listings and tool calls.
 	SkillClient SkillClient
 	// ClientTools configures how runs wait for tools the client runs itself.
 	ClientTools   ClientToolOptions

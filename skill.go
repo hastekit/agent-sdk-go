@@ -9,28 +9,25 @@ import (
 // agents.Skill.
 type Skill = agents.Skill
 
-// SkillClient lists an agent's global and namespace skills — see skills.Client.
+// SkillStore lists skills and reads them — see skills.Store.
+type SkillStore = skills.Store
+
+// SkillClient is how an agent reaches its skills — see agents.SkillClient.
 type SkillClient = agents.SkillClient
 type SkillSelection = agents.SkillSelection
 type ListedSkill = agents.ListedSkill
 
-// SkillStore lists and reads skills by namespace — see skills.Store. A skill
-// client reads one as its built-in store and one as its user store.
-type SkillStore = skills.Store
-
-// NewSkillClient reads global skills from a built-in store, such as a folder,
-// and each namespace's own from the store WithUserSkillStore gives, such as
-// one of users' uploads.
+// NewSkillClient reads skills from a store, for AgentConfig.SkillClient — see
+// skills.NewClient.
 var NewSkillClient = skills.NewClient
 
-// WithUserSkillStore reads each namespace's own skills from a store.
-var WithUserSkillStore = skills.WithUserStore
+// NewSkillStore reads skills from any fs.FS, such as an embed.FS — see
+// skills.NewFSStore.
+var NewSkillStore = skills.NewFSStore
 
-// NewDirSkillStore serves a folder of skills, rediscovered on every listing.
+// NewDirSkillStore reads skills from a folder — see skills.NewDirStore.
 var NewDirSkillStore = skills.NewDirStore
 
-// NewFSSkillStore supports embed.FS and other io/fs implementations.
-var NewFSSkillStore = skills.NewFSStore
-
-// FilterSkillStore lists only the named skills of a store.
-var FilterSkillStore = skills.Filter
+// WithSkillMountPath lists each skill at its path in the agent's sandbox —
+// see skills.WithMountPath.
+var WithSkillMountPath = skills.WithMountPath

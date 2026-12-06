@@ -120,12 +120,12 @@ func TestCredentialsProviderValidation(t *testing.T) {
 
 // A credentials provider is code's alone: a definition written in code keeps it
 // through the client's listing, while no JSON carries one, no store saves one,
-// and a user store's record that sets one is unusable.
+// and a user's stored record that sets one is unusable.
 func TestCredentialsProviderIsCodeOnly(t *testing.T) {
 	provider := &hostTokens{}
 	config := ServerConfig{Name: "planner", Endpoint: "https://mcp.example/planner/mcp", CredentialsProvider: provider}
 
-	resolved, err := NewClient(NewInlineStore(config)).listServerConfigs(t.Context(), "alice", nil)
+	resolved, err := NewClient(nil, WithInlineServers(config)).listServerConfigs(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.NotNil(t, resolved.configs["planner"].CredentialsProvider, "a definition in code keeps its provider")
 
@@ -136,15 +136,12 @@ func TestCredentialsProviderIsCodeOnly(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"name":"planner","endpoint":"https://mcp.example/planner/mcp","credentialsProvider":{"x":1},"CredentialsProvider":"y"}`), &decoded))
 	assert.Nil(t, decoded.CredentialsProvider, "no JSON sets one")
 
-	files, err := NewFileStore(t.TempDir() + "/mcp.json")
-	require.NoError(t, err)
-	for name, store := range map[string]MutableStore{"memory": NewMemoryStore(), "file": files} {
-		require.Error(t, store.Put(t.Context(), "", config), name)
-		require.Error(t, store.Put(t.Context(), "alice", config), name)
-	}
+	files := newTestStore(t)
+	require.ErrorContains(t, files.Put(t.Context(), SystemNamespace, config), "WithInlineServers")
+	require.ErrorContains(t, files.Put(t.Context(), "alice", config), "credentials provider")
 
 	users := &recordStore{records: []ServerConfig{{Name: "mine", Namespace: "alice", Endpoint: "https://mcp.example/mine", CredentialsProvider: provider}}}
-	resolved, err = NewClient(nil, WithUserStore(users)).listServerConfigs(t.Context(), "alice", nil)
+	resolved, err = NewClient(users).listServerConfigs(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	assert.Error(t, resolved.invalid["mine"], "a user's server never has a provider of its own")
 	assert.NotContains(t, resolved.configs, "mine")
@@ -167,7 +164,7 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 		assert.Equal(t, "reports", connector.Name)
 		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "shared-token"}), Principal: namespace}, nil
 	})
-	client := NewClient(NewInlineStore(
+	client := NewClient(nil, WithInlineServers(
 		ServerConfig{Name: "planner", Endpoint: own.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: ownProvider},
 		ServerConfig{Name: "reports", Endpoint: shared.URL + "/mcp", Transport: TransportStreamableHTTP, UseCredentials: true},
 	), WithCredentials(sharedProvider))
@@ -185,7 +182,7 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 	assert.True(t, crossed, "the shared provider's server got its token")
 
 	// A server with a provider of its own needs no client provider.
-	alone := NewClient(NewInlineStore(ServerConfig{Name: "planner", Endpoint: own.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: ownProvider}))
+	alone := NewClient(nil, WithInlineServers(ServerConfig{Name: "planner", Endpoint: own.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: ownProvider}))
 	statuses, _, err = alone.ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	assert.True(t, statuses[0].Connected, statuses[0].Detail)
@@ -214,7 +211,7 @@ func TestClientMixesCredentialStrategies(t *testing.T) {
 	host := &hostTokens{}
 	oauth, err := NewOAuthCredentialProvider(OAuthCredentialProviderConfig{Store: fileTestStore(t)})
 	require.NoError(t, err)
-	client := NewClient(NewInlineStore(
+	client := NewClient(nil, WithInlineServers(
 		ServerConfig{Name: "planner", Endpoint: hosted.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: host},
 		ServerConfig{Name: "reports", Endpoint: static.URL + "/mcp", Transport: TransportStreamableHTTP, Headers: map[string]string{"Authorization": "Bearer static-token"}},
 		ServerConfig{Name: "assets", Endpoint: open.URL + "/mcp", Transport: TransportStreamableHTTP},

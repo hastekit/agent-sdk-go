@@ -11,7 +11,7 @@ import (
 )
 
 func TestHandlerReportsOAuthConnectionAndForgetsItOnDelete(t *testing.T) {
-	store := NewMemoryStore()
+	store := newTestStore(t)
 	config := ServerConfig{Name: "mail", Endpoint: "https://mail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}
 	config.Authorization.RedirectURL = "https://app.example/mcp/mail/callback"
 	require.NoError(t, store.Put(t.Context(), "alice", config))
@@ -33,12 +33,12 @@ func TestHandlerReportsOAuthConnectionAndForgetsItOnDelete(t *testing.T) {
 	}
 
 	// Connection status appears only for OAuth servers, and only when OAuth routes exist.
-	handler := NewHandler(store, alice, WithOAuth(provider))
+	handler := NewHandler(NewClient(store), alice, WithOAuth(provider))
 	infos := list(handler)
 	require.NotNil(t, infos["mail"].Connected)
 	require.False(t, *infos["mail"].Connected)
 	require.Nil(t, infos["docs"].Connected)
-	require.Nil(t, list(NewHandler(store, alice))["mail"].Connected)
+	require.Nil(t, list(NewHandler(NewClient(store), alice))["mail"].Connected)
 
 	stored := config
 	stored.Namespace = "alice"

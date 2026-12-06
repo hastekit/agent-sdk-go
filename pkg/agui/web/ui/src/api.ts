@@ -1,6 +1,5 @@
-import { skillUploadPath } from "./skill-upload";
 // Thin client for the app's own endpoints served by pkg/agui: agents,
-// threads, skills, routines and MCP servers. Everything the chat itself needs
+// threads, agents' skills, routines and MCP servers. Everything the chat itself needs
 // (runs, history, the run feed) comes from @hastekit/copilotkit. Everything is
 // same-origin (the Go server serves both this UI and the API), so no auth
 // headers or base URL config is needed. The embedded UI sends no namespace
@@ -28,7 +27,6 @@ export async function fetchAgents(): Promise<{
   agents: string[];
   fullHistory: boolean;
   attachmentsEnabled: boolean;
-  skillStoreEnabled: boolean;
   mcpStoreEnabled: boolean;
   routinesEnabled: boolean;
   agentConfigsEnabled: boolean;
@@ -36,7 +34,7 @@ export async function fetchAgents(): Promise<{
   const r = await fetch(`${API}/agents`);
   if (!r.ok) throw new Error(`agents → ${r.status}`);
   const body = await r.json();
-  return { routinesEnabled: body.routines === true, agents: body.agents ?? [], fullHistory: body.full_history === true, attachmentsEnabled: body.attachments === true, skillStoreEnabled: body.skill_store === true, mcpStoreEnabled: body.mcp_store === true, agentConfigsEnabled: body.agent_configs === true };
+  return { routinesEnabled: body.routines === true, agents: body.agents ?? [], fullHistory: body.full_history === true, attachmentsEnabled: body.attachments === true, mcpStoreEnabled: body.mcp_store === true, agentConfigsEnabled: body.agent_configs === true };
 }
 
 // An agent the user creates: plain data the server builds into an agent, with
@@ -65,7 +63,7 @@ export interface AgentConfig {
 export interface AgentChoice {
   name: string;
   description?: string;
-  // The developer's: a global skill or connector, or a built-in agent.
+  // The developer's: an always-on skill, a global connector, or a built-in agent.
   builtIn?: boolean;
 }
 
@@ -164,25 +162,23 @@ export async function uploadAttachment(file: File, sessionId: string): Promise<U
   return response.json();
 }
 
-// The user's own skills, shared by every agent and on unless turned off. Agents'
-// built-in skills are configured on the server and always on; see fetchAgentSkills.
+// One of an agent's skills.
 export interface SkillInfo {
   name: string;
   description: string;
 }
 
-// An agent's built-in skills: always on, and never in the user's library.
-// The agent's skills: those always on — built in, or picked by its config —
-// and the names of the user's own it reads, which a run may turn off. optional
-// is null when the server does not say (an older one): then every skill in the
-// user's library applies.
-export async function fetchAgentSkills(agentName: string): Promise<{ always: SkillInfo[]; optional: string[] | null }> {
+// The agent's skills: alwaysOn ones — built in, or picked by its config — can't
+// be turned off; optional ones are on unless a run turns them off (see
+// HastekitAgent.skillSelection). An unknown agent has none.
+export async function fetchAgentSkills(agentName: string): Promise<{ alwaysOn: SkillInfo[]; optional: SkillInfo[] }> {
   const r = await fetch(`${API}/agents/${encodeURIComponent(agentName)}/skills`);
-  if (r.status === 404) return { always: [], optional: null }; // an older server, or an unknown agent
+  if (r.status === 404) return { alwaysOn: [], optional: [] };
   if (!r.ok) throw new Error(`agent skills → ${r.status}`);
-  const body: { skills?: SkillInfo[]; optional?: SkillInfo[] } = await r.json();
-  return { always: body.skills ?? [], optional: body.optional ? body.optional.map(skill => skill.name) : null };
+  const body: { skills?: SkillInfo[] | null; optional?: SkillInfo[] | null } = await r.json();
+  return { alwaysOn: body.skills ?? [], optional: body.optional ?? [] };
 }
+
 // One of an agent's own MCP servers: always on — built in, or picked by the
 // agent's config — or the user's, on unless a run turns it off.
 export interface AgentServer {
@@ -200,50 +196,6 @@ export async function fetchAgentServers(agentName: string): Promise<AgentServer[
   const body: { servers?: AgentServer[] | null } = await r.json();
   return body.servers ?? null;
 }
-export async function fetchSkillCatalog(): Promise<SkillInfo[]> {
-  const skills: SkillInfo[] = [];
-  const seen = new Set<string>();
-  let cursor = "";
-  for (;;) {
-    const r = await fetch(`${API}/skills?limit=200&cursor=${encodeURIComponent(cursor)}`);
-    if (r.status === 404) return []; // no skill store configured
-    if (!r.ok) throw new Error(`skills → ${r.status}`);
-    const page: { skills?: SkillInfo[]; nextCursor?: string } = await r.json();
-    skills.push(...(page.skills ?? []));
-    if (!page.nextCursor) return skills;
-    if (seen.has(page.nextCursor)) throw new Error("skills → repeated pagination cursor");
-    seen.add(page.nextCursor);
-    cursor = page.nextCursor;
-  }
-}
-
-export interface StoredSkill { name: string; description: string; resources: string[] }
-export async function fetchStoredSkills(cursor = ""): Promise<{skills: StoredSkill[]; nextCursor?: string}> {
-  const r = await fetch(`${API}/skills?limit=50&cursor=${encodeURIComponent(cursor)}`);
-  if (!r.ok) throw new Error(await r.text());
-  return r.json();
-}
-export function skillFileUrl(name: string, file: string): string {
-  return `${API}/skills/${encodeURIComponent(name)}?file=${encodeURIComponent(file)}`;
-}
-export async function uploadSkill(files: File[]): Promise<StoredSkill> {
-  const data = new FormData();
-  for (const file of files) {
-    // A folder selection includes its enclosing directory. Store only paths
-    // inside that directory, preserving nested references and scripts.
-    const path = skillUploadPath(file);
-    data.append("files", file, path);
-  }
-  const r = await fetch(`${API}/skills`, { method: "POST", body: data });
-  if (!r.ok) throw new Error(await r.text());
-  return r.json();
-}
-
-export async function deleteSkill(name: string): Promise<void> {
-  const r = await fetch(`${API}/skills/${encodeURIComponent(name)}`, { method: "DELETE" });
-  if (!r.ok) throw new Error(await r.text());
-}
-
 export interface RoutineDefinition {
   name: string;
   agent: string;

@@ -89,7 +89,7 @@ func (a *AgentBuilder) Register(r Registry) {
 	r.RegisterActivityWithOptions(a.ListMCPTools, activity.RegisterOptions{Name: listMCPToolsActivity})
 	r.RegisterActivityWithOptions(a.ExecuteMCPTool, activity.RegisterOptions{Name: executeMCPToolActivity})
 	r.RegisterActivityWithOptions(a.ListSkills, activity.RegisterOptions{Name: listSkillsActivity})
-	r.RegisterActivityWithOptions(a.ReadSkill, activity.RegisterOptions{Name: readSkillActivity})
+	r.RegisterActivityWithOptions(a.ExecuteSkillTool, activity.RegisterOptions{Name: skillToolActivity})
 	r.RegisterActivityWithOptions(a.AwaitTask, activity.RegisterOptions{Name: awaitTaskActivity})
 	r.RegisterActivityWithOptions(a.SubAgentCall, activity.RegisterOptions{Name: subAgentCallActivity})
 
@@ -194,8 +194,8 @@ func (a *AgentBuilder) buildAgent(ctx workflow.Context, snapshot *agentconfig.Sn
 		mcpClient = newMCPClientProxy(ctx, cfg.MCP)
 	}
 	var skillClient agents.SkillClient
-	if a.builder.SkillClient(cfg.Skills) != nil {
-		skillClient = newSkillClientProxy(ctx, cfg.Skills)
+	if client := a.builder.SkillClient(cfg.Skills); client != nil {
+		skillClient = newSkillClientProxy(ctx, cfg.Skills, client)
 	}
 
 	options := &agents.AgentOptions{

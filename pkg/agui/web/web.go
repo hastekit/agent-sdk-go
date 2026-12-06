@@ -80,8 +80,9 @@ const APIPrefix = "/api/agui"
 // the registry, with the AG-UI protocol endpoints mounted under
 // APIPrefix. Wrap agents built in code with agents.StaticRegistry, or use an
 // agentconfig.Registry for agents namespaces create at run time.
-// Use agui.WithSkillStore to enable the skill library.
-// Use agui.WithMCPStore(store, mcpclient.WithBuiltInStore(builtIns), mcpclient.WithOAuth(provider)) to mount connector
+// Agents' skills need no option: the UI lists each agent's own and lets the
+// user turn the optional ones off.
+// Use agui.WithMCPClient(mcpClient, mcpclient.WithOAuth(provider)) to mount connector
 // management and OAuth routes under /api/agui/mcp using the chat namespace resolver.
 // Use agui.WithRoutines(service, scheduler) to enable routine management at
 // /api/agui/routines and the Routines panel. The caller runs the scheduler.
@@ -107,8 +108,7 @@ func Handler(registry agents.Registry, opts ...agui.Option) http.Handler {
 }
 
 // Serve runs the embedded AG-UI chat client on addr, blocking like
-// http.ListenAndServe. Use agui.WithSkillStore with the same store passed to
-// skills.NewClient to enable skill management in the UI.
+// http.ListenAndServe.
 // Use agui.WithRoutines(service, scheduler) to enable routines APIs and UI.
 // The application remains responsible for running and stopping the scheduler.
 func Serve(addr string, registry agents.Registry, opts ...agui.Option) error {

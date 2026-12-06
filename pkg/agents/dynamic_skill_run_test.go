@@ -8,6 +8,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/prompts"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/stretchr/testify/require"
 )
@@ -40,10 +41,20 @@ type runSkillClient struct {
 
 func (s *runSkillClient) ListSkills(context.Context, string, map[string]any) ([]agents.Skill, error) {
 	s.lists++
-	return []agents.Skill{{Name: "review", Description: "Review releases", Resources: []string{"check.md"}}, {Name: "secret", Description: "Hidden by the run's selection"}}, nil
+	return []agents.Skill{{Name: "review", Description: "Review releases"}, {Name: "secret", Description: "Hidden by the run's selection"}}, nil
 }
 
-func (s *runSkillClient) ReadSkill(_ context.Context, namespace string, _ map[string]any, name, file string) (string, error) {
+func (s *runSkillClient) GetSkillTools(_ string, _ map[string]any, enabled []agents.Skill) []agents.Tool {
+	// The run's selection disabled "secret", so the reader is never given it.
+	require.Len(s.t, enabled, 1)
+	require.Equal(s.t, "review", enabled[0].Name)
+	return skills.NewClient(s).GetSkillTools("test", nil, enabled)
+}
+
+func (s *runSkillClient) GetSkillHint() string { return skills.NewClient(s).GetSkillHint() }
+
+// ReadSkill makes runSkillClient its own store too.
+func (s *runSkillClient) ReadSkill(_ context.Context, _ string, _ map[string]any, name, _ string) (string, error) {
 	s.reads++
 	require.Equal(s.t, "review", name)
 	return "review instructions", nil

@@ -1,190 +1,199 @@
-// Package skills persists complete skill bundles independently of agent configuration.
 package skills
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path"
 	"sort"
 	"strings"
-	"time"
-	"unicode/utf8"
+	"syscall"
 
-	"github.com/hastekit/agent-sdk-go/pkg/cache"
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 )
 
-var (
-	ErrNotFound = errors.New("skill not found")
-	ErrInvalid  = errors.New("invalid skill")
-	ErrTooLarge = errors.New("skill exceeds size limit")
-)
-
-const MaxBundleBytes = 10 << 20
-const MaxFiles = 100
-
-// Bundle contains SKILL.md and paths relative to the skill folder. JSON encodes
-// file bytes as base64. Put atomically replaces the complete named bundle.
-type Bundle struct {
-	Files map[string][]byte `json:"files"`
-}
-type Metadata struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Resources   []string `json:"resources"`
-	// FileLocation is where SKILL.md lives, for stores read from a filesystem.
-	// Stores leave it empty; the client copies it to agents.Skill.FileLocation.
-	FileLocation string `json:"fileLocation,omitempty"`
-}
-type ListOptions struct {
-	Limit  int
-	Cursor string
-}
-type Page struct {
-	Skills     []Metadata `json:"skills"`
-	NextCursor string     `json:"nextCursor,omitempty"`
-}
-
-// Store lists and reads skill bundles by namespace. It is everything a Client
-// needs, so built-in skills, filters and custom backends implement only this.
-// It mirrors mcpclient.Store.
+// FSStore is an agent's skills, read from one folder of skill folders. Every
+// namespace sees the same skills, and a run may turn any of them off
+// (agents.SkillSelection). It reads the folder on every call, so a skill added
+// to a folder on disk appears on the next run, and it is safe to share across
+// agents.
 //
-// A store does not know whether its skills are global or a user's: that is
-// the Client's to say, by which of its two stores it reads (see NewClient). A
-// namespace is an opaque key, the empty one included, under which the Client
-// reads built-in skills. A store with no notion of namespaces, such as
-// NewDirStore, serves the same skills for every one. List pages through one
-// namespace only; Get returns ErrNotFound for a name the namespace lacks.
-// Implementations must be safe for concurrent callers and honor cancellation.
-type Store interface {
-	Get(ctx context.Context, namespace, name string) (Bundle, error)
-	List(ctx context.Context, namespace string, opts ListOptions) (Page, error)
+//	store, err := skills.NewDirStore("./skills")
+//	agent := agents.NewAgent(&agents.AgentOptions{SkillClient: skills.NewClient(store)})
+type FSStore struct {
+	files     fs.FS
+	mounted   bool
+	mountPath string
 }
 
-// MutableStore is a Store that also saves skills, as
-// mcpclient.MutableStore is for MCP servers. Implementations must isolate
-// namespaces, atomically replace bundles, return ErrNotFound for absent Get
-// calls, make Delete idempotent, and be safe for concurrent callers.
+var _ Store = (*FSStore)(nil)
+
+// Option configures an FSStore.
+type Option func(*FSStore)
+
+// WithMountPath tells the store where the agent's sandbox has the same
+// folder, so each skill is listed at mountPath/<name>/SKILL.md and the prompt
+// shows that path as its <location>; the agent can then open skills with its
+// own tools, such as bash. Putting the files there is up to the host: bake
+// them into the sandbox image or mount the folder. mountPath must be absolute.
+// Without the option, skills have no location and the agent reads them with
+// read_skill alone.
+func WithMountPath(mountPath string) Option {
+	return func(s *FSStore) { s.mounted, s.mountPath = true, mountPath }
+}
+
+// NewFSStore reads skills from files, whose top-level folders are the skills.
+// For an embed.FS, pass the embedded skills folder:
 //
-// NewHandler refuses the empty namespace, whatever the request resolves to, so
-// a store that also serves an agent's built-in skills, read under it, is never
-// written there over HTTP. Policies and authorization belong to the host,
-// never uploaded skill content.
-type MutableStore interface {
-	Store
-	Put(ctx context.Context, namespace string, bundle Bundle) (Metadata, error)
-	Delete(ctx context.Context, namespace, name string) error
-}
-
-// StoreOption configures the built-in stores.
-type StoreOption func(*storeOptions)
-type storeOptions struct {
-	cache KeyValueStore
-	ttl   time.Duration
-}
-
-// WithCache injects a key-value store for raw skill listing pages. The default
-// is a private in-memory cache. Pass nil to disable listing caching.
-func WithCache(cache KeyValueStore) StoreOption {
-	return func(o *storeOptions) { o.cache = cache }
-}
-
-// WithCacheTTL sets the maximum lifetime of cached listing pages. The default
-// is one minute. A nonpositive TTL disables caching.
-func WithCacheTTL(ttl time.Duration) StoreOption {
-	return func(o *storeOptions) { o.ttl = ttl }
-}
-func configureStore(opts []StoreOption) listCache {
-	o := storeOptions{cache: cache.NewMemoryCache(), ttl: listCacheTTL}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&o)
+//	//go:embed skills
+//	var embedded embed.FS
+//
+//	files, _ := fs.Sub(embedded, "skills")
+//	store, err := skills.NewFSStore(files)
+func NewFSStore(files fs.FS, options ...Option) (*FSStore, error) {
+	if files == nil {
+		return nil, fmt.Errorf("%w: skill files required", ErrInvalid)
+	}
+	store := &FSStore{files: files}
+	for _, option := range options {
+		if option != nil {
+			option(store)
 		}
 	}
-	return listCache{kv: o.cache, ttl: o.ttl}
-}
-
-// Invalidation must still run if the request was canceled after committing a
-// write. Report failures: the backing write may have succeeded while other
-// replicas still hold cached listings until their TTL expires.
-func invalidateList(ctx context.Context, cache listCache, scope string, writeErr error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := cache.invalidate(ctx, scope); err != nil {
-		return errors.Join(writeErr, fmt.Errorf("skill write may have been applied; listing cache invalidation failed: %w", err))
+	if store.mounted {
+		if !path.IsAbs(store.mountPath) {
+			return nil, fmt.Errorf("%w: mount path %q is not absolute", ErrInvalid, store.mountPath)
+		}
+		store.mountPath = path.Clean(store.mountPath)
 	}
-	return writeErr
+	return store, nil
 }
 
-func validName(s string) bool {
-	return s != "" && len(s) <= 128 && s == strings.TrimSpace(s) && fs.ValidPath(s) && !strings.ContainsAny(s, "/\\\x00") && s != "."
+// NewDirStore reads skills from dir, an existing folder. Reads cannot leave
+// it, symlinks included.
+func NewDirStore(dir string, options ...Option) (*FSStore, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, fmt.Errorf("%w: skills folder required", ErrInvalid)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("skills folder: %w", err)
+	}
+	return NewFSStore(root.FS(), options...)
 }
 
-// namespaceKey names a namespace's storage. The empty namespace is a key like
-// any other; a blank but nonempty namespace is rejected so it cannot pass for
-// it.
-func namespaceKey(ctx context.Context, ns string) (string, error) {
+// ListSkills lists every skill, ordered by name, whatever the namespace. Each
+// folder not starting with "." must hold a SKILL.md naming it, or the listing
+// fails: the folder is the developer's, so a broken skill is a bug to fix.
+func (s *FSStore) ListSkills(ctx context.Context, _ string, _ map[string]any) ([]agents.Skill, error) {
+	entries, err := fs.ReadDir(s.files, ".")
+	if err != nil {
+		return nil, fmt.Errorf("list skills: %w", err)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	listed := []agents.Skill{}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		m, err := s.metadata(name)
+		if err != nil {
+			return nil, fmt.Errorf("skill folder %s: %w", name, err)
+		}
+		skill := agents.Skill{Name: m.Name, Description: m.Description}
+		if s.mounted {
+			skill.FileLocation = path.Join(s.mountPath, m.Name, agents.SkillFileName)
+		}
+		listed = append(listed, skill)
+	}
+	return listed, nil
+}
+
+func (s *FSStore) metadata(name string) (Metadata, error) {
+	data, err := s.readFile(name, agents.SkillFileName)
+	if err != nil {
+		return Metadata{}, err
+	}
+	m, err := ParseMetadata(data)
+	if err != nil {
+		return Metadata{}, err
+	}
+	if m.Name != name {
+		return Metadata{}, fmt.Errorf("%w: folder %q holds skill %q", ErrInvalid, name, m.Name)
+	}
+	return m, nil
+}
+
+// ReadSkill reads a file of the named skill, whatever the namespace. An empty
+// file reads the instructions, SKILL.md without its frontmatter; any other
+// path reads that file as stored. It returns ErrNotFound when there is no such
+// skill and ErrFileNotFound when the skill lacks the file.
+func (s *FSStore) ReadSkill(ctx context.Context, _ string, _ map[string]any, name, file string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if ns != "" && strings.TrimSpace(ns) == "" {
-		return "", fmt.Errorf("%w: blank namespace", ErrInvalid)
+	filePath := file
+	if filePath == "" {
+		filePath = agents.SkillFileName
 	}
-	sum := sha256.Sum256([]byte(ns))
-	return hex.EncodeToString(sum[:]), nil
-}
-func skillKey(name string) (string, error) {
-	if !validName(name) {
-		return "", fmt.Errorf("%w: name", ErrInvalid)
+	data, err := s.readFile(name, filePath)
+	if err != nil {
+		return "", err
 	}
-	sum := sha256.Sum256([]byte(name))
-	return hex.EncodeToString(sum[:]) + ".json", nil
-}
-func limit(n int) int {
-	if n <= 0 {
-		return 50
+	if file == "" {
+		return Instructions(data)
 	}
-	if n > 200 {
-		return 200
-	}
-	return n
+	return string(data), nil
 }
 
-// Validate requires explicit name and description in SKILL.md frontmatter.
-// It rejects unsafe resource paths and bounds total decoded content.
-func Validate(b Bundle) (Metadata, error) {
-	var m Metadata
-	if len(b.Files) == 0 || len(b.Files) > MaxFiles {
-		return m, fmt.Errorf("%w: expected 1–100 files", ErrInvalid)
+// readFile reads filePath of the skill in the folder name, which is a skill
+// only when it holds a SKILL.md.
+func (s *FSStore) readFile(name, filePath string) ([]byte, error) {
+	if !ValidName(name) {
+		return nil, ErrNotFound
 	}
-	total := 0
-	for path, data := range b.Files {
-		if len(path) > 1024 || !fs.ValidPath(path) || path == "." || strings.ContainsAny(path, "\\\x00") {
-			return m, fmt.Errorf("%w: file path %q", ErrInvalid, path)
-		}
-		total += len(data)
-		if total > MaxBundleBytes {
-			return m, ErrTooLarge
-		}
-		if path != "SKILL.md" {
-			m.Resources = append(m.Resources, path)
-		}
-	}
-	data, ok := b.Files["SKILL.md"]
-	if !ok || !utf8.Valid(data) {
-		return m, fmt.Errorf("%w: UTF-8 SKILL.md required", ErrInvalid)
-	}
-	fm, _, err := parseSkillFrontmatter(data)
+	info, err := fs.Stat(s.files, path.Join(name, agents.SkillFileName))
 	if err != nil {
-		return m, fmt.Errorf("%w: frontmatter: %v", ErrInvalid, err)
+		if notAFile(err) {
+			return nil, ErrNotFound
+		}
+		return nil, err
 	}
-	if !validName(fm.Name) || strings.TrimSpace(fm.Description) == "" || len(fm.Description) > 8192 {
-		return m, fmt.Errorf("%w: name and description required", ErrInvalid)
+	if !info.Mode().IsRegular() {
+		return nil, ErrNotFound
 	}
-	m.Name = fm.Name
-	m.Description = strings.TrimSpace(fm.Description)
-	sort.Strings(m.Resources)
-	return m, nil
+	if !validFilePath(filePath) {
+		return nil, ErrFileNotFound
+	}
+	full := path.Join(name, filePath)
+	// Each fs.FS fails its own way on reading a folder, so check first.
+	if info, err := fs.Stat(s.files, full); err != nil || !info.Mode().IsRegular() {
+		if err == nil || notAFile(err) {
+			return nil, ErrFileNotFound
+		}
+		return nil, err
+	}
+	data, err := fs.ReadFile(s.files, full)
+	if err != nil && notAFile(err) {
+		return nil, ErrFileNotFound
+	}
+	return data, err
+}
+
+// notAFile reports a read error that means there is no file at that path:
+// nothing there, a folder, or a symlink os.Root will not follow out of its
+// folder. Neither of the last two has a portable sentinel, so they are also
+// matched by their text.
+func notAFile(err error) bool {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EISDIR) || errors.Is(err, syscall.ENOTDIR) {
+		return true
+	}
+	msg := err.Error()
+	return strings.HasSuffix(msg, "is a directory") || strings.HasSuffix(msg, "path escapes from parent")
 }

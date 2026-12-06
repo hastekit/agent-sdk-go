@@ -67,10 +67,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Built-in skills a config may pick from; ./skills is optional.
-	var builtInSkills skills.Store
-	if dir, err := skills.NewDirStore("./skills"); err == nil {
-		builtInSkills = dir
+	// Skills a config may pick from, one folder each under ./skills, which
+	// is optional.
+	var skillStore hastekit.SkillStore
+	if found, err := skills.NewDirStore("./skills"); err == nil {
+		skillStore = found
 	}
 	history, err := hastekit.OpenFileHistory("./data/conversations")
 	if err != nil {
@@ -126,7 +127,7 @@ func main() {
 		Models: agentconfig.AllowModels(func(id string) (llm.Provider, error) {
 			return client.Model(id), nil
 		}, "OpenAI/gpt-4.1-mini", "OpenAI/gpt-4o"),
-		BuiltInSkillStore: builtInSkills,
+		Skills: skillStore,
 		Tools: map[string]agents.Tool{
 			"current_time": hastekit.NewTool(CurrentTime, hastekit.WithName("current_time"), hastekit.WithDescription("The current time in a time zone.")),
 		},

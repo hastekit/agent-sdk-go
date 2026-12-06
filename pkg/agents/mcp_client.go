@@ -9,7 +9,7 @@ import (
 // tool names for a run. Global servers are mandatory: a run can neither disable
 // them nor narrow their tools, so names of global servers are ignored in both
 // Disable and Tools; narrow those with ServerConfig.ToolFilter or
-// mcpclient.Filter instead. Namespace servers are enabled unless disabled.
+// mcpclient.Client.Only instead. Namespace servers are enabled unless disabled.
 // Unknown names are ignored across handoffs. It mirrors SkillSelection.
 // Selection cannot expose tools excluded by the server's configured ToolFilter.
 type MCPSelection struct {

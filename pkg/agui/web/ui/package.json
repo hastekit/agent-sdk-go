@@ -8,8 +8,7 @@
     "dev": "vite",
     "prebuild": "pnpm --filter @hastekit/copilotkit build",
     "build": "vite build",
-    "preview": "vite preview",
-    "test:skills": "node --test tests/skill-upload.test.mjs"
+    "preview": "vite preview"
   },
   "dependencies": {
     "@ag-ui/client": "^0.0.59",

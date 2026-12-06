@@ -1,69 +1,59 @@
 package mcpclient
 
-import (
-	"context"
-	"slices"
-)
+import "slices"
 
-// filteredStore lists only the chosen servers of another store, each narrowed
-// to its chosen tools.
-type filteredStore struct {
-	store   Store
-	servers map[string]ToolFilter
-}
-
-// Filter returns a store that lists only the servers named in servers, each
-// narrowed by its ToolFilter, in every namespace, so an agent can take part of
-// a store instead of all of it. Filter either of a Client's stores, or both:
+// Only returns a client with only the servers named in servers, each narrowed
+// by its ToolFilter, global or the namespace's, so an agent can take part of a
+// catalog instead of all of it:
 //
-//	client := mcpclient.NewClient(
-//		mcpclient.Filter(builtIns, map[string]mcpclient.ToolFilter{
-//			"docs":   {},                                     // every tool it exposes
-//			"github": {Include: []string{"get_issue", "search_issues"}},
-//		}),
-//		mcpclient.WithUserStore(mcpclient.Filter(users, map[string]mcpclient.ToolFilter{
-//			"gmail": {Include: []string{"search"}},           // each user's own gmail server
-//		})),
-//	)
+//	picked := client.Only(map[string]mcpclient.ToolFilter{
+//		"docs":   {},                                         // every tool it exposes
+//		"github": {Include: []string{"get_issue", "search_issues"}},
+//	})
 //
 // Tool names are the server's original names, before any ToolPrefix. A tool
-// filter narrows the server's own ServerConfig.ToolFilter and can never restore
-// a tool it excludes; an empty ToolFilter keeps the server's tools as they are.
-// Per-run MCPSelection.Tools narrows a user's server further.
+// filter narrows the server's own ServerConfig.ToolFilter and can never
+// restore a tool it excludes; an empty ToolFilter keeps the server's tools as
+// they are. Per-run MCPSelection.Tools narrows a user's server further.
 //
-// The filter applies to every listing, including the one CallTool makes, so a
-// server or tool left out is neither listed nor callable through the client. A
-// name the store does not list is ignored, since a catalog can change at run
-// time. An empty map lists nothing.
-//
-// The result is read-only. Give NewHandler the unfiltered stores.
-func Filter(store Store, servers map[string]ToolFilter) Store {
-	if store == nil {
-		return nil // reported by the client like any nil store
-	}
-	// Copy so later changes to the caller's map or slices cannot widen the filter.
-	filtered := &filteredStore{store: store, servers: make(map[string]ToolFilter, len(servers))}
+// A server or tool left out is neither listed nor callable through the
+// returned client. A name the catalog lacks is ignored, since a catalog can
+// change at run time. An empty map leaves no servers. Calling Only on a
+// narrowed client narrows it further. The returned client shares this one's
+// connections and caches; give NewHandler the whole one.
+func (c *Client) Only(servers map[string]ToolFilter) *Client {
+	narrowed := *c
+	// Copy so later changes to the caller's map or slices cannot widen it.
+	narrowed.only = make(map[string]ToolFilter, len(servers))
 	for name, tools := range servers {
-		filtered.servers[name] = ToolFilter{Include: slices.Clone(tools.Include), Exclude: slices.Clone(tools.Exclude)}
+		tools = ToolFilter{Include: slices.Clone(tools.Include), Exclude: slices.Clone(tools.Exclude)}
+		if c.only != nil {
+			kept, ok := c.only[name]
+			if !ok {
+				continue
+			}
+			tools = kept.narrow(tools)
+		}
+		narrowed.only[name] = tools
 	}
-	return filtered
+	return &narrowed
 }
 
-func (s *filteredStore) ListServerConfigs(ctx context.Context, namespace string, runContext map[string]any) ([]ServerConfig, error) {
-	listed, err := s.store.ListServerConfigs(ctx, namespace, runContext)
-	if err != nil {
-		return nil, err
+// picked narrows configs to the client's picks, if it has any.
+func (c *Client) picked(configs []ServerConfig) []ServerConfig {
+	if c.only == nil {
+		return configs
 	}
-	configs := make([]ServerConfig, 0, len(listed))
-	for _, config := range listed {
-		tools, named := s.servers[config.Name]
+	kept := make([]ServerConfig, 0, len(configs))
+	for _, config := range configs {
+		tools, named := c.only[config.Name]
 		if !named {
 			continue
 		}
 		config.ToolFilter = config.ToolFilter.narrow(tools)
-		configs = append(configs, config)
+		kept = append(kept, config)
 	}
-	return configs, nil
+	return kept
 }
 
 // narrow returns a filter that allows only the tools both f and g allow.

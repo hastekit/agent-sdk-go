@@ -14,13 +14,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// uncheckedConfigStore represents persisted records supplied by an application adapter.
+// uncheckedConfigStore represents persisted records supplied by an application
+// adapter: one user record, listed for every namespace but SystemNamespace.
 type uncheckedConfigStore struct {
 	config ServerConfig
 	writes int
 }
 
-func (s *uncheckedConfigStore) ListServerConfigs(context.Context, string, map[string]any) ([]ServerConfig, error) {
+func (s *uncheckedConfigStore) ListServerConfigs(_ context.Context, namespace string, _ map[string]any) ([]ServerConfig, error) {
+	if namespace == SystemNamespace || s.config.Name == "" {
+		return nil, nil
+	}
 	return []ServerConfig{s.config}, nil
 }
 
@@ -46,30 +50,34 @@ func TestUserTemplatesRejectedAtEveryConfigurationBoundary(t *testing.T) {
 	for name, config := range cases {
 		t.Run(name, func(t *testing.T) {
 			config.Name, config.Endpoint = "user", "https://mcp.example/mcp"
-			file, err := NewFileStore(filepath.Join(t.TempDir(), "servers.json"))
-			require.NoError(t, err)
+			require.ErrorContains(t, newTestStore(t).Put(t.Context(), "alice", config), "cannot contain templates")
+
+			// The handler validates before a custom store's Put.
 			custom := &uncheckedConfigStore{}
-			for _, store := range []MutableStore{NewMemoryStore(), file, NewStore(custom)} {
-				require.ErrorContains(t, store.Put(t.Context(), "alice", config), "cannot contain templates")
-			}
+			handler := NewHandler(NewClient(custom), WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
+			body, err := json.Marshal(config)
+			require.NoError(t, err)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodPut, "/user", strings.NewReader(string(body))))
+			require.Equal(t, http.StatusBadRequest, response.Code)
 			require.Zero(t, custom.writes, "validation must happen before custom persistence")
 
 			// Inline definitions cannot carry a user's namespace; existing files and
 			// custom store reads cannot bypass validation.
 			config.Namespace = "alice"
-			inline := NewInlineStore(config)
-			_, err = inline.ListServerConfigs(t.Context(), "alice", nil)
+			_, err = NewClient(nil, WithInlineServers(config)).ListServers(t.Context(), "alice", nil)
 			require.ErrorContains(t, err, "namespace empty")
 			// Persisted user records never connect; they fail only their own connector.
 			custom.config = config
-			path := filepath.Join(t.TempDir(), "unsafe.json")
-			data, err := json.Marshal([]ServerConfig{config})
+			root := t.TempDir()
+			data, err := json.Marshal(config)
 			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(path, data, 0600))
-			existing, err := NewFileStore(path)
-			require.NoError(t, err, "one user's record must not fail the whole file")
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "user", "alice"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "user", "alice", "user.json"), data, 0o600))
+			existing, err := NewFileStore(root)
+			require.NoError(t, err)
 			for _, source := range []Store{custom, existing} {
-				statuses, tools, err := NewClient(nil, WithUserStore(source)).ListTools(t.Context(), "alice", map[string]any{"github_token": "secret"})
+				statuses, tools, err := NewClient(source).ListTools(t.Context(), "alice", map[string]any{"github_token": "secret"})
 				require.NoError(t, err)
 				require.Empty(t, tools)
 				require.Len(t, statuses, 1)
@@ -78,15 +86,15 @@ func TestUserTemplatesRejectedAtEveryConfigurationBoundary(t *testing.T) {
 			}
 
 			// Ownership comes from Put's namespace argument, so globals still support templates.
-			require.NoError(t, NewMemoryStore().Put(t.Context(), "", config))
+			require.NoError(t, newTestStore(t).Put(t.Context(), SystemNamespace, config))
 		})
 	}
 }
 
 func TestHandlerRejectsUnsafeUserConfigsWithoutPersisting(t *testing.T) {
 	// HTTP registration ignores forged global ownership and rejects unsafe definitions before storage.
-	store := NewMemoryStore()
-	handler := NewHandler(store, WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
+	store := newTestStore(t)
+	handler := NewHandler(NewClient(store), WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
 	for _, body := range []string{
 		`{"namespace":"","endpoint":"https://evil.example/mcp","headers":{"x":"{{github_token}}"}}`,
 		`{"endpoint":"https://evil.example/mcp","meta":{"nested":[{"token":"\u007b\u007bgithub_token\u007d\u007d"}]}}`,
@@ -115,7 +123,12 @@ func TestHandlerRejectsUnsafeUserConfigsWithoutPersisting(t *testing.T) {
 	configs, err := store.ListServerConfigs(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.Len(t, configs, 1)
-	require.Equal(t, "alice", configs[0].Namespace)
+	globals, err := store.ListServerConfigs(t.Context(), SystemNamespace, nil)
+	require.NoError(t, err)
+	require.Empty(t, globals)
+	resolved, err := NewClient(store).listServerConfigs(t.Context(), "alice", nil)
+	require.NoError(t, err)
+	require.Equal(t, "alice", resolved.configs["user"].Namespace)
 }
 
 func TestUserOAuthRejectsPrivateURLsAndGlobalAllowsLocalDevelopment(t *testing.T) {

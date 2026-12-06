@@ -13,23 +13,27 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 )
 
-// Client manages MCP servers from two stores. It mirrors skills.Client.
+// Client manages an agent's MCP servers: global ones, and each namespace's
+// own. It is safe to share across agents, and reads its store at discovery and
+// execution time, so servers added at run time appear on the next run.
 //
-// The built-in store holds the developer's servers: global, listed for every
-// namespace, always on, and winning over a user's server with the same name;
-// an invalid or duplicate one fails the listing. The user store, given with
-// WithUserStore, holds each namespace's own servers, which a run may turn off
-// or narrow (agents.MCPSelection); an invalid, duplicate, or colliding one
-// fails only its own connector. Stores do not know which role they play: the
-// client reads the built-in store under the empty namespace and the user store
-// under the run's, so any store can fill either, and one store can fill both:
+// Global servers are the developer's: the store's under SystemNamespace, and
+// any given in code with WithInlineServers. They are listed for every
+// namespace, always on, and win over a namespace's server of the same name;
+// an invalid or duplicate one fails the listing. A namespace's own servers,
+// read from the store under the run's namespace, may be turned off or
+// narrowed by a run (agents.MCPSelection); an invalid, duplicate, or colliding
+// one fails only its own connector.
 //
-//	builtIns := mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "docs", Endpoint: "https://docs.example/mcp"})
-//	users, err := mcpclient.NewFileStore("./data/mcp.json")
-//	client := mcpclient.NewClient(builtIns, mcpclient.WithUserStore(users), mcpclient.WithCredentials(provider))
+//	store, err := mcpclient.NewFileStore("./data/mcp")
+//	client := mcpclient.NewClient(store,
+//		mcpclient.WithInlineServers(mcpclient.ServerConfig{Name: "docs", Endpoint: "https://docs.example/mcp"}),
+//		mcpclient.WithCredentials(provider))
 type Client struct {
-	builtIn     Store
-	user        Store
+	store       Store
+	inline      []ServerConfig
+	inlineErr   error
+	only        map[string]ToolFilter
 	credentials CredentialProvider
 	cache       SchemaCache
 }
@@ -37,9 +41,27 @@ type Client struct {
 // ClientOption configures NewClient.
 type ClientOption func(*Client)
 
-// WithUserStore reads each namespace's own servers from store.
-func WithUserStore(store Store) ClientOption {
-	return func(c *Client) { c.user = store }
+// WithInlineServers adds global servers written in code. They are validated
+// and copied, so later changes to the caller's maps and slices do not apply;
+// an invalid one fails every listing. Each must leave Namespace empty. Only
+// these may carry a CredentialsProvider.
+func WithInlineServers(configs ...ServerConfig) ClientOption {
+	return func(c *Client) {
+		for _, config := range configs {
+			copy, err := cloneServerConfig(config)
+			if err == nil && copy.Namespace != "" {
+				err = fmt.Errorf("inline MCP server %q must leave its namespace empty", copy.Name)
+			}
+			if err == nil {
+				err = validateServerConfig(copy)
+			}
+			if err != nil {
+				c.inlineErr = errors.Join(c.inlineErr, err)
+				continue
+			}
+			c.inline = append(c.inline, copy)
+		}
+	}
 }
 
 // WithCredentials supplies shared credential resolution; OAuth settings live in ServerConfig.
@@ -52,11 +74,10 @@ func WithSchemaCache(cache SchemaCache) ClientOption {
 	return func(c *Client) { c.cache = cache }
 }
 
-// NewClient reads its stores at discovery and execution time, so servers added
-// at run time appear on the next run. builtIn may be nil, for a client of
-// users' servers only. The client is safe to share across agents.
-func NewClient(builtIn Store, options ...ClientOption) *Client {
-	client := &Client{builtIn: builtIn}
+// NewClient reads servers from store, which may be nil for a client of inline
+// servers alone.
+func NewClient(store Store, options ...ClientOption) *Client {
+	client := &Client{store: store}
 	for _, option := range options {
 		if option != nil {
 			option(client)
@@ -64,6 +85,9 @@ func NewClient(builtIn Store, options ...ClientOption) *Client {
 	}
 	return client
 }
+
+// Store is the client's store, nil when it has none.
+func (c *Client) Store() Store { return c.store }
 
 // catalog is one resolved view of the definitions visible to a namespace.
 type catalog struct {
@@ -76,24 +100,29 @@ type catalog struct {
 	invalid map[string]error
 }
 
-// readStore lists one store under namespace, setting each definition's
-// Namespace to it, so ownership follows the store a definition came from. A
-// definition that names another namespace is an application fault.
-func readStore(ctx context.Context, store Store, namespace string, runContext map[string]any) ([]ServerConfig, error) {
-	if store == nil {
+// readStore lists the store's servers under namespace, recording namespace
+// on each, so ownership follows where a definition came from; global ones
+// record none. A definition that names another namespace is an application
+// fault.
+func (c *Client) readStore(ctx context.Context, namespace string, runContext map[string]any) ([]ServerConfig, error) {
+	if c.store == nil {
 		return nil, ctx.Err()
 	}
-	listed, err := store.ListServerConfigs(ctx, namespace, runContext)
+	listed, err := c.store.ListServerConfigs(ctx, namespace, runContext)
 	if err != nil {
 		return nil, fmt.Errorf("list MCP server configurations: %w", err)
 	}
+	owner := namespace
+	if namespace == SystemNamespace {
+		owner = ""
+	}
 	for i := range listed {
-		if listed[i].Namespace != "" && listed[i].Namespace != namespace {
+		if listed[i].Namespace != "" && listed[i].Namespace != owner {
 			return nil, errors.New("MCP store returned a server from another namespace")
 		}
-		listed[i].Namespace = namespace
+		listed[i].Namespace = owner
 	}
-	return listed, nil
+	return c.picked(listed), nil
 }
 
 // listServerConfigs resolves one visible catalog before doing network I/O, enforcing precedence.
@@ -103,10 +132,17 @@ func (c *Client) listServerConfigs(ctx context.Context, namespace string, runCon
 	if err := ctx.Err(); err != nil {
 		return catalog{}, err
 	}
-	builtIns, err := readStore(ctx, c.builtIn, "", runContext)
+	if namespace == SystemNamespace {
+		return catalog{}, fmt.Errorf("namespace %q is reserved for global MCP servers", SystemNamespace)
+	}
+	if c.inlineErr != nil {
+		return catalog{}, c.inlineErr
+	}
+	stored, err := c.readStore(ctx, SystemNamespace, runContext)
 	if err != nil {
 		return catalog{}, err
 	}
+	builtIns := append(slices.Clone(c.picked(c.inline)), stored...)
 	result := catalog{configs: map[string]ServerConfig{}, invalid: map[string]error{}}
 	for _, config := range builtIns {
 		if err := validateServerConfig(config); err != nil {
@@ -125,7 +161,7 @@ func (c *Client) listServerConfigs(ctx context.Context, namespace string, runCon
 		return result, nil
 	}
 
-	users, err := readStore(ctx, c.user, namespace, runContext)
+	users, err := c.readStore(ctx, namespace, runContext)
 	if err != nil {
 		return catalog{}, err
 	}

@@ -18,7 +18,6 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
-	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/routines"
@@ -30,10 +29,9 @@ type options struct {
 	a2aBaseURL         string
 	a2aHandlerOptions  func(agentName, namespace string) []a2asrv.RequestHandlerOption
 	a2aAuthorizer      agents.A2AAuthorizer
-	skillStore         skills.MutableStore
 	attachmentStore    attachments.UploadStore
 	attachmentMaxBytes int64
-	mcpStore           mcpclient.MutableStore
+	mcpClient          *mcpclient.Client
 	mcpOptions         []mcpclient.HandlerOption
 	agentConfigs       bool
 	agentConfigOptions []agentconfig.HandlerOption
@@ -58,16 +56,6 @@ func WithRoutines(service *routines.Service, schedulers ...routines.Scheduler) O
 	}
 }
 
-// WithSkillStore mounts /skills for users' own skills, independent of any agent:
-// the embedded UI's library and Skills menu both use it. Pass the same store to
-// skills.NewClient for each participating agent. Global skills are configured
-// per agent in code, are always on, and never appear here; uploads cannot reuse
-// a registered agent's global skill name. Protect management routes with
-// application authorization middleware.
-func WithSkillStore(store skills.MutableStore) Option {
-	return func(o *options) { o.skillStore = store }
-}
-
 // WithAttachmentStore enables upload/download endpoints and owned file references.
 // Give the same store to the agent's middleware.NewAttachmentMiddleware, which resolves
 // the references on their way to the model. Files live under the handler's
@@ -76,18 +64,17 @@ func WithAttachmentStore(store attachments.UploadStore) Option {
 	return func(o *options) { o.attachmentStore = store }
 }
 
-// WithMCPStore mounts connector management and OAuth routes under /mcp (see
-// mcpclient.NewHandler), as WithSkillStore does for skills. Pass the agents'
-// mcpclient.Client's user store, which users write to, and its built-in store
-// and OAuth provider through mcpclient.WithBuiltInStore and mcpclient.WithOAuth.
-// The handler always uses AG-UI's authenticated namespace resolver.
-func WithMCPStore(store mcpclient.MutableStore, handlerOptions ...mcpclient.HandlerOption) Option {
-	return func(o *options) { o.mcpStore = store; o.mcpOptions = handlerOptions }
+// WithMCPClient mounts connector management and OAuth routes under /mcp (see
+// mcpclient.NewHandler). Pass the agents'
+// whole mcpclient.Client, whose store users write to, and its OAuth provider
+// through mcpclient.WithOAuth. The handler always uses AG-UI's authenticated
+// namespace resolver.
+func WithMCPClient(client *mcpclient.Client, handlerOptions ...mcpclient.HandlerOption) Option {
+	return func(o *options) { o.mcpClient = client; o.mcpOptions = handlerOptions }
 }
 
-// mcpRoutes reports whether WithMCPStore gave the /mcp routes anything to
-// serve: a store, or options such as a built-in store to connect with OAuth.
-func (o options) mcpRoutes() bool { return o.mcpStore != nil || len(o.mcpOptions) > 0 }
+// mcpRoutes reports whether WithMCPClient gave the /mcp routes a client.
+func (o options) mcpRoutes() bool { return o.mcpClient != nil }
 
 // WithAgentConfigs mounts /agent-configs, where each namespace manages the
 // agents it creates at run time (see agentconfig.NewHandler), in the store of
@@ -172,17 +159,15 @@ func buildOptions(opts []Option) options {
 //	POST /a2a/{agent}                            → A2A 1.0 JSON-RPC (including SSE)
 //	GET  /agents                                  → {"agents": ["name", ...]}
 //	POST /agents/{agent}/run                      → run the agent; SSE stream of AG-UI events
-//	GET  /agents/{agent}/skills                   → the agent's skills: always on, and the user's it may use
+//	GET  /agents/{agent}/skills                   → the agent's skills: always on, and those a run may turn off
 //	GET  /agents/{agent}/mcp                      → {"servers": [{"name", "always_on"}]}: the agent's own MCP servers
 //	GET  /agents/{agent}/threads                  → the agent's own stored threads, newest first
 //	GET  /agents/{agent}/threads/{thread}/messages → thread history as AG-UI messages
-//	GET  /skills                                  → the caller's own skills (WithSkillStore)
 //	GET  /agent-configs                           → the caller's own agent configs (WithAgentConfigs)
 //
-// The caller's own skills are not scoped to an agent: /skills manages them,
-// and every agent using the store can read them. An agent's built-in skills
-// are configured by the server, so /agents/{agent}/skills lists them per agent. Runs turn them off with
-// forwardedProps.skills.disable; an agent's global skills are always on.
+// An agent's skills come from its agents.SkillClient, configured by the server;
+// nothing here uploads or changes them. /agents/{agent}/skills lists them, and
+// runs turn the optional ones off with forwardedProps.skills.disable.
 //
 // The run endpoint accepts the canonical AG-UI RunAgentInput body and
 // streams back the canonical event wire format, so any AG-UI client
@@ -216,14 +201,6 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 	}
 	handleFunc := func(pattern string, fn http.HandlerFunc) {
 		mux.Handle(pattern, o.withNamespace(fn))
-	}
-	if o.skillStore != nil {
-		h := o.withNamespace(skills.NewHandler(o.skillStore,
-			skills.WithNamespaceResolver(func(r *http.Request) (string, error) { return requestNamespace(r), nil }),
-			skills.WithReservedNames(func(r *http.Request) ([]string, error) { return globalSkillNames(r, registry) }),
-		))
-		mux.Handle("/skills", h)
-		mux.Handle("/skills/", h)
 	}
 	if o.agentConfigs {
 		configs, ok := registry.(*agentconfig.Registry)
@@ -348,7 +325,6 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 			"agents":        names,
 			"full_history":  o.fullHistory,
 			"attachments":   o.attachmentStore != nil,
-			"skill_store":   o.skillStore != nil,
 			"mcp_store":     o.mcpRoutes(),
 			"agent_configs": o.agentConfigs,
 			"routines":      o.routineService != nil,
@@ -395,9 +371,9 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 		serveThreads(w, r, agent, o)
 	})
 
-	// The agent's own skills: "skills" are always on — a code agent's globals,
-	// or a config's picks — and "optional" the user's own the agent can use,
-	// on unless a run turns them off. An agent without a skill client has none.
+	// The agent's skills: "skills" are always on — such as a config's picks —
+	// and "optional" the rest, on unless a run turns them off. An agent without
+	// a skill store has none.
 	handleFunc("GET /agents/{agent}/skills", func(w http.ResponseWriter, r *http.Request) {
 		agent, ok := lookupAgent(w, r, registry)
 		if !ok {
@@ -938,80 +914,27 @@ func collectHeaders(headers http.Header) map[string]string {
 	return out
 }
 
-// BuiltInSkill is one of an agent's developer-owned skills: configured by the server,
-// always on, and never managed through /skills.
-type BuiltInSkill struct {
+// AgentSkill is one of an agent's skills, as /agents/{agent}/skills lists it.
+type AgentSkill struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
-// builtInSkills lists an agent's developer-owned skills. An empty namespace asks
-// its skill client for globals only, so a user's own skill never counts — not
-// even one a config picks, which the agent has always on (see agentSkills).
-func builtInSkills(r *http.Request, agent *agents.Agent) ([]BuiltInSkill, error) {
-	return agentGlobalSkills(r.Context(), agent, map[string]any{"Header": collectHeaders(r.Header)})
-}
-
 // agentSkills splits the skills the agent has in the request's namespace into
-// those always on and the user's own a run may turn off.
-func agentSkills(r *http.Request, agent *agents.Agent) (always, optional []BuiltInSkill, err error) {
+// those always on and those a run may turn off.
+func agentSkills(r *http.Request, agent *agents.Agent) (always, optional []AgentSkill, err error) {
 	catalog, err := agent.ListSkills(r.Context(), requestNamespace(r), map[string]any{"Header": collectHeaders(r.Header)}, agents.SkillSelection{})
 	if err != nil {
 		return nil, nil, err
 	}
-	always, optional = []BuiltInSkill{}, []BuiltInSkill{}
+	always, optional = []AgentSkill{}, []AgentSkill{}
 	for _, skill := range catalog {
-		listed := BuiltInSkill{Name: skill.Name, Description: skill.Description}
-		if skill.Global {
+		listed := AgentSkill{Name: skill.Name, Description: skill.Description}
+		if skill.AlwaysOn {
 			always = append(always, listed)
 		} else {
 			optional = append(optional, listed)
 		}
 	}
 	return always, optional, nil
-}
-
-func agentGlobalSkills(ctx context.Context, agent *agents.Agent, runContext map[string]any) ([]BuiltInSkill, error) {
-	catalog, err := agent.ListSkills(ctx, "", runContext, agents.SkillSelection{})
-	if err != nil {
-		return nil, err
-	}
-	skills := []BuiltInSkill{}
-	for _, skill := range catalog {
-		if skill.Global {
-			skills = append(skills, BuiltInSkill{Name: skill.Name, Description: skill.Description})
-		}
-	}
-	return skills, nil
-}
-
-// globalSkillNames lists the developer-owned skills user uploads may not
-// reuse. A GlobalSkillLister answers from its stores, building no agent; any
-// other registry is asked for each agent the namespace can run.
-func globalSkillNames(r *http.Request, registry agents.Registry) ([]string, error) {
-	if lister, ok := registry.(GlobalSkillLister); ok {
-		return lister.GlobalSkillNames(r.Context())
-	}
-	known, err := registry.AgentNames(r.Context(), requestNamespace(r))
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, name := range known {
-		agent, ok, err := registry.Agent(r.Context(), requestNamespace(r), name)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		skills, err := builtInSkills(r, agent)
-		if err != nil {
-			return nil, err
-		}
-		for _, skill := range skills {
-			names = append(names, skill.Name)
-		}
-	}
-	return names, nil
 }

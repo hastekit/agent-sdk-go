@@ -12,49 +12,51 @@ import (
 )
 
 func skillCall(args string) *ToolCall {
-	return &ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{Name: ReadSkillToolName, Arguments: args}}
+	return &ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{Name: readSkillToolName, Arguments: args}}
 }
 
 func TestSkillSelectionCannotDisableGlobals(t *testing.T) {
 	ctx := context.Background()
 	var reads []string
-	client := stubSkillClient{List: func(context.Context, string, map[string]any) ([]Skill, error) {
+	client := stubSkillStore{List: func(context.Context, string, map[string]any) ([]Skill, error) {
 		return []Skill{
-			{Name: "pdf", Global: true},
+			{Name: "pdf", AlwaysOn: true},
 			{Name: "notes"},
-			{Name: "drafts", Resources: []string{"refs/help.md"}},
-			{Name: "help", Resources: []string{"refs/help.md"}},
+			{Name: "drafts"},
+			{Name: "help"},
 		}, nil
 	}, Read: func(_ context.Context, _ string, _ map[string]any, name, file string) (string, error) {
 		reads = append(reads, name+":"+file)
 		return name + " content", nil
 	}}
-	agent := NewAgent(&AgentOptions{Name: "skills", SkillClient: client})
+	agent := NewAgent(&AgentOptions{Name: "skills", SkillClient: newTestSkillClient(client)})
 
 	// Disabling a global has no effect; user skills are on unless disabled.
 	in := &AgentInput{Skills: SkillSelection{Disable: []string{"pdf", "drafts", "unknown"}}}
 	tools, skills, _, err := agent.prepareSkills(ctx, in, agent.tools)
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
-	require.Equal(t, ReadSkillToolName, functionName(tools[0]))
+	require.Equal(t, readSkillToolName, functionName(tools[0]))
 	var names []string
 	for _, s := range skills {
 		names = append(names, s.Name)
 	}
 	require.Equal(t, []string{"pdf", "notes", "help"}, names)
 
-	// The run's enabled listing is the reader's allowlist, resources included.
+	// The run's reader is given only the enabled skills.
 	for _, name := range names {
 		_, err := tools[0].Execute(ctx, skillCall(fmt.Sprintf(`{"name":%q}`, name)))
 		require.NoError(t, err)
 	}
-	for _, args := range []string{`{"name":"drafts"}`, `{"name":"unknown"}`, `{"name":"help","file":"../refs/help.md"}`, `{"name":"help","file":"private.txt"}`} {
+	for _, args := range []string{`{"name":"drafts"}`, `{"name":"drafts","file":"refs/help.md"}`, `{"name":"unknown"}`} {
 		_, err := tools[0].Execute(ctx, skillCall(args))
 		require.Error(t, err, args)
 	}
-	_, err = tools[0].Execute(ctx, skillCall(`{"name":"help","file":"refs/help.md"}`))
-	require.NoError(t, err)
-	require.Equal(t, []string{"pdf:", "notes:", "help:", "help:refs/help.md"}, reads)
+	for _, file := range []string{"refs/help.md", "private.txt"} {
+		_, err = tools[0].Execute(ctx, skillCall(fmt.Sprintf(`{"name":"help","file":%q}`, file)))
+		require.NoError(t, err)
+	}
+	require.Equal(t, []string{"pdf:", "notes:", "help:", "help:refs/help.md", "help:private.txt"}, reads)
 
 	// The picker catalog shows everything, with globals locked on.
 	catalog, err := agent.ListSkills(ctx, "tenant", nil, in.Skills)
@@ -68,12 +70,12 @@ func TestSkillSelectionCannotDisableGlobals(t *testing.T) {
 }
 
 func TestSkillRunIsolation(t *testing.T) {
-	client := stubSkillClient{List: func(_ context.Context, namespace string, rc map[string]any) ([]Skill, error) {
+	client := stubSkillStore{List: func(_ context.Context, namespace string, rc map[string]any) ([]Skill, error) {
 		return []Skill{{Name: rc["user"].(string)}}, nil
 	}, Read: func(_ context.Context, namespace string, rc map[string]any, name, file string) (string, error) {
 		return rc["user"].(string), nil
 	}}
-	agent := NewAgent(&AgentOptions{Name: "skills", SkillClient: client})
+	agent := NewAgent(&AgentOptions{Name: "skills", SkillClient: newTestSkillClient(client)})
 	var wg sync.WaitGroup
 	for _, user := range []string{"alice", "bob"} {
 		wg.Go(func() {
@@ -92,26 +94,26 @@ func TestSkillRunIsolation(t *testing.T) {
 
 func TestSkillListingValidationAndRefresh(t *testing.T) {
 	calls := 0
-	agent := NewAgent(&AgentOptions{Name: "skills", SkillClient: stubSkillClient{List: func(context.Context, string, map[string]any) ([]Skill, error) {
+	agent := NewAgent(&AgentOptions{Name: "skills", SkillClient: newTestSkillClient(stubSkillStore{List: func(context.Context, string, map[string]any) ([]Skill, error) {
 		calls++
-		return []Skill{{Name: fmt.Sprint(calls), Global: true}}, nil
-	}}})
+		return []Skill{{Name: fmt.Sprint(calls), AlwaysOn: true}}, nil
+	}})})
 	for i := 1; i <= 2; i++ {
 		_, skills, _, err := agent.prepareSkills(context.Background(), &AgentInput{}, nil)
 		require.NoError(t, err)
 		require.Equal(t, fmt.Sprintf("%d", i), skills[0].Name)
 	}
 
-	// The listing is the read allowlist, so ambiguous or unsafe entries fail the run.
+	// The listing names the readable skills, so ambiguous entries fail the run.
 	for _, skills := range [][]Skill{
-		{{Name: "x/y"}}, {{Name: "x", Resources: []string{"../secret"}}}, {{Name: "x", Global: true}, {Name: "x"}},
+		{{Name: "x/y"}}, {{Name: "x", AlwaysOn: true}, {Name: "x"}},
 	} {
-		agent.skillClient = stubSkillClient{List: func(context.Context, string, map[string]any) ([]Skill, error) { return skills, nil }}
+		agent.skillClient = newTestSkillClient(stubSkillStore{List: func(context.Context, string, map[string]any) ([]Skill, error) { return skills, nil }})
 		_, _, _, err := agent.prepareSkills(context.Background(), &AgentInput{}, nil)
 		require.Error(t, err)
 	}
 	failure := errors.New("catalog unavailable")
-	agent.skillClient = stubSkillClient{List: func(context.Context, string, map[string]any) ([]Skill, error) { return nil, failure }}
+	agent.skillClient = newTestSkillClient(stubSkillStore{List: func(context.Context, string, map[string]any) ([]Skill, error) { return nil, failure }})
 	_, _, _, err := agent.prepareSkills(context.Background(), &AgentInput{}, nil)
 	require.ErrorIs(t, err, failure)
 }
@@ -120,11 +122,11 @@ func TestSkillNamespaceIsExplicitForListAndRead(t *testing.T) {
 	for _, ns := range []string{"tenant-a", ""} {
 		t.Run(ns, func(t *testing.T) {
 			rc := map[string]any{"Namespace": "untrusted-legacy-value", "user": "alice"}
-			client := stubSkillClient{
+			client := stubSkillStore{
 				List: func(_ context.Context, namespace string, values map[string]any) ([]Skill, error) {
 					require.Equal(t, ns, namespace)
 					require.Equal(t, rc, values)
-					return []Skill{{Name: "review", Global: true}}, nil
+					return []Skill{{Name: "review", AlwaysOn: true}}, nil
 				},
 				Read: func(_ context.Context, namespace string, values map[string]any, name, file string) (string, error) {
 					require.Equal(t, ns, namespace)
@@ -132,7 +134,7 @@ func TestSkillNamespaceIsExplicitForListAndRead(t *testing.T) {
 					return namespace + ":" + name, nil
 				},
 			}
-			agent := NewAgent(&AgentOptions{Name: "helper", SkillClient: client})
+			agent := NewAgent(&AgentOptions{Name: "helper", SkillClient: newTestSkillClient(client)})
 			tools, _, _, err := agent.prepareSkills(context.Background(), &AgentInput{Namespace: ns, RunContext: rc}, nil)
 			require.NoError(t, err)
 			result, err := tools[0].Execute(context.Background(), skillCall(`{"name":"review"}`))
@@ -143,14 +145,14 @@ func TestSkillNamespaceIsExplicitForListAndRead(t *testing.T) {
 	}
 }
 
-func TestSkillReaderKeepsItsRunCatalog(t *testing.T) {
+func TestSkillToolsKeepTheirRunCatalog(t *testing.T) {
 	name := "first"
-	client := stubSkillClient{List: func(context.Context, string, map[string]any) ([]Skill, error) {
+	client := stubSkillStore{List: func(context.Context, string, map[string]any) ([]Skill, error) {
 		return []Skill{{Name: name}}, nil
 	}, Read: func(_ context.Context, _ string, _ map[string]any, name, file string) (string, error) {
 		return name, nil
 	}}
-	agent := NewAgent(&AgentOptions{Name: "helper", SkillClient: client})
+	agent := NewAgent(&AgentOptions{Name: "helper", SkillClient: newTestSkillClient(client)})
 	tools, _, _, err := agent.prepareSkills(context.Background(), &AgentInput{}, nil)
 	require.NoError(t, err)
 	name = "second"

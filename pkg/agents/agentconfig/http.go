@@ -54,7 +54,7 @@ func WithChoices(choices func(ctx context.Context, namespace string) (Choices, e
 // Built-in agents are never managed here: a namespace that resolves empty is
 // refused, whatever the resolver says, so no request can write the empty
 // namespace. Without a namespace resolver every request fails closed. It
-// mirrors skills.NewHandler.
+// mirrors mcpclient.NewHandler.
 func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
 	settings := handlerOptions{}
 	for _, option := range options {

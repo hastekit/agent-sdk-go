@@ -13,32 +13,28 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/prompts"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
-	"github.com/hastekit/agent-sdk-go/pkg/agui"
 	"github.com/hastekit/agent-sdk-go/pkg/agui/web"
 )
 
 func main() {
 	serve := flag.Bool("serve", false, "serve the embedded UI")
-	storeDir := flag.String("skill-store", "./data/skills", "directory for users' uploaded skills")
+	root := flag.String("skills", "./examples/agents/15_dynamic_skills/skills", "skills folder")
 	flag.Parse()
 
-	// Users' own skills, shared by every agent that uses this store.
-	store, err := skills.NewFileStore(*storeDir)
+	// One folder per skill. Every namespace sees the same skills, and the
+	// folder is read at the start of each run, so a skill added to it appears
+	// without rebuilding the agent. skills.NewFSStore reads an embed.FS the
+	// same way.
+	skillStore, err := skills.NewDirStore(*root)
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	// Developer-owned global skills: always on, never shadowed by a user's.
-	// skills.NewDirStore serves a folder of them; teamSkills shows that any
-	// skills.Store, such as one backed by a database or HTTP service, can too.
-	// List runs at the start of each run, so new skills appear without rebuilding the agent.
-	team := &teamSkills{}
 
 	client := hastekit.NewLLMClient([]hastekit.ProviderConfig{{ProviderName: hastekit.ProviderOpenAI, ApiKeys: []*hastekit.APIKeyConfig{{APIKey: os.Getenv("OPENAI_API_KEY")}}}})
 	agent, err := hastekit.NewAgent(&hastekit.AgentConfig{
 		Name: "ReleaseAssistant", LLM: client.Model("OpenAI/gpt-4.1-mini"),
 		Instruction: hastekit.NewPrompt("Help prepare releases. Read relevant skills before answering.", prompts.WithResolver(prompts.DefaultResolvers()...)),
-		SkillClient: skills.NewClient(team, skills.WithUserStore(store)),
+		SkillClient: hastekit.NewSkillClient(skillStore),
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -48,17 +44,17 @@ func main() {
 		if err := registry.Register(agent); err != nil {
 			log.Fatal(err)
 		}
-		log.Fatal(web.Serve(":8080", agents.StaticRegistry(registry), agui.WithSkillStore(store)))
+		log.Fatal(web.Serve(":8080", agents.StaticRegistry(registry)))
 	}
 
-	// A run can turn off the user's own skills; naming a global here has no effect.
-	selection := hastekit.SkillSelection{Disable: []string{"my-drafts"}}
+	// A run can turn any of the store's skills off.
+	selection := hastekit.SkillSelection{Disable: []string{"writing"}}
 	catalog, err := agent.ListSkills(context.Background(), "default", nil, selection)
 	if err != nil {
 		log.Fatal(err)
 	}
 	for _, skill := range catalog {
-		fmt.Printf("%s: enabled=%t global=%t\n", skill.Name, skill.Enabled, skill.Global)
+		fmt.Printf("%s: enabled=%t\n", skill.Name, skill.Enabled)
 	}
 	result, err := agent.Run(context.Background(), &hastekit.Input{
 		Namespace: "default",
@@ -68,34 +64,4 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println(result.Text())
-}
-
-// teamSkills is a custom read-only store; any skills.Store can back an agent's
-// skills. It has no notion of namespaces, so it serves the same skills for
-// every one: as the client's built-in store, they are global.
-type teamSkills struct{}
-
-var teamBundles = map[string]skills.Bundle{
-	"release-review": {Files: map[string][]byte{
-		"SKILL.md":     []byte("---\nname: release-review\ndescription: Review a release before shipping.\n---\nReview the release using checklist.md. Read it with read_skill before advising the user.\n"),
-		"checklist.md": []byte("Check tests, upgrade notes, rollback steps, and release ownership.\n"),
-	}},
-	"writing": {Files: map[string][]byte{
-		"SKILL.md": []byte("---\nname: writing\ndescription: Write concise release notes.\n---\nUse short sentences. Explain user-visible changes and required migration steps.\n"),
-	}},
-}
-
-func (s *teamSkills) List(ctx context.Context, _ string, _ skills.ListOptions) (skills.Page, error) {
-	return skills.Page{Skills: []skills.Metadata{
-		{Name: "release-review", Description: "Review a release before shipping.", Resources: []string{"checklist.md"}},
-		{Name: "writing", Description: "Write concise release notes."},
-	}}, ctx.Err()
-}
-
-func (s *teamSkills) Get(ctx context.Context, _ string, name string) (skills.Bundle, error) {
-	bundle, ok := teamBundles[name]
-	if !ok {
-		return skills.Bundle{}, skills.ErrNotFound
-	}
-	return bundle, ctx.Err()
 }

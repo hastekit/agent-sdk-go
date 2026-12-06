@@ -3,19 +3,14 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { isGlobalMCPServer, type AgentServer, type MCPServerInfo, type SkillInfo } from "./api";
 
 export const ComposerSkillsContext = createContext<{
-  // The skills the agent always has — built in, or picked by its config, the
-  // user's own among them — listed before the user's others.
-  builtIn: SkillInfo[];
-  // The user's skills the agent reads, by name; null when the server does not
-  // say, and the whole library applies.
-  optional: string[] | null;
-  skills: SkillInfo[];
+  // The agent's skills that can't be turned off: built in, or picked by its config.
+  alwaysOn: SkillInfo[];
+  // The agent's other skills: on unless turned off.
+  optional: SkillInfo[];
   choices: Record<string, boolean>;
   error: string;
   toggle: (name: string, enabled: boolean) => void;
-  canManage: boolean;
-  onManage: () => void;
-}>({ builtIn: [], optional: null, skills: [], choices: {}, error: "", toggle: () => {}, canManage: false, onManage: () => {} });
+}>({ alwaysOn: [], optional: [], choices: {}, error: "", toggle: () => {} });
 
 export const ComposerMCPContext = createContext<{
   servers: MCPServerInfo[];
@@ -71,17 +66,41 @@ function MCPSubmenu() {
   </Menu.Sub>;
 }
 
+// The agent's skills: those always on are listed first and can't be turned off;
+// the optional ones are switches.
+function SkillsSubmenu() {
+  const { alwaysOn, optional, choices, error, toggle } = useContext(ComposerSkillsContext);
+  return <Menu.Sub>
+    <Menu.SubTrigger className="composer-menu-item">Skills <span aria-hidden="true">›</span></Menu.SubTrigger>
+    <Menu.Portal>
+      <Menu.SubContent onClick={event => event.stopPropagation()} className="composer-menu composer-skills" sideOffset={6} collisionPadding={12}>
+        <Menu.Label className="composer-skills-heading">Skills</Menu.Label>
+        <p className="composer-skills-hint">Applies to the next run.</p>
+        {error && <p className="composer-skills-hint" role="alert">{error}</p>}
+        {!error && !alwaysOn.length && !optional.length && <p className="composer-skills-hint">This agent has no skills.</p>}
+        {alwaysOn.map(skill => <Menu.CheckboxItem key={`always:${skill.name}`} className="composer-skill" role="switch"
+          aria-label={skill.name} title={skill.description || undefined} checked disabled onSelect={event => event.preventDefault()}>
+          <span className="composer-skill-copy"><strong>{skill.name}</strong><small>Always on</small></span>
+          <span className="skill-switch" data-checked aria-hidden="true"><span /></span>
+        </Menu.CheckboxItem>)}
+        {optional.map(skill => {
+          const checked = choices[skill.name] ?? true;
+          return <Menu.CheckboxItem key={skill.name} className="composer-skill" role="switch"
+            aria-label={skill.name} title={skill.description || undefined} checked={checked}
+            onSelect={event => event.preventDefault()}
+            onCheckedChange={enabled => toggle(skill.name, enabled === true)}>
+            <span className="composer-skill-copy"><strong>{skill.name}</strong></span>
+            <span className="skill-switch" data-checked={checked} aria-hidden="true"><span /></span>
+          </Menu.CheckboxItem>;
+        })}
+      </Menu.SubContent>
+    </Menu.Portal>
+  </Menu.Sub>;
+}
+
 // A stable slot component keeps the draft and uploaded files mounted when a
 // skill choice changes. Radix supplies focus, keyboard and collision handling.
 export function ComposerMenu({ onAddFile, disabled }: { onAddFile?: () => void; disabled?: boolean }) {
-  const { builtIn, optional, skills: library, choices, error, toggle, canManage, onManage } = useContext(ComposerSkillsContext);
-  // Only the agent's skills are listed. A skill of the user's that the agent
-  // always has is listed with those, not as one they can turn off; one the
-  // agent does not read is not listed at all.
-  const always = new Set(builtIn.map(skill => skill.name));
-  const reads = optional ? new Set(optional) : null;
-  const yours = new Set(library.map(skill => skill.name));
-  const skills = library.filter(skill => !always.has(skill.name) && (!reads || reads.has(skill.name)));
   return <Menu.Root>
     <Menu.Trigger asChild>
       <button type="button" className="composer-menu-trigger" disabled={disabled}
@@ -95,41 +114,7 @@ export function ComposerMenu({ onAddFile, disabled }: { onAddFile?: () => void; 
           <Menu.Item className="composer-menu-item" onSelect={onAddFile}>Add attachment</Menu.Item>
           <Menu.Separator className="composer-menu-separator" />
         </>}
-        <Menu.Sub>
-          <Menu.SubTrigger className="composer-menu-item">Skills <span aria-hidden="true">›</span></Menu.SubTrigger>
-          <Menu.Portal>
-            <Menu.SubContent onClick={event => event.stopPropagation()} className="composer-menu composer-skills" sideOffset={6} collisionPadding={12}>
-              <Menu.Label className="composer-skills-heading">Skills</Menu.Label>
-              <p className="composer-skills-hint">Applies to the next run.</p>
-              {error && <p className="composer-skills-hint" role="alert">{error}</p>}
-              {builtIn.map(skill => <Menu.CheckboxItem key={`built-in:${skill.name}`} className="composer-skill" role="switch"
-                aria-label={skill.name} checked disabled onSelect={event => event.preventDefault()}>
-                <span className="composer-skill-copy"><strong>{skill.name}</strong><small>{yours.has(skill.name) ? "Yours · always on for this agent" : "Built in · always on"}</small></span>
-                <span className="skill-switch" data-checked aria-hidden="true"><span /></span>
-              </Menu.CheckboxItem>)}
-              {!error && !skills.length && !builtIn.length && <p className="composer-skills-hint">{reads && !reads.size && library.length ? "This agent uses no skills." : canManage ? "Your skill library is empty." : "No skills of your own on this server."}</p>}
-              {skills.map(skill => {
-                const checked = choices[skill.name] ?? true;
-                return <Menu.CheckboxItem key={skill.name} className="composer-skill" role="switch"
-                  aria-label={skill.name} checked={checked}
-                  onSelect={event => event.preventDefault()}
-                  onCheckedChange={enabled => toggle(skill.name, enabled === true)}>
-                  <span className="composer-skill-copy"><strong>{skill.name}</strong>
-                  </span>
-                  <span className="skill-switch" data-checked={checked} aria-hidden="true"><span /></span>
-                </Menu.CheckboxItem>;
-              })}
-              <Menu.Separator className="composer-menu-separator" />
-              <Menu.Item asChild disabled={!canManage} onSelect={() => {
-                // Open after the menu closes and restores focus to its trigger.
-                requestAnimationFrame(onManage);
-              }}>
-                <button type="button" className="composer-menu-item composer-manage-skills" disabled={!canManage}>Manage Skills</button>
-              </Menu.Item>
-              {!canManage && <p className="composer-skills-hint">Skill management is not configured on this server.</p>}
-            </Menu.SubContent>
-          </Menu.Portal>
-        </Menu.Sub>
+        <SkillsSubmenu />
         <MCPSubmenu />
       </Menu.Content>
     </Menu.Portal>

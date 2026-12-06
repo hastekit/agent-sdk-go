@@ -7,7 +7,6 @@ export interface ServerConfig {
   // False is both the default and the common case.
   fullHistory: boolean;
   attachmentsEnabled: boolean;
-  skillStoreEnabled: boolean;
   mcpStoreEnabled: boolean;
   routinesEnabled: boolean;
   // Whether the user can create agents of their own (/agent-configs).
@@ -18,7 +17,6 @@ const NOTHING: ServerConfig = {
   agents: [],
   fullHistory: false,
   attachmentsEnabled: false,
-  skillStoreEnabled: false,
   mcpStoreEnabled: false,
   routinesEnabled: false,
   agentConfigsEnabled: false,

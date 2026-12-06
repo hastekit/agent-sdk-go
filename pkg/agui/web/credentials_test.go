@@ -29,14 +29,14 @@ func TestMCPCredentialsThroughWebHandler(t *testing.T) {
 	require.NoError(t, err)
 
 	// OAuth settings are available to HTTP routes before any agent discovery.
-	configs := mcpclient.NewInlineStore(mcpclient.ServerConfig{
+	configs := mcpclient.NewClient(nil, mcpclient.WithInlineServers(mcpclient.ServerConfig{
 		Name: "gmail", Endpoint: "https://mcp.example/gmail",
 		Authorization: &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: callbackURL, AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL},
-	})
+	}))
 
 	// Use the same resolver as chat and verify it receives the matched server exactly once.
 	resolutions := 0
-	handler := Handler(registry{}, agui.WithMCPStore(nil, mcpclient.WithBuiltInStore(configs), mcpclient.WithOAuth(provider)), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
+	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
 		resolutions++
 		require.NotEmpty(t, r.PathValue("server"))
 		if r.Header.Get("Subject") == "denied" {
@@ -103,8 +103,8 @@ func TestMCPCredentialsFromScriptThroughWebHandler(t *testing.T) {
 	provider, err := mcpclient.NewOAuthCredentialProvider(mcpclient.OAuthCredentialProviderConfig{Store: store})
 	require.NoError(t, err)
 	authorization := &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: "https://app.example/oauth-callback.html", AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}
-	configs := mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: authorization})
-	handler := Handler(registry{}, agui.WithMCPStore(nil, mcpclient.WithBuiltInStore(configs), mcpclient.WithOAuth(provider)), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
+	configs := mcpclient.NewClient(nil, mcpclient.WithInlineServers(mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: authorization}))
+	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
 		return r.Header.Get("Subject"), nil
 	}))
 
@@ -134,7 +134,7 @@ func TestMCPCredentialsFromScriptThroughWebHandler(t *testing.T) {
 
 func TestMCPCredentialsDisabled(t *testing.T) {
 	// Missing or explicitly nil providers leave OAuth routes unmounted.
-	for _, opts := range [][]agui.Option{nil, {agui.WithMCPStore(nil)}} {
+	for _, opts := range [][]agui.Option{nil, {agui.WithMCPClient(nil)}} {
 		handler := Handler(registry{}, opts...)
 		for _, action := range []string{"connect", "callback"} {
 			response := httptest.NewRecorder()

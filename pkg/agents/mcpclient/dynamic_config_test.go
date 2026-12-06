@@ -34,7 +34,7 @@ func TestOAuthConfigEditsReplacePooledSessions(t *testing.T) {
 			defer endpoint.CloseClientConnections()
 
 			provider := authorizationProvider(t)
-			store := NewMemoryStore()
+			store := newTestStore(t)
 			config := catalogConfig("oauth-edit", endpoint.URL)
 			config.Authorization = oauthTestConfig("https://accounts.example/token")
 			config.DisableStandaloneSSE = true
@@ -42,7 +42,7 @@ func TestOAuthConfigEditsReplacePooledSessions(t *testing.T) {
 				t.Helper()
 				key := OAuthCredentialKey(Connector{Name: config.Name, Authorization: config.Authorization})
 				require.NoError(t, provider.store.Save(t.Context(), "alice", key, &oauth2.Token{AccessToken: token}))
-				require.NoError(t, store.Put(t.Context(), "", config))
+				require.NoError(t, store.Put(t.Context(), SystemNamespace, config))
 			}
 			saveGrant("old-account")
 			client := NewClient(store, WithCredentials(provider))
@@ -94,9 +94,9 @@ func TestFilterEditsRevokePreviouslyListedTools(t *testing.T) {
 		{"exclude wins", ToolFilter{Include: []string{"write"}, Exclude: []string{"write"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			store := NewMemoryStore()
+			store := newTestStore(t)
 			config := catalogConfig("filter-edit", catalogServer(t, "executed-write"))
-			require.NoError(t, store.Put(t.Context(), "", config))
+			require.NoError(t, store.Put(t.Context(), SystemNamespace, config))
 			client := NewClient(store)
 			_, tools, err := client.ListTools(t.Context(), "alice", nil)
 			require.NoError(t, err)
@@ -115,7 +115,7 @@ func TestFilterEditsRevokePreviouslyListedTools(t *testing.T) {
 			require.NoError(t, json.Unmarshal(data, &descriptor))
 			call := &agents.ToolCall{Namespace: "alice", FunctionCallMessage: &responses.FunctionCallMessage{Name: "filter-edit__write", Arguments: "{}"}}
 			config.ToolFilter = test.filter
-			require.NoError(t, store.Put(t.Context(), "", config))
+			require.NoError(t, store.Put(t.Context(), SystemNamespace, config))
 			_, err = write.Execute(t.Context(), call)
 			require.ErrorContains(t, err, "excluded by the current filter")
 			_, err = client.CallTool(t.Context(), &descriptor, call)
@@ -123,7 +123,7 @@ func TestFilterEditsRevokePreviouslyListedTools(t *testing.T) {
 
 			// Restoring the original tool name permits calls without another discovery.
 			config.ToolFilter = ToolFilter{Include: []string{"write"}}
-			require.NoError(t, store.Put(t.Context(), "", config))
+			require.NoError(t, store.Put(t.Context(), SystemNamespace, config))
 			result, err := write.Execute(t.Context(), call)
 			require.NoError(t, err)
 			require.Equal(t, "executed-write", *result.Output.OfString)
