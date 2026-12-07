@@ -273,13 +273,11 @@ func (b *Builder) SubAgentTools(snapshot *Snapshot, name string) []agents.Tool {
 // subAgentRun is the runtime of a sub-agent tool's shell agent: it runs the
 // real sub-agent in its place.
 //
-// tools.AgentTool runs its agent in a namespace of its own beneath the
-// caller's. A config-built sub-agent runs in the caller's instead, where its
-// picks of the namespace's skills and connectors are, and which its snapshot
-// was resolved for. Its conversations are its own — not the caller's
-// session, which a thread's history group follows — so they go to
-// SubAgentGroupID, apart from the namespace's chats. Like a sub-agent in a
-// namespace of its own, it does not share the caller's attachments or sandbox.
+// It runs in the namespace its snapshot was resolved for, where its picks of
+// the namespace's skills and connectors are. Its conversations are its own —
+// not the caller's session, which a thread's history group follows — so they
+// go to SubAgentGroupID, apart from the namespace's chats, and it does not
+// share the caller's attachments or sandbox.
 type subAgentRun struct {
 	builder  *Builder
 	snapshot *Snapshot
