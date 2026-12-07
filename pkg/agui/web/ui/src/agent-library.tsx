@@ -261,8 +261,8 @@ export function AgentLibrary({ current, onClose, onChanged, onChat }: {
         </label>
 
         <ChoiceGroup title="Tools" empty="This server offers no tools." items={choices?.tools ?? []} picked={form.tools} onToggle={(n) => toggle("tools", n)} />
-        <ChoiceGroup title="Skills" empty="No skills are available. Upload one in the skill library." items={choices?.skills ?? []} picked={form.skills} onToggle={(n) => toggle("skills", n)} showOwner
-          hint="Always on for this agent. Your other skills are on too, unless you turn them off in a chat." />
+        <ChoiceGroup title="Skills" empty="This server offers no skills." items={choices?.skills ?? []} picked={form.skills} onToggle={(n) => toggle("skills", n)} showOwner
+          hint="Always on for this agent. Any other skills it has are on too, unless you turn them off in a chat." />
 
         <fieldset className="choice-group">
           <legend>MCP connectors</legend>

@@ -33,9 +33,9 @@ func newGrantKeeper(store CredentialStore, client *http.Client, timeout time.Dur
 	return &grantKeeper{store: store, client: client, timeout: timeout}
 }
 
-// credentialLock serializes refreshes and authorization writes for one stored
+// grantLock serializes refreshes and authorization writes for one stored
 // grant in this process.
-func (g *grantKeeper) credentialLock(namespace, key string) *sync.Mutex {
+func (g *grantKeeper) grantLock(namespace, key string) *sync.Mutex {
 	id, _ := credentialKey(namespace, key)
 	lock, _ := g.locks.LoadOrStore(id, &sync.Mutex{})
 	return lock.(*sync.Mutex)
@@ -97,7 +97,7 @@ func (g *grantKeeper) renew(ctx context.Context, namespace, key string, fresh fu
 		return token, nil
 	}
 
-	lock := g.credentialLock(namespace, key)
+	lock := g.grantLock(namespace, key)
 	lock.Lock()
 	defer lock.Unlock()
 

@@ -87,7 +87,7 @@ func (a *TemporalAgentV2) GetActivities() map[string]interface{} {
 		temporalSkills := NewTemporalSkillClient(a.options.SkillClient, a.broker, agents.ToolCallMiddlewaresOf(a.options.Middlewares)...)
 		prefix := a.options.Name + "_Skills"
 		activities[prefix+"_ListSkills"] = temporalSkills.ListSkills
-		activities[prefix+"_ReadSkill"] = temporalSkills.ReadSkill
+		activities[prefix+"_ExecuteSkillTool"] = temporalSkills.ExecuteSkillTool
 	}
 	return activities
 }
@@ -175,7 +175,7 @@ func (a *TemporalAgentV2) proxyAgent(ctx workflow.Context, built map[string]*age
 
 	var skillClient agents.SkillClient
 	if a.options.SkillClient != nil {
-		skillClient = &temporalSkillClientProxy{ctx: ctx, prefix: a.options.Name + "_Skills"}
+		skillClient = &temporalSkillClientProxy{ctx: ctx, prefix: a.options.Name + "_Skills", client: a.options.SkillClient}
 	}
 	opts := &agents.AgentOptions{
 		Name:       a.options.Name,

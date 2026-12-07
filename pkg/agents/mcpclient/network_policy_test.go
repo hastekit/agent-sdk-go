@@ -193,14 +193,14 @@ func TestUserOAuthExchangesAndRefreshesUsePublicTransport(t *testing.T) {
 		},
 	})
 	provider := authorizationProvider(t)
-	connector := Connector{Name: "mail", Namespace: "alice", Endpoint: "https://mcp.example/mcp", Authorization: oauthTestConfig("https://tokens.example/token")}
+	connector := ServerConfig{Name: "mail", Namespace: "alice", Endpoint: "https://mcp.example/mcp", Authorization: oauthTestConfig("https://tokens.example/token")}
 	connector.Authorization.RedirectURL = "https://app.example/callback"
-	config, err := resolveOAuthConfig(connector)
+	config, err := newOAuthServer(connector)
 	require.NoError(t, err)
 	ctx, cancel := provider.tokenContext(t.Context(), config)
 	defer cancel()
 	require.NotSame(t, provider.client, ctx.Value(oauth2.HTTPClient))
-	_, err = config.OAuth.Exchange(ctx, "code")
+	_, err = config.oauth.Exchange(ctx, "code")
 	require.ErrorIs(t, err, errPrivateEndpoint)
 
 	// The persisted source uses the same protected path when renewing an expired token.
@@ -212,7 +212,7 @@ func TestUserOAuthExchangesAndRefreshesUsePublicTransport(t *testing.T) {
 	require.Zero(t, sockets.Load())
 
 	// Global definitions retain trusted custom clients and local development support.
-	config.Namespace = ""
+	config.namespace = ""
 	globalContext, globalCancel := provider.tokenContext(t.Context(), config)
 	defer globalCancel()
 	require.Same(t, provider.client, globalContext.Value(oauth2.HTTPClient))
@@ -231,11 +231,11 @@ func TestUserOAuthCallbackBlocksPrivateDNS(t *testing.T) {
 		},
 	})
 	provider := authorizationProvider(t)
-	store := NewMemoryStore()
+	store := newTestStore(t)
 	config := ServerConfig{Name: "mail", Endpoint: "https://mcp.example", Authorization: oauthTestConfig("https://tokens.example/token")}
 	config.Authorization.RedirectURL = "https://app.example/mail/callback"
 	require.NoError(t, store.Put(t.Context(), "alice", config))
-	handler := NewHandler(store, WithOAuth(provider), WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
+	handler := NewHandler(NewClient(store), WithOAuth(provider), WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
 	connect := httptest.NewRecorder()
 	handler.ServeHTTP(connect, httptest.NewRequest("GET", "/mail/connect", nil))
 	require.Equal(t, http.StatusFound, connect.Code)
@@ -252,6 +252,6 @@ func TestUserOAuthCallbackBlocksPrivateDNS(t *testing.T) {
 	require.Equal(t, http.StatusBadGateway, response.Code)
 	require.Zero(t, sockets.Load())
 	config.Namespace = "alice"
-	_, err = provider.store.Load(t.Context(), "alice", OAuthCredentialKey(Connector{Name: config.Name, Namespace: config.Namespace, Authorization: config.Authorization}))
+	_, err = provider.store.Load(t.Context(), "alice", OAuthCredentialKey(ServerConfig{Name: config.Name, Namespace: config.Namespace, Authorization: config.Authorization}))
 	require.ErrorIs(t, err, ErrCredentialNotFound)
 }

@@ -29,8 +29,6 @@ function useController(controller: ChatController) {
     refreshMCPServers: controller.refreshMCPServers,
     setMCPServerEnabled: controller.setMCPServerEnabled,
     resetMCPServers: controller.resetMCPServers,
-    saveMCPServer: controller.saveMCPServer,
-    removeMCPServer: controller.removeMCPServer,
     mcpConnectUrl: controller.mcpConnectUrl,
     mcpCallbackUrl: controller.mcpCallbackUrl,
     newThread: controller.newThread,

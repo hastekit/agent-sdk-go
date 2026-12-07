@@ -11,6 +11,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentconfig"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/stretchr/testify/assert"
@@ -27,7 +28,7 @@ func assertOnlyPicks(t *testing.T, f *testutil.AgentFixture) {
 	t.Helper()
 	seen := f.Provider.Seen()
 	require.NotEmpty(t, seen)
-	assert.Equal(t, []string{testutil.FixturePickedMCP, testutil.FixturePickedTool, agents.ReadSkillToolName}, seen[0].Tools,
+	assert.Equal(t, []string{testutil.FixturePickedMCP, testutil.FixturePickedTool, skills.ReadSkillToolName}, seen[0].Tools,
 		"the model must be offered the picked tool, MCP tool and skill reader, and nothing else")
 	assert.Contains(t, seen[0].Instructions, testutil.FixturePickedSkill)
 	assert.NotContains(t, seen[0].Instructions, testutil.FixtureOtherSkill, "an unpicked skill must not be listed")
@@ -241,7 +242,7 @@ func TestSubAgentsAreToolsThatRunInTheCallersNamespace(t *testing.T) {
 	require.Len(t, seen, 6)
 	assert.Equal(t, []string{testutil.FixtureAgent}, seen[0].Tools, "offered as a tool named after it")
 	assert.Contains(t, strings.Join(seen[1].Texts, "\n"), "look it up")
-	assert.Equal(t, []string{testutil.FixturePickedMCP, testutil.FixturePickedTool, agents.ReadSkillToolName}, seen[1].Tools,
+	assert.Equal(t, []string{testutil.FixturePickedMCP, testutil.FixturePickedTool, skills.ReadSkillToolName}, seen[1].Tools,
 		"the sub-agent has its own picks, the namespace's included")
 	assert.Contains(t, strings.Join(seen[2].Texts, "\n"), "it is 42", "its answer is the tool's result")
 	assert.Contains(t, strings.Join(seen[4].Texts, "\n"), "look it up", "isolated: the second call continues the first conversation")

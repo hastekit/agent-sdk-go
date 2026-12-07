@@ -1,0 +1,1 @@
+Hello in French: bonjour.

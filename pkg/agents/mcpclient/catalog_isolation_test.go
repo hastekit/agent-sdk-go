@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,8 +15,9 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// recordStore returns one namespace's persisted records verbatim, like a
-// database adapter that skips validation.
+// recordStore returns persisted records verbatim, like a database adapter
+// that skips validation: records with no namespace, the developer's, for
+// every namespace, then the namespace's own.
 type recordStore struct {
 	mu      sync.Mutex
 	records []ServerConfig
@@ -30,7 +28,7 @@ func (s *recordStore) ListServerConfigs(_ context.Context, namespace string, _ m
 	defer s.mu.Unlock()
 	result := []ServerConfig{}
 	for _, record := range s.records {
-		if record.Namespace == namespace {
+		if record.Namespace == "" || record.Namespace == namespace {
 			result = append(result, record)
 		}
 	}
@@ -70,27 +68,22 @@ func TestUserConfigsCannotUseSharedCredentials(t *testing.T) {
 	// Registration rejects the flag for users while developer-owned globals keep it.
 	config := catalogConfig("vault", "https://vault.example/mcp")
 	config.UseCredentials = true
-	require.ErrorContains(t, NewMemoryStore().Put(t.Context(), "alice", config), "shared credential provider")
-	require.NoError(t, NewMemoryStore().Put(t.Context(), "", config))
+	require.ErrorContains(t, newTestStore(t).Put(t.Context(), "alice", config), "shared credential provider")
+	require.NoError(t, newTestStore(t).Put(t.Context(), "", config))
 
-	// HTTP registration fails before persistence.
-	store := NewMemoryStore()
-	handler := NewHandler(store, WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPut, "/vault", strings.NewReader(`{"endpoint":"https://vault.example/mcp","useCredentials":true}`)))
-	require.Equal(t, http.StatusBadRequest, response.Code)
-	persisted, err := store.ListServerConfigs(t.Context(), "alice", nil)
-	require.NoError(t, err)
-	require.Empty(t, persisted)
+	// A host checks a user's definition with ValidateServerConfig before keeping it.
+	owned := config
+	owned.Namespace = "alice"
+	require.ErrorContains(t, ValidateServerConfig(owned), "shared credential provider")
 
 	// A record that bypassed registration never reaches the application's provider.
 	var calls atomic.Int32
-	provider := CredentialProviderFn(func(context.Context, string, Connector, map[string]any) (*Credential, error) {
+	provider := CredentialProviderFn(func(context.Context, string, ServerConfig, map[string]any) (*Credential, error) {
 		calls.Add(1)
 		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "application-secret"})}, nil
 	})
 	config.Namespace = "alice"
-	statuses, tools, err := NewClient(nil, WithUserStore(&recordStore{records: []ServerConfig{config}}), WithCredentials(provider)).ListTools(t.Context(), "alice", nil)
+	statuses, tools, err := NewClient(&recordStore{records: []ServerConfig{config}}, WithCredentials(provider)).ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.Empty(t, tools)
 	require.Len(t, statuses, 1)
@@ -107,21 +100,20 @@ func TestInvalidUserRecordsFailOnlyTheirConnector(t *testing.T) {
 	private.Namespace = "alice"
 	duplicate := catalogConfig("dup", "https://dup.example/mcp")
 	duplicate.Namespace = "alice"
-	shadowed := catalogConfig("docs", "http://10.0.0.6/mcp")
-	shadowed.Namespace = "alice"
-	source := &recordStore{records: []ServerConfig{global, good, private, duplicate, duplicate, shadowed}}
-	// One store fills both roles: the global is its empty namespace's record.
-	client := NewClient(source, WithUserStore(source))
+	source := &recordStore{records: []ServerConfig{global, good, private, duplicate, duplicate}}
+	// One store holds both: the global is its record with no namespace.
+	client := NewClient(source)
 
-	// Usable connectors keep working; each bad record fails alone, and a global shadows a bad one.
+	// Usable connectors keep working; each bad record fails alone.
 	statuses, tools, err := client.ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.Len(t, tools, 6)
-	require.Equal(t, []string{"docs", "dup", "good", "private"}, statusNames(statuses))
+	// Servers keep the store's order.
+	require.Equal(t, []string{"docs", "good", "private", "dup"}, statusNames(statuses))
 	require.True(t, statuses[0].Connected)
-	require.Contains(t, statuses[1].Detail, "duplicate")
-	require.True(t, statuses[2].Connected)
-	require.Contains(t, statuses[3].Detail, "public network addresses")
+	require.True(t, statuses[1].Connected)
+	require.Contains(t, statuses[2].Detail, "public network addresses")
+	require.Contains(t, statuses[3].Detail, "duplicate")
 
 	// Disabling an unusable connector removes its status like any other.
 	statuses, _, err = client.ListTools(t.Context(), "alice", nil, agents.MCPSelection{Disable: []string{"dup", "private"}})
@@ -133,8 +125,8 @@ func TestInvalidUserRecordsFailOnlyTheirConnector(t *testing.T) {
 	_, err = client.CallTool(t.Context(), &agents.BaseTool{Name: "read", MCPServerName: "private"}, call)
 	require.ErrorContains(t, err, "invalid MCP server configuration")
 
-	// The owner can still see why, and delete the records over HTTP.
-	handler := NewHandler(NewStore(source), WithBuiltInStore(source), WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
+	// The owner can still see why, and the host's routes can delete the records.
+	handler := NewHandler(client, WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
 	require.Equal(t, http.StatusOK, response.Code)
@@ -150,54 +142,53 @@ func TestInvalidUserRecordsFailOnlyTheirConnector(t *testing.T) {
 	require.Empty(t, problems["good"])
 	require.Contains(t, problems["private"], "public network addresses")
 	for _, name := range []string{"dup", "private"} {
-		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/"+name, nil))
-		require.Equal(t, http.StatusNoContent, response.Code, name)
+		require.NoError(t, source.Delete(t.Context(), "alice", name))
 	}
 	statuses, _, err = client.ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"docs", "good"}, statusNames(statuses))
 
-	// A broken global is the developer's configuration and still fails loudly.
+	// A broken record of the developer's fails alone too.
 	source.records = append(source.records, ServerConfig{Name: "broken"})
-	_, _, err = client.ListTools(t.Context(), "alice", nil)
-	require.ErrorContains(t, err, "requires an endpoint")
+	statuses, _, err = client.ListTools(t.Context(), "alice", nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"docs", "good", "broken"}, statusNames(statuses))
+	require.Contains(t, statuses[2].Detail, "requires an endpoint")
 }
 
-func TestFileStoreIsolatesBadUserRecords(t *testing.T) {
-	// One user's unsafe record neither fails loading nor blocks the writes that repair it.
-	path := filepath.Join(t.TempDir(), "servers.json")
-	data, err := json.Marshal([]ServerConfig{
-		{Name: "docs", Endpoint: "https://docs.example/mcp"},
-		{Name: "bad", Namespace: "alice", Endpoint: "http://127.0.0.1/mcp"},
-	})
+func TestStoreIsolatesBadUserRecords(t *testing.T) {
+	// One user's unsafe or unreadable record neither fails loading nor blocks the writes that repair it.
+	store := newTestStore(t)
+	store.putRaw("", ServerConfig{Name: "docs", Endpoint: "https://docs.example/mcp"})
+	store.putRaw("alice", ServerConfig{Name: "bad", Endpoint: "http://127.0.0.1/mcp"})
+	// A record the store could not read is listed by name alone.
+	store.putRaw("alice", ServerConfig{Name: "corrupt"})
+	resolved, err := NewClient(store).listServerConfigs(t.Context(), "bob", nil)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, data, 0600))
-	store, err := NewFileStore(path)
+	require.Empty(t, resolved.invalid)
+	resolved, err = NewClient(store).listServerConfigs(t.Context(), "alice", nil)
 	require.NoError(t, err)
-	bob, err := store.ListServerConfigs(t.Context(), "bob", nil)
-	require.NoError(t, err)
-	require.Empty(t, bob)
-	resolved, err := NewClient(store, WithUserStore(store)).listServerConfigs(t.Context(), "alice", nil)
-	require.NoError(t, err)
+	require.Contains(t, resolved.configs, "docs")
 	require.Contains(t, resolved.invalid["bad"].Error(), "public network addresses")
+	require.ErrorContains(t, resolved.invalid["corrupt"], "endpoint")
 	require.NoError(t, store.Put(t.Context(), "alice", catalogConfig("ok", "https://ok.example/mcp")))
 	require.NoError(t, store.Delete(t.Context(), "alice", "bad"))
-	resolved, err = NewClient(store, WithUserStore(store)).listServerConfigs(t.Context(), "alice", nil)
+	require.NoError(t, store.Delete(t.Context(), "alice", "corrupt"))
+	resolved, err = NewClient(store).listServerConfigs(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.Empty(t, resolved.invalid)
 	require.Contains(t, resolved.configs, "ok")
 
-	// A broken record loads, and fails the listing where it is a built-in.
-	require.NoError(t, os.WriteFile(path, []byte(`[{"name":"docs"}]`), 0600))
-	store, err = NewFileStore(path)
+	// So does a broken record of the developer's.
+	store.putRaw("", ServerConfig{Name: "docs"})
+	resolved, err = NewClient(store).listServerConfigs(t.Context(), "alice", nil)
 	require.NoError(t, err)
-	_, err = NewClient(store).listServerConfigs(t.Context(), "alice", nil)
-	require.ErrorContains(t, err, "requires an endpoint")
+	require.ErrorContains(t, resolved.invalid["docs"], "requires an endpoint")
+	require.Contains(t, resolved.configs, "ok")
 }
 
 func TestUserToolCollisionsFailOnlyThatConnector(t *testing.T) {
-	store := NewMemoryStore()
+	store := newTestStore(t)
 	global := catalogConfig("docs", catalogServer(t, "global"))
 	global.ToolPrefix = ""
 	require.NoError(t, store.Put(t.Context(), "", global))
@@ -212,7 +203,7 @@ func TestUserToolCollisionsFailOnlyThatConnector(t *testing.T) {
 	for _, config := range []ServerConfig{first, mine, other} {
 		require.NoError(t, store.Put(t.Context(), "alice", config))
 	}
-	client := NewClient(store, WithUserStore(store))
+	client := NewClient(store)
 	statuses, tools, err := client.ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.Len(t, tools, 6)
@@ -227,17 +218,21 @@ func TestUserToolCollisionsFailOnlyThatConnector(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"docs", "docs", "docs", "mine", "mine", "mine"}, servers)
 
-	// Globals that collide are the developer's to fix and still fail the listing.
+	// A server of the developer's that collides fails alone too: the store
+	// lists it after docs, which keeps its tools.
 	clash := catalogConfig("zz", catalogServer(t, "zz"))
 	clash.ToolPrefix = ""
 	require.NoError(t, store.Put(t.Context(), "", clash))
-	_, _, err = client.ListTools(t.Context(), "alice", nil)
-	require.ErrorContains(t, err, "duplicate MCP tool")
+	statuses, _, err = client.ListTools(t.Context(), "alice", nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"docs", "zz", "a-user", "mine", "other"}, statusNames(statuses))
+	require.True(t, statuses[0].Connected)
+	require.Contains(t, statuses[1].Detail, "conflicts with another connector")
 }
 
 func TestOAuthCredentialKeyBindsOwnerAndClient(t *testing.T) {
 	// Owner, OAuth client, and token endpoint select the grant; other settings do not.
-	base := Connector{Name: "mail", Endpoint: "https://mail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}
+	base := ServerConfig{Name: "mail", Endpoint: "https://mail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}
 	user := base
 	userAuth := *base.Authorization
 	userAuth.RedirectURL = "https://app.example/callback"

@@ -36,8 +36,10 @@ func TestSkillsAreListedWithTheToolThatReadsThem(t *testing.T) {
 			t.Errorf("prompt is missing %q:\n%s", want, prompt)
 		}
 	}
-	if strings.Contains(prompt, "<location>") || strings.Contains(prompt, "skills/changelog/SKILL.md") {
-		t.Errorf("prompt exposes a storage location unused by read_skill:\n%s", prompt)
+	// The location is where the agent's own tools, bash in a sandbox say,
+	// can open the skill without read_skill.
+	if !strings.Contains(prompt, "<location>skills/changelog/SKILL.md</location>") {
+		t.Errorf("prompt is missing the skill's location:\n%s", prompt)
 	}
 }
 
@@ -59,6 +61,7 @@ func TestSkillHintIsUsedVerbatim(t *testing.T) {
 	if !strings.Contains(prompt, deps.SkillHint) {
 		t.Errorf("prompt does not carry the hint:\n%s", prompt)
 	}
+	// No location was given, so none is shown.
 	if strings.Contains(prompt, "<location>") {
 		t.Errorf("prompt invented a location outside the provider hint:\n%s", prompt)
 	}

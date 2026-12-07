@@ -9,7 +9,6 @@ import (
 	"github.com/hastekit/agent-sdk-go/internal/testutil"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentconfig"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
-	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -185,29 +184,21 @@ func TestSnapshotKeepsBuiltInHandoffsAmongBuiltIns(t *testing.T) {
 	require.NoError(t, snapshot.Check("tenant-a"))
 }
 
-func TestRegistryReservesGlobalSkillsWithoutBuildingAgents(t *testing.T) {
-	skillStore, err := skills.NewInlineStore(skills.Bundle{Files: map[string][]byte{
-		"SKILL.md": []byte("---\nname: house-style\ndescription: Our tone.\n---\nBe brief."),
-	}})
-	require.NoError(t, err)
+func TestRegistryListsAgentsWithoutBuildingThem(t *testing.T) {
+	skillStore := skillCatalog(t, "house-style")
 	store := agentconfig.NewMemoryStore()
-	_, err = store.Put(context.Background(), "tenant-a", config("helper"))
+	_, err := store.Put(context.Background(), "tenant-a", config("helper"))
 	require.NoError(t, err)
 	models := &countingModels{inner: agentconfig.Models{"Test/m": testutil.NewScriptedProvider()}}
-	builder, err := agentconfig.NewBuilder(agentconfig.Dependencies{Models: models, BuiltInSkillStore: skillStore})
+	builder, err := agentconfig.NewBuilder(agentconfig.Dependencies{Models: models, Skills: skillStore})
 	require.NoError(t, err)
 
 	registry, err := agentconfig.NewRegistry(builder, nil, store)
 	require.NoError(t, err)
-	reserved, err := registry.GlobalSkillNames(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, []string{"house-style"}, reserved)
-	assert.Zero(t, models.resolved, "listing reserved skills must not build any agent")
-
 	names, err := registry.AgentNames(context.Background(), "tenant-a")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"helper"}, names)
-	assert.Zero(t, models.resolved, "listing agents builds nothing either")
+	assert.Zero(t, models.resolved, "listing agents builds nothing")
 
 	_, ok, err := registry.Agent(context.Background(), "tenant-b", "helper")
 	require.NoError(t, err)

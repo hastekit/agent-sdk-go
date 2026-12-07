@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -311,24 +310,23 @@ func TestLegacyServerRetainsCacheTTLFallback(t *testing.T) {
 	}
 }
 
-func TestSchemaCacheSharesKVWithSkills(t *testing.T) {
+func TestSchemaCacheSharesKVWithOtherUsers(t *testing.T) {
 	ctx := context.Background()
 	shared := newMemCache()
-	store, err := skills.NewFileStore(t.TempDir(), skills.WithCache(shared))
-	require.NoError(t, err)
-	_, err = store.List(ctx, "tenant", skills.ListOptions{})
-	require.NoError(t, err)
-	skillKeys := shared.keys()
-	require.NotEmpty(t, skillKeys)
+	// Another user of the same KV, such as an application's own cache, keeps its entries.
+	require.NoError(t, shared.Set(ctx, "app:catalog:tenant", []byte(`["entry"]`), time.Minute))
+	otherKeys := shared.keys()
+	require.NotEmpty(t, otherKeys)
 	url, lists := cacheableServer(t, time.Minute, cacheScopePublic)
 	client := cachingClient(t, url, shared)
+	var err error
 	for range 2 {
 		_, err = client.ListTools(ctx, "default", nil)
 		require.NoError(t, err)
 	}
 	require.Equal(t, 1, lists())
 	require.NoError(t, client.InvalidateToolCache(ctx, "default", nil))
-	require.Equal(t, skillKeys, shared.keys())
+	require.Equal(t, otherKeys, shared.keys())
 	// Malformed data is treated as a miss and replaced with a serialized entry.
 	require.NoError(t, shared.Set(ctx, `mcp:schema:"":"cached"`, []byte("broken JSON"), time.Minute))
 	_, err = client.ListTools(ctx, "default", nil)

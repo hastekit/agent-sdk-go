@@ -7,57 +7,43 @@ OPENAI_API_KEY=... go run ./examples/agents/15_dynamic_skills
 OPENAI_API_KEY=... go run ./examples/agents/15_dynamic_skills -serve
 ```
 
-The agent's `SkillClient` reads two stores, the same way MCP servers work:
+The agent's skill store reads one folder, [`skills/`](skills), one folder per
+skill (pass `-skills /path` to use another). Every namespace sees the same
+skills, and each is on unless the run turns it off. `skills.NewFSStore` reads an
+`embed.FS` the same way, for skills compiled into the binary.
 
-- **Global skills** belong to the developer and come from the client's
-  built-in store: `skills.NewClient(builtIns, skills.WithUserStore(uploads))`. A folder
-  (`skills.NewDirStore`) is the usual one; this example uses `teamSkills`, a
-  custom read-only `skills.Store` whose `List` and `Get` could call your
-  database, object store, or HTTP service. Globals are always on, and users
-  cannot turn them off or replace them. To give an agent only some skills, wrap
-  its stores in `skills.Filter`.
-- **User skills** are the ones each namespace uploads to the client's user
-  store, a `MutableStore` (`./data/skills` by default; pass `-skill-store /path`
-  to change it). They are on unless the run disables them, and cannot reuse a
-  global skill's name.
+In the embedded UI at http://localhost:8080, the composer's **+ → Skills** menu
+lists the agent's skills and lets the user switch any off for the next run.
+Skills are not uploaded or edited through the UI or the API: change the folder.
+A host that keeps skills per namespace, or wants uploads, implements
+`skills.Store` over its own storage and serves its own upload routes. See
+[skills](../../../pkg/agents/skills/README.md).
 
-A store does not know which role it plays, so any store — `NewFileStore`,
-`NewS3Store`, a folder, your own — can fill either slot.
-
-In the embedded UI at http://localhost:8080, use **+ → Skills → Manage Skills**
-to upload a skill folder, browse saved skills, and preview instructions. The
-Skills menu lists the user's own skills for every agent and lets them switch any
-off; global skills are always on and not listed.
-For S3 and API details, see [persistent skills](../../../pkg/agents/skills/README.md).
-
-Disable skills with `Input.Skills.Disable`, using names such as `my-drafts`.
-Naming a global skill there has no effect. Unknown names are ignored, allowing
-handoffs between agents with different catalogs.
+Disable skills with `Input.Skills.Disable`, using names such as `writing`.
+Unknown names are ignored, allowing handoffs between agents with different
+catalogs. A store can mark a skill `AlwaysOn`; naming it has no effect.
 
 The agent lists skills once when entering its loop. Only enabled metadata enters
-the prompt. A single `read_skill` tool checks the run's enabled catalog and
-restricts file reads to `SKILL.md` and the declared `Resources`. An empty `file`
-reads the instructions. Use the prompt's `ResolveSkills` resolver (included in
+the prompt. A single `read_skill` tool checks the run's enabled catalog and reads
+any file of an enabled skill by its path; an empty `file` reads the
+instructions. Use the prompt's `ResolveSkills` resolver (included in
 `DefaultResolvers`) to advertise skills.
 
-The catalog is a per-run snapshot, but content is read on demand. The built-in
-store keeps only the latest bundle, without versions or aliases. Sources must be
-concurrency-safe and honor cancellation. A failed listing fails the run.
+The catalog is a per-run snapshot, but content is read on demand. A failed listing fails the run.
 Selection is not persisted in conversation history: resend it for every new turn
 or approval resume. The embedded UI remembers choices once per browser, for
 every agent. Background follow-up runs inherit the originating selection.
 
-Temporal records listing and reads as the agent's `_Skills_ListSkills` and
-`_Skills_ReadSkill` activities; Restate journals them as run steps. The catalog
-can change without rebuilding the agent or re-registering workers.
+Temporal runs listing and reads as activities; Restate journals them as run
+steps. The catalog can change without rebuilding the agent or re-registering
+workers.
 
 For custom AG-UI clients:
 
-- `GET /api/agui/skills` lists the user's own skills. It is not scoped to an
-  agent: every agent using the store reads the same skills. It returns 404 when
-  no skill store is configured.
-- Send `forwardedProps.skills: { disable: ["my-drafts"] }` on runs and approval
-  resumes. Global skills stay on server-side, so naming one has no effect.
+- `GET /api/agui/agents/{agent}/skills` lists the agent's skills: `skills` are
+  always on, `optional` may be turned off.
+- Send `forwardedProps.skills: { disable: ["writing"] }` on runs and approval
+  resumes. Always-on skills stay on server-side, so naming one has no effect.
 - The run endpoint provides `Namespace`, `Header`, `State`, `Context`, and
   `ForwardedProps` in the run context. Use a server-controlled namespace and
   your authentication layer for tenant access.

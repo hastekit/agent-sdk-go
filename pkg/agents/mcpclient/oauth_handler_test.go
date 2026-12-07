@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
-	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -28,13 +27,18 @@ func TestOAuthHandlerAuthorization(t *testing.T) {
 		assert.Equal(t, "authorization_code", r.Form.Get("grant_type"))
 		assert.Equal(t, "authorization-code", r.Form.Get("code"))
 		assert.Equal(t, challenge.Load(), oauth2.S256ChallengeFromVerifier(r.Form.Get("code_verifier")))
-		exchanges.Add(1)
 		w.Header().Set("Content-Type", "application/json")
+		if exchanges.Add(1) > 1 {
+			// A code is exchanged once.
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"access_token":"access","refresh_token":"refresh","token_type":"Bearer","expires_in":3600}`))
 	}))
 	defer tokenServer.Close()
 	provider, store := oauthTestProvider(t, tokenServer.URL)
-	handler := NewHandler(nil, WithBuiltInStore(oauthTestStore(tokenServer.URL)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
+	handler := NewHandler(oauthTestClient(tokenServer.URL), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
 
 	// Starting consent sets a browser-bound cookie and never puts the namespace or secrets in state.
 	request := httptest.NewRequest(http.MethodGet, "/gmail/connect", nil)
@@ -75,7 +79,7 @@ func TestOAuthHandlerAuthorization(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, callback("grace", "gmail", state, cookies[0]).Code)
 	require.Equal(t, http.StatusBadRequest, callback("ada", "gmail", "wrong-state", cookies[0]).Code)
 	require.Equal(t, http.StatusBadRequest, callback("ada", "calendar", state, cookies[0]).Code)
-	calendarCookie := authorizationCookie("calendar", oauthTestConfig("").RedirectURL, state)
+	calendarCookie := authorizationCookie("calendar", oauthTestConfig("").RedirectURL, stateDigest(state))
 	require.Equal(t, http.StatusBadRequest, callback("ada", "calendar", state, calendarCookie).Code)
 	require.Zero(t, exchanges.Load())
 
@@ -89,8 +93,10 @@ func TestOAuthHandlerAuthorization(t *testing.T) {
 	require.Equal(t, "refresh", token.RefreshToken)
 	_, err = store.Load(t.Context(), "grace", oauthTestKey("gmail", tokenServer.URL))
 	require.ErrorIs(t, err, ErrCredentialNotFound)
-	require.Equal(t, http.StatusBadRequest, callback("ada", "gmail", state, cookies[0]).Code)
-	require.EqualValues(t, 1, exchanges.Load())
+	// A replay brings back a code the authorization server already exchanged.
+	require.Equal(t, http.StatusBadGateway, callback("ada", "gmail", state, cookies[0]).Code)
+	_, err = store.Load(t.Context(), "ada", oauthTestKey("gmail", tokenServer.URL))
+	require.NoError(t, err, "the grant is kept")
 }
 
 // An app whose API authenticates with headers starts consent from a script and
@@ -102,13 +108,18 @@ func TestOAuthHandlerAuthorizationForScripts(t *testing.T) {
 		_ = r.ParseForm()
 		assert.Equal(t, "authorization-code", r.Form.Get("code"))
 		assert.NotEmpty(t, r.Form.Get("code_verifier"))
-		exchanges.Add(1)
 		w.Header().Set("Content-Type", "application/json")
+		if exchanges.Add(1) > 1 {
+			// A code is exchanged once.
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"access_token":"access","refresh_token":"refresh","token_type":"Bearer","expires_in":3600}`))
 	}))
 	defer tokenServer.Close()
 	provider, store := oauthTestProvider(t, tokenServer.URL)
-	handler := NewHandler(nil, WithBuiltInStore(oauthTestStore(tokenServer.URL)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
+	handler := NewHandler(oauthTestClient(tokenServer.URL), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
 
 	start := func(server string) string {
 		t.Helper()
@@ -144,7 +155,7 @@ func TestOAuthHandlerAuthorizationForScripts(t *testing.T) {
 	// The GET callback accepts only attempts that set its cookie, even a forged one.
 	navigation := httptest.NewRequest(http.MethodGet, "/gmail/callback?code=authorization-code&state="+url.QueryEscape(state), nil)
 	navigation.Header.Set("Subject", "ada")
-	navigation.AddCookie(authorizationCookie("gmail", oauthTestConfig("").RedirectURL, state))
+	navigation.AddCookie(authorizationCookie("gmail", oauthTestConfig("").RedirectURL, stateDigest(state)))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, navigation)
 	require.Equal(t, http.StatusBadRequest, response.Code)
@@ -161,39 +172,38 @@ func TestOAuthHandlerAuthorizationForScripts(t *testing.T) {
 	token, err := store.Load(t.Context(), "ada", oauthTestKey("gmail", tokenServer.URL))
 	require.NoError(t, err)
 	require.Equal(t, "refresh", token.RefreshToken)
-	require.Equal(t, http.StatusBadRequest, relay("ada", "gmail", code))
-	require.EqualValues(t, 1, exchanges.Load())
+	// A replay brings back a code the authorization server already exchanged.
+	require.Equal(t, http.StatusBadGateway, relay("ada", "gmail", code))
+	require.EqualValues(t, 2, exchanges.Load())
 
-	// Refused consent ends the attempt without an exchange.
+	// Refused consent finishes nothing.
 	refused := start("calendar")
 	require.Equal(t, http.StatusBadRequest, relay("ada", "calendar", map[string]string{"state": refused, "error": "access_denied"}))
-	require.Equal(t, http.StatusBadRequest, relay("ada", "calendar", map[string]string{"state": refused, "code": "authorization-code"}))
-	require.EqualValues(t, 1, exchanges.Load())
+	require.EqualValues(t, 2, exchanges.Load())
 }
 
 // Expired state cannot be exchanged even by the browser and user that initiated it.
 func TestOAuthHandlerRejectsExpiredState(t *testing.T) {
+	tokens := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("an expired attempt must not be completed")
+	}))
+	defer tokens.Close()
 	provider, store := oauthTestProvider(t, "https://accounts.example/token")
-	handler := &oauthHandler{
-		provider:  provider,
-		client:    NewClient(oauthTestStore("https://accounts.example/token")),
-		namespace: func(*http.Request) (string, error) { return "ada", nil },
-		pending: map[string]pendingAuthorization{
-			"expired": {namespace: "ada", server: "gmail", expires: time.Now().Add(-time.Second), complete: func(context.Context, *auth.AuthorizationResult) error {
-				t.Error("an expired attempt must not be completed")
-				return nil
-			}},
-		},
-	}
-	request := httptest.NewRequest(http.MethodGet, "/gmail/callback?state=expired&code=unused", nil)
+	handler := &oauthHandler{provider: provider, client: oauthTestClient("https://accounts.example/token"), namespace: func(*http.Request) (string, error) { return "ada", nil }}
+	state, err := provider.states.seal("ada", "gmail", authorizationAttempt{
+		GrantKey: oauthTestKey("gmail", "https://accounts.example/token"), StartedByBrowser: true, Expires: time.Now().Add(-time.Second).Unix(),
+		Client: &OAuthClient{ClientID: "client", TokenURL: tokens.URL},
+	})
+	require.NoError(t, err)
+	request := httptest.NewRequest(http.MethodGet, "/gmail/callback?code=unused&state="+url.QueryEscape(state), nil)
 	request.SetPathValue("server", "gmail")
-	request.AddCookie(authorizationCookie("gmail", oauthTestConfig("").RedirectURL, "expired"))
+	request.AddCookie(authorizationCookie("gmail", oauthTestConfig("").RedirectURL, stateDigest(state)))
 	response := httptest.NewRecorder()
 	handler.callback(response, request)
 
 	// Rejection happens before contacting the token endpoint or creating a credential record.
 	require.Equal(t, http.StatusBadRequest, response.Code)
-	_, err := store.Load(t.Context(), "ada", oauthTestKey("gmail", "https://accounts.example/token"))
+	_, err = store.Load(t.Context(), "ada", oauthTestKey("gmail", "https://accounts.example/token"))
 	require.ErrorIs(t, err, ErrCredentialNotFound)
 }
 
@@ -201,7 +211,7 @@ func TestOAuthHandlerRejectsExpiredState(t *testing.T) {
 func TestCallToolDirectUsesCallNamespace(t *testing.T) {
 	var receivedNamespace string
 	client := newTestClient(t, "https://example.test/mcp", withCredentials(CredentialProviderFn(
-		func(ctx context.Context, namespace string, connector Connector, runContext map[string]any) (*Credential, error) {
+		func(ctx context.Context, namespace string, connector ServerConfig, runContext map[string]any) (*Credential, error) {
 			receivedNamespace = namespace
 			require.Equal(t, "spoofed", runContext["namespace"])
 			return nil, ErrCredentialNotFound
@@ -221,7 +231,7 @@ func TestListingAndInvalidationPassNamespaceToProvider(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			var receivedNamespace string
 			client := newTestClient(t, "https://example.test/mcp", withSchemaCache(newMemCache()), withCredentials(CredentialProviderFn(
-				func(_ context.Context, namespace string, _ Connector, rc map[string]any) (*Credential, error) {
+				func(_ context.Context, namespace string, _ ServerConfig, rc map[string]any) (*Credential, error) {
 					receivedNamespace = namespace
 					require.Equal(t, "spoofed", rc["namespace"])
 					return nil, ErrCredentialNotFound

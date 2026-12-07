@@ -35,3 +35,11 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, string, error) {
 
 	return fm, "", fmt.Errorf("frontmatter is missing its closing ---")
 }
+
+// Instructions returns a SKILL.md's instructions: the file without its
+// frontmatter, as read_skill shows them when no file is named. A host that
+// brings its own Store uses it to read skills as FSStore does.
+func Instructions(skillFile []byte) (string, error) {
+	_, body, err := parseSkillFrontmatter(skillFile)
+	return body, err
+}

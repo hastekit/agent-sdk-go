@@ -151,40 +151,6 @@ func (r *Registry) ReservedNames(ctx context.Context) ([]string, error) {
 	return slices.Compact(names), nil
 }
 
-// GlobalSkillNames lists the global skills users' uploads must not reuse: the
-// code agents' own, which they already hold, and every global in the
-// Builder's skill stores. No config is built to find them.
-func (r *Registry) GlobalSkillNames(ctx context.Context) ([]string, error) {
-	var names []string
-	for _, set := range r.static {
-		if set == nil {
-			continue
-		}
-		for _, name := range set.AgentNames() {
-			agent, ok := set.Agent(name)
-			if !ok {
-				continue
-			}
-			catalog, err := agent.ListSkills(ctx, "", nil, agents.SkillSelection{})
-			if err != nil {
-				return nil, err
-			}
-			for _, skill := range catalog {
-				if skill.Global {
-					names = append(names, skill.Name)
-				}
-			}
-		}
-	}
-	globals, err := r.builder.GlobalSkillNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	names = append(names, globals...)
-	sort.Strings(names)
-	return slices.Compact(names), nil
-}
-
 // Validate checks a namespace's config before it is stored: runnable with the
 // Builder's dependencies, not shadowed by a code agent or built-in, and not
 // handing off to a code agent.

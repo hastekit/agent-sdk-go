@@ -162,10 +162,14 @@ func ResolveTemplate(prompt string, deps *agents.Dependencies) (string, error) {
 }
 
 // ResolveSkills appends the catalogue of skills the agent was given: the
-// provider's hint, then each skill's name and description. Only that
-// much — the instructions themselves are what the reader tool is for, and
-// putting them here would cost context on every turn instead of the turns that
-// use them.
+// provider's hint, then each skill's name, description, and, when the
+// provider gives one, the location of its SKILL.md. Only that much — the
+// instructions themselves are what the reader tool is for, and putting them
+// here would cost context on every turn instead of the turns that use them.
+//
+// A location is where the agent's own tools, such as bash in a sandbox, can
+// open the skill's files without read_skill. A provider sets it only when
+// there is such a path; a skill without one is read through read_skill alone.
 func ResolveSkills(prompt string, deps *agents.Dependencies) (string, error) {
 	if len(deps.Skills) == 0 {
 		return prompt, nil
@@ -188,6 +192,9 @@ func ResolveSkills(prompt string, deps *agents.Dependencies) (string, error) {
 
 		p.WriteString(fmt.Sprintf("<name>%s</name>", skill.Name))
 		p.WriteString(fmt.Sprintf("<description>%s</description>", skill.Description))
+		if skill.FileLocation != "" {
+			p.WriteString(fmt.Sprintf("<location>%s</location>", skill.FileLocation))
+		}
 
 		p.WriteString("</skill>")
 	}

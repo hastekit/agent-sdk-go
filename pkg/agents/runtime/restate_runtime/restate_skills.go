@@ -7,23 +7,23 @@ import (
 	restate "github.com/restatedev/sdk-go"
 )
 
-// RestateSkillClient journals the agent's skill listing and reads in Restate
-// run steps, so store access stays inside the step and only results are journaled.
+// RestateSkillClient wraps the agent's SkillClient: listings run in a Restate
+// run step, and each call to one of the client's skill tools runs in one,
+// like any other tool, so store access stays inside the step and only results are journaled.
 type RestateSkillClient struct {
 	restateCtx  restate.WorkflowContext
 	client      agents.SkillClient
+	broker      agents.StreamBroker
 	middlewares []agents.ToolCallMiddleware
 }
 
 var _ agents.SkillClient = (*RestateSkillClient)(nil)
-var _ agents.SkillReadExecutor = (*RestateSkillClient)(nil)
+
+// GetSkillHint is the client's own hint.
+func (s *RestateSkillClient) GetSkillHint() string { return s.client.GetSkillHint() }
 
 func NewRestateSkillClient(restateCtx restate.WorkflowContext, client agents.SkillClient, broker agents.StreamBroker, middlewares ...agents.ToolCallMiddleware) *RestateSkillClient {
-	return &RestateSkillClient{
-		restateCtx:  restateCtx,
-		client:      client,
-		middlewares: append([]agents.ToolCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(broker)}}, middlewares...),
-	}
+	return &RestateSkillClient{restateCtx: restateCtx, client: client, broker: broker, middlewares: middlewares}
 }
 
 func (s *RestateSkillClient) ListSkills(_ context.Context, namespace string, rc map[string]any) ([]agents.Skill, error) {
@@ -32,16 +32,15 @@ func (s *RestateSkillClient) ListSkills(_ context.Context, namespace string, rc 
 	}, restate.WithName("ListSkills"))
 }
 
-func (s *RestateSkillClient) ReadSkill(_ context.Context, namespace string, rc map[string]any, name, file string) (string, error) {
-	return restate.Run(s.restateCtx, func(ctx restate.RunContext) (string, error) {
-		return s.client.ReadSkill(ctx, namespace, rc, name, file)
-	}, restate.WithName("ReadSkill"))
-}
-
-// ReadSkillCall runs tracing and middleware inside the step, so they fire once and never on replay.
-func (s *RestateSkillClient) ReadSkillCall(_ context.Context, namespace string, rc map[string]any, name, file string, call *agents.ToolCall) (string, error) {
-	return restate.Run(s.restateCtx, func(ctx restate.RunContext) (string, error) {
-		content, err := agents.ReadSkillWithMiddleware(ctx, s.client, namespace, rc, name, file, call, s.middlewares)
-		return content, cancellationError(err)
-	}, restate.WithName("ReadSkillCall"))
+// GetSkillTools wraps each of the client's skill tools so every call runs in
+// a step, with tracing and middleware, once and never on replay.
+func (s *RestateSkillClient) GetSkillTools(namespace string, rc map[string]any, skills []agents.Skill) []agents.Tool {
+	tools := s.client.GetSkillTools(namespace, rc, skills)
+	wrapped := make([]agents.Tool, len(tools))
+	for i, tool := range tools {
+		if tool != nil {
+			wrapped[i] = NewRestateTool(s.restateCtx, tool, s.broker, s.middlewares...)
+		}
+	}
+	return wrapped
 }

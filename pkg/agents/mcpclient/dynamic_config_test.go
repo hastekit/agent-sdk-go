@@ -34,13 +34,13 @@ func TestOAuthConfigEditsReplacePooledSessions(t *testing.T) {
 			defer endpoint.CloseClientConnections()
 
 			provider := authorizationProvider(t)
-			store := NewMemoryStore()
+			store := newTestStore(t)
 			config := catalogConfig("oauth-edit", endpoint.URL)
 			config.Authorization = oauthTestConfig("https://accounts.example/token")
 			config.DisableStandaloneSSE = true
 			saveGrant := func(token string) {
 				t.Helper()
-				key := OAuthCredentialKey(Connector{Name: config.Name, Authorization: config.Authorization})
+				key := OAuthCredentialKey(ServerConfig{Name: config.Name, Authorization: config.Authorization})
 				require.NoError(t, provider.store.Save(t.Context(), "alice", key, &oauth2.Token{AccessToken: token}))
 				require.NoError(t, store.Put(t.Context(), "", config))
 			}
@@ -94,7 +94,7 @@ func TestFilterEditsRevokePreviouslyListedTools(t *testing.T) {
 		{"exclude wins", ToolFilter{Include: []string{"write"}, Exclude: []string{"write"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			store := NewMemoryStore()
+			store := newTestStore(t)
 			config := catalogConfig("filter-edit", catalogServer(t, "executed-write"))
 			require.NoError(t, store.Put(t.Context(), "", config))
 			client := NewClient(store)

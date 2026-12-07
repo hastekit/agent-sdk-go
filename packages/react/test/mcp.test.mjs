@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { ChatController, createAGUITransport } from "../dist/index.js";
 import { transport } from "./helpers.mjs";
 
-// Management requests reuse chat credentials and encode server names.
-test("MCP transport lists, saves, removes and builds OAuth URLs", async () => {
+// Listing reuses chat credentials; OAuth URLs encode server names.
+test("MCP transport lists servers and builds OAuth URLs", async () => {
   const requests = [];
   const client = createAGUITransport({
     baseUrl: "https://app.example/api/agui",
@@ -31,22 +31,14 @@ test("MCP transport lists, saves, removes and builds OAuth URLs", async () => {
     listed.map((server) => server.name),
     ["docs", "mail"],
   );
-  await client.mcp.save("my mail", {
-    endpoint: "https://mail.example/mcp",
-    headers: { "X-Api-Key": "secret" },
-  });
-  await client.mcp.remove("my mail");
-  assert.deepEqual(requests.slice(1), [
-    [
-      "PUT",
-      "https://app.example/api/agui/mcp/my%20mail",
-      JSON.stringify({
-        endpoint: "https://mail.example/mcp",
-        headers: { "X-Api-Key": "secret" },
-      }),
-    ],
-    ["DELETE", "https://app.example/api/agui/mcp/my%20mail", null],
+  assert.deepEqual(requests, [
+    ["GET", "https://app.example/api/agui/mcp", null],
   ]);
+  assert.equal(client.mcp.save, undefined, "the app manages its servers");
+  assert.equal(
+    client.mcp.connectUrl("my mail"),
+    "https://app.example/api/agui/mcp/my%20mail/connect",
+  );
   assert.equal(
     client.mcp.connectUrl("mail"),
     "https://app.example/api/agui/mcp/mail/connect",
@@ -63,37 +55,32 @@ test("MCP transport lists, saves, removes and builds OAuth URLs", async () => {
   assert.deepEqual(await withoutStore.mcp.list(), []);
 });
 
-// Globals stay on, user choices reach the run, and management refreshes the list.
-test("MCP choices respect global servers and serialize per run", async () => {
+// Always-on servers stay on, and the user's choices reach the run.
+test("MCP choices respect always-on servers and serialize per run", async () => {
   let input;
   let servers = [
-    { name: "docs", namespace: "", readOnly: true, oauth: false },
+    { name: "docs", readOnly: true, alwaysOn: true, oauth: false },
     {
       name: "mail",
       namespace: "alice",
       readOnly: false,
+      alwaysOn: false,
       oauth: true,
       connected: false,
     },
-    { name: "notes", namespace: "alice", readOnly: false, oauth: false },
+    {
+      name: "notes",
+      readOnly: true,
+      alwaysOn: false,
+      oauth: false,
+    },
   ];
-  const saved = [];
   const controller = new ChatController({
     agent: "a",
     createId: () => "id",
     transport: transport({
       mcp: {
         list: async () => servers,
-        save: async (name, config) => {
-          saved.push([name, config]);
-          servers = [
-            ...servers,
-            { name, namespace: "alice", readOnly: false, oauth: false },
-          ];
-        },
-        remove: async (name) => {
-          servers = servers.filter((server) => server.name !== name);
-        },
         connectUrl: (name) => `/mcp/${name}/connect`,
         callbackUrl: (name) => `https://app.example/mcp/${name}/callback`,
       },
@@ -104,7 +91,10 @@ test("MCP choices respect global servers and serialize per run", async () => {
     }),
   });
   await controller.refreshMCPServers();
-  assert.throws(() => controller.setMCPServerEnabled("docs", false), /global/);
+  assert.throws(
+    () => controller.setMCPServerEnabled("docs", false),
+    /always on/,
+  );
   controller.setMCPServerEnabled("notes", false);
   controller.setMCPServerEnabled("mail", false);
   controller.setMCPServerEnabled("mail", true);
@@ -120,19 +110,9 @@ test("MCP choices respect global servers and serialize per run", async () => {
     "https://app.example/mcp/mail/callback",
   );
 
-  // Saving and removing reload the list; a removed server drops its stale choice.
-  await controller.saveMCPServer("search", {
-    endpoint: "https://search.example/mcp",
-  });
-  assert.deepEqual(saved, [
-    ["search", { endpoint: "https://search.example/mcp" }],
-  ]);
-  assert.ok(
-    controller
-      .getSnapshot()
-      .mcpServers.some((server) => server.name === "search"),
-  );
-  await controller.removeMCPServer("notes");
+  // Refreshing drops the choice for a server the app no longer has.
+  servers = servers.filter((server) => server.name !== "notes");
+  await controller.refreshMCPServers();
   assert.deepEqual(controller.getSnapshot().mcpSelection, { disable: [] });
   controller.setMCPServerEnabled("mail", false);
   controller.resetMCPServers();
@@ -140,15 +120,12 @@ test("MCP choices respect global servers and serialize per run", async () => {
     controller.getSnapshot().mcpServers.every((server) => server.enabled),
   );
 
-  // Custom transports may omit MCP management entirely.
+  // Custom transports may omit MCP entirely.
   const unsupported = new ChatController({
     agent: "a",
     transport: transport(),
   });
   await unsupported.refreshMCPServers();
   assert.deepEqual(unsupported.getSnapshot().mcpServers, []);
-  await assert.rejects(
-    unsupported.saveMCPServer("x", { endpoint: "https://x.example" }),
-    /not supported/,
-  );
+  assert.equal(unsupported.saveMCPServer, undefined);
 });

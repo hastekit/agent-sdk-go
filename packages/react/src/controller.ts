@@ -6,7 +6,6 @@ import type {
   ChatSnapshot,
   ClientTool,
   ContentPart,
-  MCPServerConfig,
   Message,
   ResumeEntry,
   RunInput,
@@ -186,27 +185,34 @@ export class ChatController {
     }
   };
 
-  // Refresh the catalog independently of chat errors and discard stale responses.
+  // Refresh the agent's skills independently of chat errors and discard stale responses.
   refreshSkills = async (): Promise<void> => {
     this.skillsAbort?.abort();
     const abort = new AbortController();
     this.skillsAbort = abort;
     this.update({ loadingSkills: true, skillsError: null });
     try {
-      const catalog =
-        (await this.options.transport.listSkills?.(abort.signal)) ?? [];
+      const listed =
+        (await this.options.transport.listSkills?.(
+          this.options.agent,
+          abort.signal,
+        )) ?? [];
       if (abort.signal.aborted) return;
 
-      // Retain choices only for skills that still exist.
-      const available = new Set(catalog.map((skill) => skill.name));
+      // Only optional skills can be turned off; drop choices for the rest.
+      const optional = new Set(
+        listed.filter((skill) => !skill.alwaysOn).map((skill) => skill.name),
+      );
       const skillSelection = {
         disable: this.snapshot.skillSelection.disable.filter((name) =>
-          available.has(name),
+          optional.has(name),
         ),
       };
-      const skills = catalog.map((skill) => ({
+      const skills = listed.map((skill) => ({
         ...skill,
-        enabled: !skillSelection.disable.includes(skill.name),
+        enabled:
+          !optional.has(skill.name) ||
+          !skillSelection.disable.includes(skill.name),
       }));
       this.update({ skills, skillSelection });
     } catch (error) {
@@ -219,11 +225,12 @@ export class ChatController {
     }
   };
 
-  // Apply composer choices to subsequent runs. Agents' global skills are not
-  // listed here and are always on.
+  // Apply composer choices to subsequent runs; always-on skills cannot be turned off.
   setSkillEnabled = (name: string, enabled: boolean): void => {
     const skill = this.snapshot.skills.find((item) => item.name === name);
     if (!skill) throw new Error(`Unknown skill: ${name}`);
+    if (skill.alwaysOn && !enabled)
+      throw new Error(`Skill is always on: ${name}`);
 
     // Every skill starts enabled, so the selection only records disabled ones.
     const disable = this.snapshot.skillSelection.disable.filter(
@@ -260,10 +267,11 @@ export class ChatController {
         (await this.options.transport.mcp?.list(abort.signal)) ?? [];
       if (abort.signal.aborted) return;
 
-      // Only the user's own servers can be turned off; drop choices for the rest.
+      // Only servers that are not always on can be turned off; drop choices
+      // for the rest.
       const optional = new Set(
         listed
-          .filter((server) => !!server.namespace)
+          .filter((server) => !server.alwaysOn)
           .map((server) => server.name),
       );
       const mcpSelection = {
@@ -288,12 +296,12 @@ export class ChatController {
     }
   };
 
-  // Apply composer choices to subsequent runs; global servers cannot be turned off.
+  // Apply composer choices to subsequent runs; always-on servers cannot be turned off.
   setMCPServerEnabled = (name: string, enabled: boolean): void => {
     const server = this.snapshot.mcpServers.find((item) => item.name === name);
     if (!server) throw new Error(`Unknown MCP server: ${name}`);
-    if (!server.namespace && !enabled)
-      throw new Error(`MCP server is global and always enabled: ${name}`);
+    if (server.alwaysOn && !enabled)
+      throw new Error(`MCP server is always on: ${name}`);
     const disable = this.snapshot.mcpSelection.disable.filter(
       (item) => item !== name,
     );
@@ -315,25 +323,6 @@ export class ChatController {
         enabled: true,
       })),
     });
-  };
-
-  // Add or replace one of the user's servers, then reload the list.
-  saveMCPServer = async (
-    name: string,
-    config: MCPServerConfig,
-  ): Promise<void> => {
-    if (!this.options.transport.mcp)
-      throw new Error("MCP server management is not supported");
-    await this.options.transport.mcp.save(name, config);
-    await this.refreshMCPServers();
-  };
-
-  // Remove one of the user's servers and its OAuth grant, then reload the list.
-  removeMCPServer = async (name: string): Promise<void> => {
-    if (!this.options.transport.mcp)
-      throw new Error("MCP server management is not supported");
-    await this.options.transport.mcp.remove(name);
-    await this.refreshMCPServers();
   };
 
   // URLs for OAuth servers: open connectUrl in a new tab; register callbackUrl with the provider.

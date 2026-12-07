@@ -39,8 +39,8 @@ type AgentConfig struct {
 	Parameters    responses.Parameters
 	StickyHandoff bool
 
-	// SkillClient lists the agent's global skills plus the namespace's own, and
-	// serves enabled ones through read_skill. See skills.NewClient.
+	// SkillClient lists the agent's skills and serves enabled ones through
+	// read_skill: NewSkillClient over a store such as NewDirSkillStore's.
 	SkillClient agents.SkillClient
 
 	// ClientTools configures tools the client runs itself (AG-UI frontend

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"sync"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
@@ -104,21 +103,14 @@ type Dependencies struct {
 	// Models allowlists the model ids configs may name.
 	Models ModelResolver
 
-	// BuiltInSkillStore and UserSkillStore are the unfiltered stores configs pick
-	// skills from: the developer's, and each namespace's own, as a
-	// skills.Client takes them. Each agent sees only its picks, through
-	// skills.Filter.
-	BuiltInSkillStore skills.Store
-	UserSkillStore    skills.Store
+	// Skills is the whole catalog configs pick skills from, such as a
+	// skills.FSStore. Each agent sees only its picks, always on.
+	Skills skills.Store
 
-	// BuiltInMCPStore and UserMCPStore are the unfiltered stores configs pick
-	// MCP servers from, as an mcpclient.Client takes them. Each agent sees only its picks,
-	// through mcpclient.Filter. MCPCredentials and MCPSchemaCache are shared by
-	// every agent's client.
-	BuiltInMCPStore mcpclient.Store
-	UserMCPStore    mcpclient.Store
-	MCPCredentials  mcpclient.CredentialProvider
-	MCPSchemaCache  mcpclient.SchemaCache
+	// MCP is the whole catalog configs pick MCP servers from: global ones and
+	// each namespace's own. Each agent sees only its picks, through
+	// mcpclient.Client.Only, sharing the client's credentials and caches.
+	MCP *mcpclient.Client
 
 	// Tools is the catalog configs pick tools from, by key. A catalog tool is
 	// shared by every agent that names it, so it must be safe for concurrent
@@ -425,51 +417,55 @@ func (b *Builder) Prompt(instruction string) agents.SystemPromptProvider {
 	return prompts.New(instruction, options...)
 }
 
-// SkillClient reads a config's skills: the named ones and no others, from the
-// Builder's built-in and user stores alike, every one the agent's own and
-// always on. A run cannot turn a pick off; to give the agent another skill,
-// edit its config. It returns nil when the config picks none or there are no
-// skill stores.
+// SkillClient reaches a config's skills: the named ones and no others, every
+// one always on. A run cannot turn a pick off; to give the agent another
+// skill, edit its config. It returns nil when the config picks none or there
+// is no skill catalog.
 func (b *Builder) SkillClient(names []string) agents.SkillClient {
-	if len(names) == 0 || (b.deps.BuiltInSkillStore == nil && b.deps.UserSkillStore == nil) {
+	if len(names) == 0 || b.deps.Skills == nil {
 		return nil
 	}
-	return alwaysOnSkills{client: skills.NewClient(
-		skills.Filter(b.deps.BuiltInSkillStore, names),
-		skills.WithUserStore(skills.Filter(b.deps.UserSkillStore, names)),
-	)}
+	return skills.NewClient(pickedSkills{store: b.deps.Skills, names: names})
 }
 
-// alwaysOnSkills lists every skill as global: each is one of the config's
-// picks, which no run turns off.
-type alwaysOnSkills struct{ client *skills.Client }
+// pickedSkills lists a config's picks from the catalog, each always on, and
+// reads nothing else.
+type pickedSkills struct {
+	store skills.Store
+	names []string
+}
 
-func (s alwaysOnSkills) ListSkills(ctx context.Context, namespace string, runContext map[string]any) ([]agents.Skill, error) {
-	listed, err := s.client.ListSkills(ctx, namespace, runContext)
-	for i := range listed {
-		listed[i].Global = true
+func (s pickedSkills) ListSkills(ctx context.Context, namespace string, runContext map[string]any) ([]agents.Skill, error) {
+	listed, err := s.store.ListSkills(ctx, namespace, runContext)
+	if err != nil {
+		return nil, err
 	}
-	return listed, err
+	picked := make([]agents.Skill, 0, len(s.names))
+	for _, skill := range listed {
+		if slices.Contains(s.names, skill.Name) {
+			skill.AlwaysOn = true
+			picked = append(picked, skill)
+		}
+	}
+	return picked, nil
 }
 
-func (s alwaysOnSkills) ReadSkill(ctx context.Context, namespace string, runContext map[string]any, name, file string) (string, error) {
-	return s.client.ReadSkill(ctx, namespace, runContext, name, file)
+func (s pickedSkills) ReadSkill(ctx context.Context, namespace string, runContext map[string]any, name, file string) (string, error) {
+	if !slices.Contains(s.names, name) {
+		return "", fmt.Errorf("skill %q is not one of the agent's", name)
+	}
+	return s.store.ReadSkill(ctx, namespace, runContext, name, file)
 }
 
-// MCPClient reaches a config's connectors: the picked ones and no others, from
-// the Builder's built-in and user stores alike, each narrowed to its picked
-// tools and always on. It returns nil when the config picks none or there are
-// no MCP stores.
+// MCPClient reaches a config's connectors: the picked ones and no others,
+// global or the namespace's alike, each narrowed to its picked tools and
+// always on. It returns nil when the config picks none or there is no MCP
+// catalog.
 func (b *Builder) MCPClient(picks map[string]mcpclient.ToolFilter) agents.MCPClient {
-	if len(picks) == 0 || (b.deps.BuiltInMCPStore == nil && b.deps.UserMCPStore == nil) {
+	if len(picks) == 0 || b.deps.MCP == nil {
 		return nil
 	}
-	return alwaysOnConnectors{client: mcpclient.NewClient(
-		mcpclient.Filter(b.deps.BuiltInMCPStore, picks),
-		mcpclient.WithUserStore(mcpclient.Filter(b.deps.UserMCPStore, picks)),
-		mcpclient.WithCredentials(b.deps.MCPCredentials),
-		mcpclient.WithSchemaCache(b.deps.MCPSchemaCache),
-	)}
+	return alwaysOnConnectors{client: b.deps.MCP.Only(picks)}
 }
 
 // alwaysOnConnectors keeps every server on whatever a run selects, since each
@@ -496,21 +492,3 @@ func (c alwaysOnConnectors) ListServers(ctx context.Context, namespace string, r
 }
 
 var _ mcpclient.ServerLister = alwaysOnConnectors{}
-
-// GlobalSkillNames lists the skills of the Builder's built-in store, which
-// users' uploads must not reuse. It reads the store, never building an agent.
-func (b *Builder) GlobalSkillNames(ctx context.Context) ([]string, error) {
-	if b.deps.BuiltInSkillStore == nil {
-		return nil, nil
-	}
-	catalog, err := skills.NewClient(b.deps.BuiltInSkillStore).ListSkills(ctx, "", nil)
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(catalog))
-	for _, skill := range catalog {
-		names = append(names, skill.Name)
-	}
-	sort.Strings(names)
-	return names, nil
-}

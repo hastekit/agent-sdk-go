@@ -1,0 +1,31 @@
+package skills
+
+import (
+	"embed"
+	"io/fs"
+	"testing"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/stretchr/testify/require"
+)
+
+//go:embed testdata/embedded
+var embedded embed.FS
+
+func TestStoreReadsEmbedFS(t *testing.T) {
+	files, err := fs.Sub(embedded, "testdata/embedded")
+	require.NoError(t, err)
+	store, err := NewFSStore(files, WithMountPath("/skills"))
+	require.NoError(t, err)
+	listed, err := store.ListSkills(t.Context(), "tenant", nil)
+	require.NoError(t, err)
+	require.Equal(t, []agents.Skill{{Name: "greet", Description: "Greet the user.", FileLocation: "/skills/greet/SKILL.md"}}, listed)
+	instructions, err := store.ReadSkill(t.Context(), "", nil, "greet", "")
+	require.NoError(t, err)
+	require.Equal(t, "Say hello.\n", instructions)
+	ref, err := store.ReadSkill(t.Context(), "", nil, "greet", "refs/french.md")
+	require.NoError(t, err)
+	require.Equal(t, "Hello in French: bonjour.\n", ref)
+	_, err = store.ReadSkill(t.Context(), "", nil, "greet", "refs")
+	require.ErrorIs(t, err, ErrFileNotFound)
+}

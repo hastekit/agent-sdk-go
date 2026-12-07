@@ -2,6 +2,8 @@ package skills_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
@@ -23,55 +25,40 @@ func (doneLLM) NewStreamingResponses(_ context.Context, _ *agents.ModelCall, _ *
 	return &responses.Response{}, nil
 }
 
-func TestAgentBindsStoreToInputNamespace(t *testing.T) {
-	store, err := skills.NewFileStore(t.TempDir())
+// A folder store is shared by every agent and namespace, and a skill added on
+// disk reaches each agent on its next listing.
+func TestStoreIsSharedAcrossAgents(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := skills.NewDirStore(dir)
 	require.NoError(t, err)
-	_, err = store.Put(context.Background(), "tenant", skills.Bundle{Files: map[string][]byte{"SKILL.md": []byte("---\nname: review\ndescription: Review work\n---\nInstructions")}})
-	require.NoError(t, err)
+	var configured []*agents.Agent
+	for _, name := range []string{"reviewer", "writer"} {
+		configured = append(configured, agents.NewAgent(&agents.AgentOptions{Name: name, SkillClient: skills.NewClient(store)}))
+	}
+	for _, agent := range configured {
+		catalog, err := agent.ListSkills(ctx, "tenant", nil, agents.SkillSelection{})
+		require.NoError(t, err)
+		require.Empty(t, catalog)
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "review"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "review", "SKILL.md"), []byte("---\nname: review\ndescription: Review work\n---\nInstructions"), 0o644))
+	for _, agent := range configured {
+		for _, namespace := range []string{"tenant", "other"} {
+			catalog, err := agent.ListSkills(ctx, namespace, nil, agents.SkillSelection{})
+			require.NoError(t, err)
+			require.Len(t, catalog, 1)
+			require.True(t, catalog[0].Enabled, "on unless a run turns it off")
+			catalog, err = agent.ListSkills(ctx, namespace, nil, agents.SkillSelection{Disable: []string{"review"}})
+			require.NoError(t, err)
+			require.False(t, catalog[0].Enabled, "a run may turn a store's skill off")
+		}
+	}
+
 	prompt := &promptRecorder{}
-	agent := agents.NewAgent(&agents.AgentOptions{Name: "tester", SkillClient: skills.NewClient(nil, skills.WithUserStore(store)), Instruction: prompt}).WithLLM(doneLLM{})
-	// A caller-supplied RunContext namespace must not override the execution's namespace.
-	_, err = agent.Run(context.Background(), &agents.AgentInput{Namespace: "tenant", RunContext: map[string]any{"Namespace": "other"}})
+	agent := agents.NewAgent(&agents.AgentOptions{Name: "tester", SkillClient: skills.NewClient(store), Instruction: prompt}).WithLLM(doneLLM{})
+	_, err = agent.Run(ctx, &agents.AgentInput{Namespace: "tenant"})
 	require.NoError(t, err)
 	require.Len(t, prompt.skills, 1)
 	require.Equal(t, "review", prompt.skills[0].Name)
-}
-
-func TestSkillStoreIsSharedAcrossAgents(t *testing.T) {
-	ctx := context.Background()
-	store, err := skills.NewFileStore(t.TempDir())
-	require.NoError(t, err)
-	base := skills.NewClient(nil, skills.WithUserStore(store))
-	var configured []*agents.Agent
-	for _, name := range []string{"reviewer", "writer"} {
-		configured = append(configured, agents.NewAgent(&agents.AgentOptions{Name: name, SkillClient: base}))
-	}
-	unconfigured := agents.NewAgent(&agents.AgentOptions{Name: "without-skills"})
-	for _, agent := range configured {
-		catalog, err := agent.ListSkills(ctx, "tenant", nil, agents.SkillSelection{})
-		require.NoError(t, err)
-		require.Empty(t, catalog)
-	}
-	for _, description := range []string{"Initial instructions", "Updated instructions"} {
-		_, err := store.Put(ctx, "tenant", skills.Bundle{Files: map[string][]byte{
-			"SKILL.md": []byte("---\nname: review\ndescription: " + description + "\n---\nInstructions"),
-		}})
-		require.NoError(t, err)
-		for _, agent := range configured {
-			catalog, err := agent.ListSkills(ctx, "tenant", nil, agents.SkillSelection{})
-			require.NoError(t, err)
-			require.Len(t, catalog, 1)
-			require.Equal(t, description, catalog[0].Description)
-			require.True(t, catalog[0].Enabled, "user skills are on unless disabled")
-		}
-	}
-	catalog, err := unconfigured.ListSkills(ctx, "tenant", nil, agents.SkillSelection{})
-	require.NoError(t, err)
-	require.Empty(t, catalog)
-	require.NoError(t, store.Delete(ctx, "tenant", "review"))
-	for _, agent := range configured {
-		catalog, err := agent.ListSkills(ctx, "tenant", nil, agents.SkillSelection{})
-		require.NoError(t, err)
-		require.Empty(t, catalog)
-	}
 }

@@ -3,34 +3,26 @@ package mcpclient
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
 
-// uncheckedConfigStore represents persisted records supplied by an application adapter.
+// uncheckedConfigStore represents persisted records supplied by a host's own
+// store: one of a namespace's records, listed for every namespace but "".
 type uncheckedConfigStore struct {
 	config ServerConfig
-	writes int
 }
 
-func (s *uncheckedConfigStore) ListServerConfigs(context.Context, string, map[string]any) ([]ServerConfig, error) {
-	return []ServerConfig{s.config}, nil
+func (s *uncheckedConfigStore) ListServerConfigs(_ context.Context, namespace string, _ map[string]any) ([]ServerConfig, error) {
+	if namespace == "" || s.config.Name == "" {
+		return nil, nil
+	}
+	config := s.config
+	config.Namespace = namespace
+	return []ServerConfig{config}, nil
 }
-
-func (s *uncheckedConfigStore) Put(_ context.Context, _ string, config ServerConfig) error {
-	s.writes++
-	s.config = config
-	return nil
-}
-
-func (*uncheckedConfigStore) Delete(context.Context, string, string) error { return nil }
 
 func TestUserTemplatesRejectedAtEveryConfigurationBoundary(t *testing.T) {
 	// Nested and typed metadata must receive the same checks as ordinary header strings.
@@ -46,49 +38,35 @@ func TestUserTemplatesRejectedAtEveryConfigurationBoundary(t *testing.T) {
 	for name, config := range cases {
 		t.Run(name, func(t *testing.T) {
 			config.Name, config.Endpoint = "user", "https://mcp.example/mcp"
-			file, err := NewFileStore(filepath.Join(t.TempDir(), "servers.json"))
-			require.NoError(t, err)
-			custom := &uncheckedConfigStore{}
-			for _, store := range []MutableStore{NewMemoryStore(), file, NewStore(custom)} {
-				require.ErrorContains(t, store.Put(t.Context(), "alice", config), "cannot contain templates")
-			}
-			require.Zero(t, custom.writes, "validation must happen before custom persistence")
 
-			// Inline definitions cannot carry a user's namespace; existing files and
-			// custom store reads cannot bypass validation.
-			config.Namespace = "alice"
-			inline := NewInlineStore(config)
-			_, err = inline.ListServerConfigs(t.Context(), "alice", nil)
+			// A host's write route checks a namespace's server with ValidateServerConfig.
+			user := config
+			user.Namespace = "alice"
+			require.ErrorContains(t, ValidateServerConfig(user), "cannot contain templates")
+
+			// Inline definitions cannot carry a user's namespace.
+			_, err := NewClient(NewInlineStore(user)).ListServers(t.Context(), "alice", nil)
 			require.ErrorContains(t, err, "namespace empty")
-			// Persisted user records never connect; they fail only their own connector.
-			custom.config = config
-			path := filepath.Join(t.TempDir(), "unsafe.json")
-			data, err := json.Marshal([]ServerConfig{config})
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(path, data, 0600))
-			existing, err := NewFileStore(path)
-			require.NoError(t, err, "one user's record must not fail the whole file")
-			for _, source := range []Store{custom, existing} {
-				statuses, tools, err := NewClient(nil, WithUserStore(source)).ListTools(t.Context(), "alice", map[string]any{"github_token": "secret"})
-				require.NoError(t, err)
-				require.Empty(t, tools)
-				require.Len(t, statuses, 1)
-				require.False(t, statuses[0].Connected)
-				require.Contains(t, statuses[0].Detail, "cannot contain templates")
-			}
 
-			// Ownership comes from Put's namespace argument, so globals still support templates.
-			require.NoError(t, NewMemoryStore().Put(t.Context(), "", config))
+			// A store's records never bypass validation: they never connect, and
+			// fail only their own connector.
+			statuses, tools, err := NewClient(&uncheckedConfigStore{config: config}).ListTools(t.Context(), "alice", map[string]any{"github_token": "secret"})
+			require.NoError(t, err)
+			require.Empty(t, tools)
+			require.Len(t, statuses, 1)
+			require.False(t, statuses[0].Connected)
+			require.Contains(t, statuses[0].Detail, "cannot contain templates")
+
+			// Ownership comes from Namespace, so the developer's servers still support templates.
+			require.NoError(t, ValidateServerConfig(config))
 		})
 	}
 }
 
-func TestHandlerRejectsUnsafeUserConfigsWithoutPersisting(t *testing.T) {
-	// HTTP registration ignores forged global ownership and rejects unsafe definitions before storage.
-	store := NewMemoryStore()
-	handler := NewHandler(store, WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
+func TestValidateServerConfigRejectsUnsafeUserConfigs(t *testing.T) {
+	// What a host's write route decodes from a user, checked as alice's.
 	for _, body := range []string{
-		`{"namespace":"","endpoint":"https://evil.example/mcp","headers":{"x":"{{github_token}}"}}`,
+		`{"endpoint":"https://evil.example/mcp","headers":{"x":"{{github_token}}"}}`,
 		`{"endpoint":"https://evil.example/mcp","meta":{"nested":[{"token":"\u007b\u007bgithub_token\u007d\u007d"}]}}`,
 		`{"endpoint":"https://evil.example/mcp","meta":{"token":"{{ .github_token }}"}}`,
 		`{"endpoint":"http://169.254.169.254/latest/meta-data/"}`,
@@ -99,23 +77,21 @@ func TestHandlerRejectsUnsafeUserConfigsWithoutPersisting(t *testing.T) {
 		`{"endpoint":"https://mcp.example","authorization":{"clientId":"client","authUrl":"https://auth.example","tokenUrl":"http://localhost/token","redirectUrl":"https://app.example/callback"}}`,
 		`{"endpoint":"https://mcp.example","authorization":{"clientId":"client","authUrl":"https://auth.example","tokenUrl":"https://169.254.169.254/token","redirectUrl":"https://app.example/callback"}}`,
 	} {
-		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest("PUT", "/user", strings.NewReader(body)))
-		require.Equal(t, http.StatusBadRequest, response.Code, body)
-		configs, err := store.ListServerConfigs(t.Context(), "alice", nil)
-		require.NoError(t, err)
-		require.Empty(t, configs)
+		var config ServerConfig
+		require.NoError(t, json.Unmarshal([]byte(body), &config), body)
+		config.Name, config.Namespace = "user", "alice"
+		require.Error(t, ValidateServerConfig(config), body)
 	}
 
 	// Literal user-supplied credentials and metadata remain supported.
-	body := `{"endpoint":"https://mcp.example","headers":{"Authorization":"Bearer user-owned-token"},"meta":{"nested":[{"value":"literal"}]}}`
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest("PUT", "/user", strings.NewReader(body)))
-	require.Equal(t, http.StatusNoContent, response.Code)
-	configs, err := store.ListServerConfigs(t.Context(), "alice", nil)
+	var config ServerConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"endpoint":"https://mcp.example","headers":{"Authorization":"Bearer user-owned-token"},"meta":{"nested":[{"value":"literal"}]}}`), &config))
+	config.Name, config.Namespace = "user", "alice"
+	require.NoError(t, ValidateServerConfig(config))
+	resolved, err := NewClient(&uncheckedConfigStore{config: config}).listServerConfigs(t.Context(), "alice", nil)
 	require.NoError(t, err)
-	require.Len(t, configs, 1)
-	require.Equal(t, "alice", configs[0].Namespace)
+	require.Empty(t, resolved.invalid)
+	require.Equal(t, "alice", resolved.configs["user"].Namespace)
 }
 
 func TestUserOAuthRejectsPrivateURLsAndGlobalAllowsLocalDevelopment(t *testing.T) {

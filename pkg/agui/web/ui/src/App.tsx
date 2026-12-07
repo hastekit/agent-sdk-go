@@ -2,13 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
 import type { InputContent } from "@ag-ui/core";
 import { HastekitAgent } from "@hastekit/copilotkit";
-import { fetchMCPServers, fetchSkillCatalog, isGlobalMCPServer, type MCPServerInfo } from "./api";
+import { fetchMCPServers, isAlwaysOnMCPServer, type MCPServerInfo } from "./api";
 import { AttachmentMessageView } from "./attachment-message";
 import { ComposerMCPContext, ComposerSkillsContext } from "./composer-menu";
 import { AgentLibrary } from "./agent-library";
 import { MCPLibrary } from "./mcp-library";
 import { RoutineLibrary } from "./routine-library";
-import { SkillLibrary } from "./skill-library";
 import { AGENT_PARAM, paramFromURL } from "./url-params";
 import { AgentMenu } from "./components/AgentMenu";
 import { ClientTools } from "./components/ClientTools";
@@ -38,7 +37,7 @@ import { useThreadList } from "./hooks/useThreadList";
 // answering them fires a fresh run with the spec's resume entries.
 
 // The user's own MCP servers can be turned off; the developer's global ones cannot.
-const isUserMCPServer = (server: MCPServerInfo) => !isGlobalMCPServer(server);
+const isOptionalMCPServer = (server: MCPServerInfo) => !isAlwaysOnMCPServer(server);
 
 export default function App() {
   const [error, setError] = useState<string | null>(null);
@@ -76,13 +75,13 @@ export default function App() {
     });
   }, [agentName, active.threadId, active.initialMessages, server.fullHistory]);
 
-  // The user's own skills and MCP servers are shared by every agent: loaded
-  // once, remembered once per browser, and sent with every run and resume.
-  const skills = useCatalogChoices({ enabled: server.skillStoreEnabled, storageKey: "hastekit-skills", load: fetchSkillCatalog });
-  // The agent's own skills: always on, shown beside the user's for reference.
-  const { builtIn: builtInSkills, optional: optionalSkills } = useAgentSkills(agentName);
+  // The agent's skills: its optional ones can be turned off, remembered once
+  // per browser and sent with every run and resume.
+  const skills = useAgentSkills(agentName);
+  // The user's own MCP servers are shared by every agent: loaded once,
+  // remembered once per browser, and sent with every run and resume.
   const agentServers = useAgentServers(agentName);
-  const mcp = useCatalogChoices({ enabled: server.mcpStoreEnabled, storageKey: "hastekit-mcp", load: fetchMCPServers, optional: isUserMCPServer });
+  const mcp = useCatalogChoices({ enabled: server.mcpStoreEnabled, storageKey: "hastekit-mcp", load: fetchMCPServers, optional: isOptionalMCPServer });
   useEffect(() => {
     if (agent) agent.skillSelection = { disable: skills.disabled };
   }, [agent, skills.disabled]);
@@ -150,7 +149,6 @@ export default function App() {
   );
 
   const [routinesOpen, setRoutinesOpen] = useState(false);
-  const [libraryOpen, setLibraryOpen] = useState(false);
   const [mcpLibraryOpen, setMCPLibraryOpen] = useState(false);
 
   return (
@@ -164,7 +162,6 @@ export default function App() {
       data-copilotkit
     >
       {routinesOpen && <RoutineLibrary initialAgent={agentName} onChanged={routineList.reload} onClose={() => setRoutinesOpen(false)} />}
-      {libraryOpen && <SkillLibrary builtIn={builtInSkills} onClose={() => setLibraryOpen(false)} onSaved={skills.reload} />}
       {mcpLibraryOpen && <MCPLibrary onClose={() => setMCPLibraryOpen(false)} onChanged={mcp.reload} />}
       {agentsOpen && <AgentLibrary current={agentName} onClose={() => setAgentsOpen(false)} onChanged={refreshAgents} onChat={chatWith} />}
       <Sidebar
@@ -180,8 +177,6 @@ export default function App() {
         routinesLoading={routineList.loading}
         routineError={routineList.error}
         onManageRoutines={server.routinesEnabled ? () => setRoutinesOpen(true) : undefined}
-        onManageSkills={server.skillStoreEnabled ? () => setLibraryOpen(true) : undefined}
-        onManageMCP={server.mcpStoreEnabled ? () => setMCPLibraryOpen(true) : undefined}
         onManageAgents={manageAgents}
         onRetry={threadList.refresh}
         listingSupported={threadList.supported}
@@ -227,7 +222,7 @@ export default function App() {
                 </button>
               </div>
             )}
-            <ComposerSkillsContext.Provider value={{ builtIn: builtInSkills, optional: optionalSkills, skills: skills.items, choices: skills.choices, error: skills.error, toggle: skills.toggle, canManage: server.skillStoreEnabled, onManage: () => setLibraryOpen(true) }}>
+            <ComposerSkillsContext.Provider value={{ alwaysOn: skills.alwaysOn, optional: skills.optional, choices: skills.choices, error: skills.error, toggle: skills.toggle }}>
             <ComposerMCPContext.Provider value={{ servers: mcp.items, agentServers, choices: mcp.choices, error: mcp.error, toggle: mcp.toggle, canManage: server.mcpStoreEnabled, onManage: () => setMCPLibraryOpen(true) }}>
             <TrayContext.Provider value={activity.tray}>
               <HistoryPager key={`${agentName}:${active.threadId}`} agent={agent} initialCursor={active.nextCursor ?? ""}>

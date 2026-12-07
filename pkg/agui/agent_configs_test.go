@@ -1,7 +1,6 @@
 package agui
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -64,11 +63,8 @@ func TestAgentConfigsAreCreatedAndRunPerNamespace(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, nil, testutil.FixtureSteps()...)
 	static := registry{"static-helper": agents.NewAgent(&agents.AgentOptions{Name: "static-helper"})}
 	reg := configRegistry(t, f.Builder, nil, f.Store, staticAgents(static))
-	userSkills, err := skills.NewFileStore(t.TempDir())
-	require.NoError(t, err)
 	server := httptest.NewServer(NewHandler(reg,
 		WithAgentConfigs(),
-		WithSkillStore(userSkills),
 		WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }),
 	))
 	defer server.Close()
@@ -96,14 +92,8 @@ func TestAgentConfigsAreCreatedAndRunPerNamespace(t *testing.T) {
 	assert.Contains(t, body, "RUN_FINISHED")
 	seen := f.Provider.Seen()
 	require.Len(t, seen, 4)
-	assert.Equal(t, []string{testutil.FixturePickedMCP, testutil.FixturePickedTool, agents.ReadSkillToolName}, seen[0].Tools)
+	assert.Equal(t, []string{testutil.FixturePickedMCP, testutil.FixturePickedTool, skills.ReadSkillToolName}, seen[0].Tools)
 	assert.Zero(t, f.Calls.Of(testutil.FixtureOtherTool))
-
-	// The builder's global skills are reserved without building any agent.
-	upload := `{"files":{"SKILL.md":"` + base64.StdEncoding.EncodeToString(
-		[]byte("---\nname: "+testutil.FixtureOtherSkill+"\ndescription: mine\n---\nbody")) + `"}}`
-	status, body = c.do(testutil.FixtureNamespace, "PUT", "/skills/"+testutil.FixtureOtherSkill, upload)
-	require.Equal(t, http.StatusConflict, status, body)
 
 	status, _ = c.do(testutil.FixtureNamespace, "DELETE", "/agent-configs/"+testutil.FixtureAgent, "")
 	require.Equal(t, http.StatusNoContent, status)
@@ -252,7 +242,7 @@ func TestAgentRoutesNameTheAgentsOwnServers(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, nil)
 	f.AddConfig(t)
 	withClient := agents.NewAgent(&agents.AgentOptions{Name: "with-client", MCPClient: mcpclient.NewClient(
-		mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "global-docs", Endpoint: "https://docs.example/mcp"}))})
+		mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "global-docs", Endpoint: "https://docs.example/mcp", AlwaysOn: true}))})
 	static := registry{"without-client": agents.NewAgent(&agents.AgentOptions{Name: "without-client"}), "with-client": withClient}
 	server := httptest.NewServer(NewHandler(configRegistry(t, f.Builder, nil, f.Store, staticAgents(static)), WithAgentConfigs(),
 		WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil })))

@@ -17,6 +17,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentconfig"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/stretchr/testify/assert"
@@ -102,7 +103,7 @@ func TestRestateRunsAConfigAddedAfterServeStarts(t *testing.T) {
 
 	seen := f.Provider.Seen()
 	require.Len(t, seen, 4)
-	assert.Equal(t, []string{testutil.FixturePickedMCP, testutil.FixturePickedTool, agents.ReadSkillToolName}, seen[0].Tools)
+	assert.Equal(t, []string{testutil.FixturePickedMCP, testutil.FixturePickedTool, skills.ReadSkillToolName}, seen[0].Tools)
 	assert.NotContains(t, seen[0].Instructions, testutil.FixtureOtherSkill)
 	assert.Equal(t, 1, f.Calls.Of(testutil.FixturePickedTool))
 	assert.Equal(t, 1, f.Calls.Of(testutil.FixturePickedMCP))

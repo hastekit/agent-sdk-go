@@ -6,7 +6,7 @@ import (
 	"net/url"
 )
 
-// mountMCPCredentials shares the chat namespace with connector management and OAuth routes.
+// mountMCPCredentials shares the chat namespace with the connector listing and OAuth routes.
 func (o options) mountMCPCredentials(mux *http.ServeMux) {
 	if !o.mcpRoutes() {
 		return
@@ -17,11 +17,9 @@ func (o options) mountMCPCredentials(mux *http.ServeMux) {
 	options = append(options, mcpclient.WithNamespaceResolver(func(r *http.Request) (string, error) {
 		return requestNamespace(r), nil
 	}))
-	handler := o.withNamespace(http.StripPrefix("/mcp", mcpclient.NewHandler(o.mcpStore, options...)))
+	handler := o.withNamespace(http.StripPrefix("/mcp", mcpclient.NewHandler(o.mcpClient, options...)))
 	mux.Handle("GET /mcp", withTrailingSlash(handler))
 	mux.Handle("GET /mcp/{$}", handler)
-	mux.Handle("PUT /mcp/{server}", handler)
-	mux.Handle("DELETE /mcp/{server}", handler)
 	mux.Handle("GET /mcp/{server}/connect", handler)
 	mux.Handle("GET /mcp/{server}/callback", handler)
 	mux.Handle("POST /mcp/{server}/callback", handler)
