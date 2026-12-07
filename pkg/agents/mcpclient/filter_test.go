@@ -8,17 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// filterFixture stores three globals, under SystemNamespace, and two of
+// filterFixture stores three globals, under "", and two of
 // alice's own servers. One of alice's shares its name with a global.
-func filterFixture(t *testing.T) *FileStore {
+func filterFixture(t *testing.T) *memoryStore {
 	t.Helper()
 	ctx := t.Context()
 	store := newTestStore(t)
-	require.NoError(t, store.Put(ctx, SystemNamespace, catalogConfig("docs", catalogServer(t, "global docs"))))
-	require.NoError(t, store.Put(ctx, SystemNamespace, catalogConfig("search", catalogServer(t, "global search"))))
+	require.NoError(t, store.Put(ctx, "", catalogConfig("docs", catalogServer(t, "global docs"))))
+	require.NoError(t, store.Put(ctx, "", catalogConfig("search", catalogServer(t, "global search"))))
 	ops := catalogConfig("ops", catalogServer(t, "global ops"))
 	ops.ToolFilter = ToolFilter{Include: []string{"read", "write"}}
-	require.NoError(t, store.Put(ctx, SystemNamespace, ops))
+	require.NoError(t, store.Put(ctx, "", ops))
 	require.NoError(t, store.Put(ctx, "alice", catalogConfig("search", userCatalogServer(t, "alice search"))))
 	require.NoError(t, store.Put(ctx, "alice", catalogConfig("notes", userCatalogServer(t, "alice notes"))))
 	return store
@@ -119,7 +119,7 @@ func TestOnlyListsOnlyNamedServersAndTools(t *testing.T) {
 func TestOnlyNamesGlobalAndNamespaceServersAlike(t *testing.T) {
 	ctx := t.Context()
 	store := filterFixture(t)
-	whole := NewClient(store, WithInlineServers(catalogConfig("wiki", catalogServer(t, "inline wiki"))))
+	whole := NewClient(store.withGlobals(catalogConfig("wiki", catalogServer(t, "inline wiki"))))
 
 	// One map picks globals, inline or stored, and alice's own; a name left
 	// out drops the global and alice's server of that name alike.

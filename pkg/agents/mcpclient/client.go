@@ -38,10 +38,10 @@ type server struct {
 	schemaCache          SchemaCache   // injected cache (required for caching)
 	defaultCacheScope    string
 
-	// credentials resolves this server's access token per call
-	credentials   CredentialProvider
-	authorization *OAuthConfig
-	namespace     string
+	// credentials resolves this server's access token per call, and is given
+	// config, the definition the server was built from.
+	credentials CredentialProvider
+	config      ServerConfig
 }
 
 func newServer(ctx context.Context, name string, endpoint string, options ...serverOption) (*server, error) {
@@ -57,6 +57,7 @@ func newServer(ctx context.Context, name string, endpoint string, options ...ser
 	for _, option := range options {
 		option(srv)
 	}
+	srv.config.Name, srv.config.Endpoint = name, endpoint
 	if srv.defaultCacheScope != "" && srv.defaultCacheScope != CacheScopePublic && srv.defaultCacheScope != CacheScopePrivate {
 		return nil, fmt.Errorf("invalid default MCP cache scope %q: want public or private", srv.defaultCacheScope)
 	}
@@ -405,7 +406,7 @@ func (srv *server) connFor(ctx context.Context, namespace string, runContext map
 	// Scope sessions by configuration owner without retaining configuration versions.
 	return serverConn{
 		Name:                 srv.Name,
-		Namespace:            srv.namespace,
+		Namespace:            srv.config.Namespace,
 		Transport:            srv.Transport,
 		Endpoint:             srv.Endpoint,
 		Headers:              srv.resolveHeaders(runContext),
@@ -413,7 +414,7 @@ func (srv *server) connFor(ctx context.Context, namespace string, runContext map
 		Env:                  resolveTemplates(srv.Env, runContext),
 		TokenSource:          tokens,
 		Principal:            principal,
-		AuthorizationKey:     authorizationDigest(srv.authorization, srv.credentials),
+		AuthorizationKey:     authorizationDigest(srv.config.Authorization, srv.credentials),
 		DisableStandaloneSSE: srv.DisableStandaloneSSE,
 	}, nil
 }
@@ -454,7 +455,7 @@ func resolveTemplates(values map[string]string, runContext map[string]any) map[s
 // buildLazyTools, on the way out, to a hit and a miss alike. Putting either
 // here only stored the same schemas twice.
 func (srv *server) schemaCacheKeys(conn serverConn) (shared, private string) {
-	shared = fmt.Sprintf("mcp:schema:%q:%q", srv.namespace, srv.Name)
+	shared = fmt.Sprintf("mcp:schema:%q:%q", srv.config.Namespace, srv.Name)
 	return shared, shared + "|" + conn.requesterKey()
 }
 

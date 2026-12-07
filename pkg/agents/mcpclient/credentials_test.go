@@ -27,7 +27,7 @@ type stubProvider struct {
 	failWith error
 }
 
-func (p *stubProvider) Resolve(_ context.Context, _ string, connector Connector, runContext map[string]any) (*Credential, error) {
+func (p *stubProvider) Resolve(_ context.Context, _ string, connector ServerConfig, runContext map[string]any) (*Credential, error) {
 	if p.failWith != nil {
 		return nil, p.failWith
 	}
@@ -301,12 +301,12 @@ func TestOneProviderServesEveryConnector(t *testing.T) {
 // The endpoint travels with the name so a store keyed by resource URI does not
 // have to keep its own map from one to the other.
 func TestProviderIsToldTheEndpointToo(t *testing.T) {
-	var seen Connector
+	var seen ServerConfig
 
 	client, err := newServer(context.Background(), "calendar", "https://calendar.test/mcp",
 		withTransport(TransportStreamableHTTP),
 		withCredentials(CredentialProviderFn(
-			func(_ context.Context, _ string, connector Connector, _ map[string]any) (*Credential, error) {
+			func(_ context.Context, _ string, connector ServerConfig, _ map[string]any) (*Credential, error) {
 				seen = connector
 				return nil, nil
 			})),
@@ -316,7 +316,7 @@ func TestProviderIsToldTheEndpointToo(t *testing.T) {
 	_, err = client.connFor(context.Background(), "default", nil)
 	require.NoError(t, err)
 
-	assert.Equal(t, Connector{Name: "calendar", Endpoint: "https://calendar.test/mcp"}, seen)
+	assert.Equal(t, ServerConfig{Name: "calendar", Endpoint: "https://calendar.test/mcp"}, seen)
 }
 
 // Keys are not private: the pool logs one when it closes an idle connection,

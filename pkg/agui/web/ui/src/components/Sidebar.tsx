@@ -13,7 +13,6 @@ export function Sidebar({
   unseenRoutines,
   onSelect,
   onNew,
-  onManageMCP,
   onManageAgents,
   onManageRoutines,
   routines,
@@ -31,7 +30,6 @@ export function Sidebar({
   unseenRoutines: Set<string>;
   onSelect: (t: ThreadInfo) => void;
   onNew: () => void;
-  onManageMCP?: () => void;
   onManageAgents?: () => void;
   onManageRoutines?: () => void;
   routines: Routine[];
@@ -49,7 +47,6 @@ export function Sidebar({
       <div slot="header" className="drawer-header">
         <span className="brand"><img className="logo" src={LOGO} alt="" />HasteKit</span>
         {onManageAgents && <button className="nav-item" onClick={onManageAgents}>Agents</button>}
-        {onManageMCP && <button className="nav-item" onClick={onManageMCP}>MCP servers</button>}
       </div>
       <span slot="empty">{listingSupported ? "No conversations yet — start a new chat." : "Conversation history is not available for this agent."}</span>
         {onManageRoutines && <section slot="footer" aria-label="Routines" className="sidebar-routines">

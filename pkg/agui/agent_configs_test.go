@@ -241,8 +241,8 @@ func TestAgentConfigsNeedARegistryWithAStore(t *testing.T) {
 func TestAgentRoutesNameTheAgentsOwnServers(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, nil)
 	f.AddConfig(t)
-	withClient := agents.NewAgent(&agents.AgentOptions{Name: "with-client", MCPClient: mcpclient.NewClient(nil,
-		mcpclient.WithInlineServers(mcpclient.ServerConfig{Name: "global-docs", Endpoint: "https://docs.example/mcp"}))})
+	withClient := agents.NewAgent(&agents.AgentOptions{Name: "with-client", MCPClient: mcpclient.NewClient(
+		mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "global-docs", Endpoint: "https://docs.example/mcp", AlwaysOn: true}))})
 	static := registry{"without-client": agents.NewAgent(&agents.AgentOptions{Name: "without-client"}), "with-client": withClient}
 	server := httptest.NewServer(NewHandler(configRegistry(t, f.Builder, nil, f.Store, staticAgents(static)), WithAgentConfigs(),
 		WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil })))

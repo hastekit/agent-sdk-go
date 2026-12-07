@@ -14,14 +14,15 @@ export interface SkillSelection {
   disable: string[];
 }
 
-// One MCP server the user can see. Global servers are the developer's: always on
-// and read-only. The user's own servers are on unless disabled.
+// One MCP server the user can see. An always-on server cannot be turned off;
+// any other is on unless disabled.
 export interface MCPServer {
   name: string;
-  // Empty for a global server; the owner's namespace for the user's own.
+  // The owner's namespace for the user's own server; empty otherwise.
   namespace?: string;
   transport?: string;
   readOnly: boolean;
+  alwaysOn: boolean;
   // OAuth servers need the user to connect an account before their tools load.
   oauth: boolean;
   // Present when the server offers OAuth connect: whether this user has connected.
@@ -36,42 +37,14 @@ export interface MCPSelection {
   disable: string[];
 }
 
-// OAuth settings for a user-owned MCP server. Only redirectUrl is required:
-// without a client ID the server discovers the MCP server's authorization server
-// and registers a client there. authUrl and tokenUrl pin the endpoints for
-// servers that publish no metadata, and need a clientId.
-export interface MCPOAuthConfig {
-  clientId?: string;
-  clientSecret?: string;
-  authUrl?: string;
-  tokenUrl?: string;
-  // Must be this server's callback route; see MCPTransport.callbackUrl.
-  redirectUrl: string;
-  scopes?: string[];
-}
-
-// A user-owned remote MCP server. Headers carry literal values such as API keys;
-// the server rejects templates and private network addresses.
-export interface MCPServerConfig {
-  endpoint: string;
-  transport?: "streamable-http" | "sse";
-  toolPrefix?: string;
-  headers?: Record<string, string>;
-  authorization?: MCPOAuthConfig;
-}
-
-// Manage the user's MCP servers. Optional so custom backends can omit it.
+// List the app's MCP servers and connect the user's account to those that
+// sign in with OAuth. The app decides which servers there are. Optional so
+// custom backends can omit it.
 export interface MCPTransport {
   list(signal?: AbortSignal): Promise<Omit<MCPServer, "enabled">[]>;
-  save(
-    name: string,
-    config: MCPServerConfig,
-    signal?: AbortSignal,
-  ): Promise<void>;
-  remove(name: string, signal?: AbortSignal): Promise<void>;
   // Browser URL that starts OAuth for a server; open it in a new tab or window.
   connectUrl(name: string): string;
-  // Absolute callback URL to use as a server's OAuth redirect URL.
+  // Absolute URL of a server's OAuth callback route.
   callbackUrl(name: string): string;
 }
 

@@ -46,7 +46,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	mcpClient := mcpclient.NewClient(nil, mcpclient.WithInlineServers(mcpclient.ServerConfig{Name: "sample",
+	mcpClient := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "sample",
 		Endpoint:  "http://127.0.0.1:8000/mcp",
 		Transport: "streamable-http"}))
 

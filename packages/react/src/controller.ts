@@ -6,7 +6,6 @@ import type {
   ChatSnapshot,
   ClientTool,
   ContentPart,
-  MCPServerConfig,
   Message,
   ResumeEntry,
   RunInput,
@@ -268,10 +267,11 @@ export class ChatController {
         (await this.options.transport.mcp?.list(abort.signal)) ?? [];
       if (abort.signal.aborted) return;
 
-      // Only the user's own servers can be turned off; drop choices for the rest.
+      // Only servers that are not always on can be turned off; drop choices
+      // for the rest.
       const optional = new Set(
         listed
-          .filter((server) => !!server.namespace)
+          .filter((server) => !server.alwaysOn)
           .map((server) => server.name),
       );
       const mcpSelection = {
@@ -296,12 +296,12 @@ export class ChatController {
     }
   };
 
-  // Apply composer choices to subsequent runs; global servers cannot be turned off.
+  // Apply composer choices to subsequent runs; always-on servers cannot be turned off.
   setMCPServerEnabled = (name: string, enabled: boolean): void => {
     const server = this.snapshot.mcpServers.find((item) => item.name === name);
     if (!server) throw new Error(`Unknown MCP server: ${name}`);
-    if (!server.namespace && !enabled)
-      throw new Error(`MCP server is global and always enabled: ${name}`);
+    if (server.alwaysOn && !enabled)
+      throw new Error(`MCP server is always on: ${name}`);
     const disable = this.snapshot.mcpSelection.disable.filter(
       (item) => item !== name,
     );
@@ -323,25 +323,6 @@ export class ChatController {
         enabled: true,
       })),
     });
-  };
-
-  // Add or replace one of the user's servers, then reload the list.
-  saveMCPServer = async (
-    name: string,
-    config: MCPServerConfig,
-  ): Promise<void> => {
-    if (!this.options.transport.mcp)
-      throw new Error("MCP server management is not supported");
-    await this.options.transport.mcp.save(name, config);
-    await this.refreshMCPServers();
-  };
-
-  // Remove one of the user's servers and its OAuth grant, then reload the list.
-  removeMCPServer = async (name: string): Promise<void> => {
-    if (!this.options.transport.mcp)
-      throw new Error("MCP server management is not supported");
-    await this.options.transport.mcp.remove(name);
-    await this.refreshMCPServers();
   };
 
   // URLs for OAuth servers: open connectUrl in a new tab; register callbackUrl with the provider.

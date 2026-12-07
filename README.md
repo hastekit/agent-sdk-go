@@ -793,23 +793,17 @@ built on it.
 
 #### MCP Tools Integration
 
-An `mcpclient.Client` gives an agent its MCP servers. Global servers belong to the developer: write them in code with `WithInlineServers`, or keep them in the client's store under `mcpclient.SystemNamespace`. Each namespace's own servers come from the same store, under that namespace:
+An `mcpclient.Client` gives an agent its MCP servers, read from one store:
+`NewInlineStore` for servers written in code, or `NewFileStore` for one JSON
+config file:
 
 ```go
-store, err := mcpclient.NewFileStore("./data/mcp") // global servers in system/, users' in user/<namespace>/
-if err != nil {
-    log.Fatal(err)
-}
-
-client := mcpclient.NewClient(store,
-    // Servers defined in code are global, developer-owned and read-only.
-    mcpclient.WithInlineServers(mcpclient.ServerConfig{
-        Name: "sample", Endpoint: "http://localhost:9001/sse", Transport: mcpclient.TransportSSE,
-        ToolPrefix: "sample__",
-        ToolFilter: mcpclient.ToolFilter{Include: []string{"list_users", "get_user"}},
-        Meta: map[string]any{"thread_id": "{{thread_id}}", "run_id": "{{run_id}}"},
-    }),
-)
+client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
+    Name: "sample", Endpoint: "http://localhost:9001/sse", Transport: mcpclient.TransportSSE,
+    ToolPrefix: "sample__",
+    ToolFilter: mcpclient.ToolFilter{Include: []string{"list_users", "get_user"}},
+    Meta: map[string]any{"thread_id": "{{thread_id}}", "run_id": "{{run_id}}"},
+}))
 
 agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
     Name: "MCP Agent", LLM: model,
@@ -818,22 +812,21 @@ agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
 })
 ```
 
-Global servers are always on and win over a namespace's server with the same
-name; an invalid or duplicate one fails the listing. The store may be nil, for
-a client of inline servers alone. `NewFileStore(root)` keeps one JSON file per
-server, `<root>/system/<name>.json` for global servers and
-`<root>/user/<namespace>/<name>.json` for each namespace's, readable by their
-owner alone. Implement `mcpclient.Store`, or `MutableStore` to let users save
-servers, for database storage. Stores receive their namespace and the run
-context; runs may not use the `system` namespace.
+`NewFileStore(path)` reads `{"servers": [ ... ]}` from one file on every
+listing, so an edit appears on the next run. Both stores serve the same
+servers to every namespace. A store receives the namespace and run
+context, so a host's own `mcpclient.Store`, such as one over a database, can add
+servers for one namespace; those are held to user rules, and the host serves
+its own routes to manage them.
 
-`client.Only(servers)` gives an agent only the named servers, global or the
-namespace's, each narrowed to the tools it names, such as
+`client.Only(servers)` gives an agent only the named servers, each narrowed to
+the tools it names, such as
 `client.Only(map[string]mcpclient.ToolFilter{"docs": {}, "github": {Include:
 []string{"get_issue"}}})`. The narrowed client shares the client's connections
-and caches. `AgentInput.MCP` lets a run disable or narrow the user's own
-servers; global servers are mandatory and ignore it. Discovery returns tools and
-connector statuses for the prompt.
+and caches. `AgentInput.MCP` lets a run disable or narrow any server except one
+marked `AlwaysOn`. Servers are taken in the store's order; on a tool-name
+clash, the earlier keeps the name. Discovery returns tools and connector
+statuses for the prompt.
 
 See [MCP configuration stores](pkg/agents/mcpclient/CATALOG.md) for the store
 contract, selection, caching, and connector management APIs.
@@ -861,7 +854,7 @@ activities or Restate steps, so retries use the persisted run context.
 Developer-owned configs can start an MCP process on demand:
 
 ```go
-client := mcpclient.NewClient(nil, mcpclient.WithInlineServers(mcpclient.ServerConfig{
+client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
     Name: "filesystem", Transport: mcpclient.TransportStdio,
     Command: []string{"npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
     Env: map[string]string{"WORKSPACE": "{{workspace}}"},
@@ -874,18 +867,16 @@ approvals, deferral, prefixes, and caching work across transports.
 
 #### User connectors and OAuth
 
-`mcpclient.NewHandler(client, ...)` lists the connectors visible to the
-requester and lets them save or delete their namespace's HTTP configs in the
-client's store, when it is a `MutableStore`. Global servers are listed, reserve
-their names, and can be connected with OAuth, but are never written. Pass the
-agents' whole client, not one narrowed with `Only`. `ServerConfig.Authorization`
+`mcpclient.NewHandler(client, ...)` lists the requester's connectors and
+connects their accounts to OAuth servers; it never writes. Pass the agents'
+whole client, not one narrowed with `Only`. `ServerConfig.Authorization`
 contains OAuth application settings. A shared `OAuthCredentialProvider` resolves
 and refreshes tokens stored by **namespace + `OAuthCredentialKey`** (owner,
 server name, and OAuth client), without a separate server registry.
 
 ```go
 // gmail is a ServerConfig with Authorization set; see OAUTH.md.
-client := mcpclient.NewClient(store, mcpclient.WithInlineServers(gmail), mcpclient.WithCredentials(provider))
+client := mcpclient.NewClient(mcpclient.NewInlineStore(gmail), mcpclient.WithCredentials(provider))
 handler := web.Handler(registry,
     agui.WithNamespaceResolver(authenticatedNamespace),
     agui.WithMCPClient(client, mcpclient.WithOAuth(provider)),
@@ -896,13 +887,14 @@ The web routes live under `/api/agui/mcp`; OAuth connect/callback routes read se
 from the client's definitions even before the first agent run. A server that publishes its
 authorization metadata needs only its URL and the callback: connecting discovers
 its authorization server and registers a client there (dynamic client
-registration), using the MCP Go SDK's authorization flow, and keeps the
-registration in the credential store. See [persisted MCP credentials, discovery
+registration), using the MCP Go SDK's metadata functions, then authorizes
+through the same PKCE flow as any other server, and keeps the registration in
+the credential store. See [persisted MCP credentials, discovery
 and Gmail setup](pkg/agents/mcpclient/OAUTH.md) and `samples/new/main.go`.
 
-A server given with `WithInlineServers` can instead carry a `CredentialsProvider` of its own,
-as each of the MCP Go SDK's transports takes its own OAuth handler; stored and
-user-owned definitions cannot. Write one for a server whose tokens come from
+A server given to `NewInlineStore` can instead carry a `CredentialsProvider` of its own,
+as each of the MCP Go SDK's transports takes its own OAuth handler; file and
+namespace definitions cannot. Write one for a server whose tokens come from
 somewhere the client's provider knows nothing about, such as a token service of
 the host's own. Servers with their own providers, OAuth, static-header and open
 servers mix in one client; see [a server's own credentials

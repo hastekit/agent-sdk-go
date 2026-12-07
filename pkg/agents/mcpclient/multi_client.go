@@ -7,32 +7,23 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 )
 
-// Client manages an agent's MCP servers: global ones, and each namespace's
-// own. It is safe to share across agents, and reads its store at discovery and
-// execution time, so servers added at run time appear on the next run.
+// Client manages an agent's MCP servers, read from a Store. It is safe to
+// share across agents, and reads its store at discovery and execution time,
+// so servers added at run time appear on the next run.
 //
-// Global servers are the developer's: the store's under SystemNamespace, and
-// any given in code with WithInlineServers. They are listed for every
-// namespace, always on, and win over a namespace's server of the same name;
-// an invalid or duplicate one fails the listing. A namespace's own servers,
-// read from the store under the run's namespace, may be turned off or
-// narrowed by a run (agents.MCPSelection); an invalid, duplicate, or colliding
-// one fails only its own connector.
+// Servers are taken in the store's order. A run may turn off or narrow any
+// server not marked AlwaysOn (agents.MCPSelection). An invalid, duplicate, or
+// colliding server fails only its own connector.
 //
-//	store, err := mcpclient.NewFileStore("./data/mcp")
-//	client := mcpclient.NewClient(store,
-//		mcpclient.WithInlineServers(mcpclient.ServerConfig{Name: "docs", Endpoint: "https://docs.example/mcp"}),
-//		mcpclient.WithCredentials(provider))
+//	store, err := mcpclient.NewFileStore("./mcp.json")
+//	client := mcpclient.NewClient(store, mcpclient.WithCredentials(provider))
 type Client struct {
 	store       Store
-	inline      []ServerConfig
-	inlineErr   error
 	only        map[string]ToolFilter
 	credentials CredentialProvider
 	cache       SchemaCache
@@ -40,29 +31,6 @@ type Client struct {
 
 // ClientOption configures NewClient.
 type ClientOption func(*Client)
-
-// WithInlineServers adds global servers written in code. They are validated
-// and copied, so later changes to the caller's maps and slices do not apply;
-// an invalid one fails every listing. Each must leave Namespace empty. Only
-// these may carry a CredentialsProvider.
-func WithInlineServers(configs ...ServerConfig) ClientOption {
-	return func(c *Client) {
-		for _, config := range configs {
-			copy, err := cloneServerConfig(config)
-			if err == nil && copy.Namespace != "" {
-				err = fmt.Errorf("inline MCP server %q must leave its namespace empty", copy.Name)
-			}
-			if err == nil {
-				err = validateServerConfig(copy)
-			}
-			if err != nil {
-				c.inlineErr = errors.Join(c.inlineErr, err)
-				continue
-			}
-			c.inline = append(c.inline, copy)
-		}
-	}
-}
 
 // WithCredentials supplies shared credential resolution; OAuth settings live in ServerConfig.
 func WithCredentials(provider CredentialProvider) ClientOption {
@@ -74,8 +42,7 @@ func WithSchemaCache(cache SchemaCache) ClientOption {
 	return func(c *Client) { c.cache = cache }
 }
 
-// NewClient reads servers from store, which may be nil for a client of inline
-// servers alone.
+// NewClient reads servers from store; a nil store has none.
 func NewClient(store Store, options ...ClientOption) *Client {
 	client := &Client{store: store}
 	for _, option := range options {
@@ -86,117 +53,65 @@ func NewClient(store Store, options ...ClientOption) *Client {
 	return client
 }
 
-// Store is the client's store, nil when it has none.
-func (c *Client) Store() Store { return c.store }
-
 // catalog is one resolved view of the definitions visible to a namespace.
 type catalog struct {
-	// configs holds usable definitions by name; a built-in shadows a same-named
-	// user definition. Each carries the namespace that owns it: empty for a
-	// built-in, the namespace for a user's own.
+	// names holds every listed server's name once, in the store's order.
+	names []string
+	// configs holds usable definitions by name.
 	configs map[string]ServerConfig
-	// invalid holds user-owned definitions that cannot be used, by name. They are reported as
-	// failed connectors rather than failing the owner's whole catalog, and remain deletable.
+	// invalid holds definitions that cannot be used, by name. They are
+	// reported as failed connectors rather than failing the whole catalog.
 	invalid map[string]error
+	// owners holds each listed server's Namespace, by name.
+	owners map[string]string
 }
 
-// readStore lists the store's servers under namespace, recording namespace
-// on each, so ownership follows where a definition came from; global ones
-// record none. A definition that names another namespace is an application
-// fault.
-func (c *Client) readStore(ctx context.Context, namespace string, runContext map[string]any) ([]ServerConfig, error) {
-	if c.store == nil {
-		return nil, ctx.Err()
-	}
-	listed, err := c.store.ListServerConfigs(ctx, namespace, runContext)
-	if err != nil {
-		return nil, fmt.Errorf("list MCP server configurations: %w", err)
-	}
-	owner := namespace
-	if namespace == SystemNamespace {
-		owner = ""
-	}
-	for i := range listed {
-		if listed[i].Namespace != "" && listed[i].Namespace != owner {
-			return nil, errors.New("MCP store returned a server from another namespace")
-		}
-		listed[i].Namespace = owner
-	}
-	return c.picked(listed), nil
-}
-
-// listServerConfigs resolves one visible catalog before doing network I/O, enforcing precedence.
-// Store failures and invalid built-ins are errors: they are application faults.
-// Invalid or duplicate user-owned records are isolated so one bad record cannot lock its owner out.
+// listServerConfigs resolves one catalog before doing network I/O. A store
+// failure is an error; an invalid or duplicate definition fails only its own
+// connector.
 func (c *Client) listServerConfigs(ctx context.Context, namespace string, runContext map[string]any) (catalog, error) {
 	if err := ctx.Err(); err != nil {
 		return catalog{}, err
 	}
-	if namespace == SystemNamespace {
-		return catalog{}, fmt.Errorf("namespace %q is reserved for global MCP servers", SystemNamespace)
+	result := catalog{configs: map[string]ServerConfig{}, invalid: map[string]error{}, owners: map[string]string{}}
+	if c.store == nil {
+		return result, nil
 	}
-	if c.inlineErr != nil {
-		return catalog{}, c.inlineErr
-	}
-	stored, err := c.readStore(ctx, SystemNamespace, runContext)
+	listed, err := c.store.ListServerConfigs(ctx, namespace, runContext)
 	if err != nil {
-		return catalog{}, err
+		return catalog{}, fmt.Errorf("list MCP server configurations: %w", err)
 	}
-	builtIns := append(slices.Clone(c.picked(c.inline)), stored...)
-	result := catalog{configs: map[string]ServerConfig{}, invalid: map[string]error{}}
-	for _, config := range builtIns {
-		if err := validateServerConfig(config); err != nil {
-			return catalog{}, err
+	for _, config := range c.picked(listed) {
+		// A store never hands one namespace's servers to another.
+		if config.Namespace != "" && config.Namespace != namespace {
+			return catalog{}, errors.New("MCP store returned a server from another namespace")
 		}
-		if _, exists := result.configs[config.Name]; exists {
-			return catalog{}, fmt.Errorf("duplicate global MCP server %q", config.Name)
+		// A name listed twice is ambiguous, whichever copy is valid.
+		if _, exists := result.configs[config.Name]; exists || result.invalid[config.Name] != nil {
+			delete(result.configs, config.Name)
+			result.invalid[config.Name] = fmt.Errorf("duplicate MCP server %q", config.Name)
+			continue
+		}
+		result.names = append(result.names, config.Name)
+		result.owners[config.Name] = config.Namespace
+		if err := validateServerConfig(config); err != nil {
+			result.invalid[config.Name] = err
+			continue
 		}
 		copy, err := cloneServerConfig(config)
 		if err != nil {
-			return catalog{}, err
+			result.invalid[config.Name] = err
+			continue
 		}
 		result.configs[config.Name] = copy
 	}
-	if namespace == "" {
-		return result, nil
-	}
-
-	users, err := c.readStore(ctx, namespace, runContext)
-	if err != nil {
-		return catalog{}, err
-	}
-	own := map[string]ServerConfig{}
-	for _, config := range users {
-		// Built-ins win, including over invalid user records.
-		if _, global := result.configs[config.Name]; global {
-			continue
-		}
-		// A name recorded twice is ambiguous, whichever copy is valid.
-		if _, exists := own[config.Name]; exists || result.invalid[config.Name] != nil {
-			delete(own, config.Name)
-			result.invalid[config.Name] = fmt.Errorf("duplicate MCP server %q in one scope", config.Name)
-			continue
-		}
-		if err := validateServerConfig(config); err != nil {
-			result.invalid[config.Name] = err
-			continue
-		}
-		copy, err := cloneServerConfig(config)
-		if err != nil {
-			result.invalid[config.Name] = err
-			continue
-		}
-		own[config.Name] = copy
-	}
-	maps.Copy(result.configs, own)
 	return result, nil
 }
 
 // ListedServer is one of a client's servers, as a UI offering them shows it.
 type ListedServer struct {
 	Name string `json:"name"`
-	// AlwaysOn reports a server no run can turn off or narrow: a global, or
-	// one the client pins.
+	// AlwaysOn reports a server no run can turn off or narrow.
 	AlwaysOn bool `json:"always_on"`
 }
 
@@ -207,31 +122,18 @@ type ServerLister interface {
 }
 
 // ListServers lists the servers the client has for namespace — the same ones
-// ListTools would connect to with no selection, unusable ones included —
-// without connecting: globals first, always on, then the namespace's own,
-// each group by name.
+// ListTools would connect to with no selection, unusable ones included — in
+// the store's order, without connecting.
 func (c *Client) ListServers(ctx context.Context, namespace string, runContext map[string]any) ([]ListedServer, error) {
 	resolved, err := c.listServerConfigs(ctx, namespace, runContext)
 	if err != nil {
 		return nil, err
 	}
-	var globals, users []ListedServer
-	for name, config := range resolved.configs {
-		if config.Namespace == "" {
-			globals = append(globals, ListedServer{Name: name, AlwaysOn: true})
-		} else {
-			users = append(users, ListedServer{Name: name})
-		}
+	servers := make([]ListedServer, 0, len(resolved.names))
+	for _, name := range resolved.names {
+		servers = append(servers, ListedServer{Name: name, AlwaysOn: resolved.configs[name].AlwaysOn})
 	}
-	for name := range resolved.invalid {
-		users = append(users, ListedServer{Name: name})
-	}
-	byName := func(servers []ListedServer) {
-		sort.Slice(servers, func(i, j int) bool { return servers[i].Name < servers[j].Name })
-	}
-	byName(globals)
-	byName(users)
-	return append(append([]ListedServer{}, globals...), users...), nil
+	return servers, nil
 }
 
 var _ ServerLister = (*Client)(nil)
@@ -252,10 +154,7 @@ func (c *Client) build(ctx context.Context, config ServerConfig) (*server, error
 		withDefaultCacheScope(config.DefaultCacheScope),
 		withSchemaCache(c.cache),
 		withDisableStandaloneSSE(config.DisableStandaloneSSE),
-		func(server *server) {
-			server.namespace = config.Namespace
-			server.authorization = config.Authorization
-		},
+		func(server *server) { server.config = config },
 	}
 	if config.Transport == TransportStdio {
 		options = append(options, withCommand(config.Command[0], config.Command[1:]...))
@@ -281,7 +180,7 @@ func (c *Client) build(ctx context.Context, config ServerConfig) (*server, error
 }
 
 // ListTools returns statuses and tools only for connectors enabled for this run.
-// Store/identity/collision failures abort listing; an individual connector failure does not.
+// A store failure aborts listing; an individual connector failure does not.
 func (c *Client) ListTools(ctx context.Context, namespace string, runContext map[string]any, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
 	// Selection is optional for direct callers and explicit for agent runs.
 	var selected agents.MCPSelection
@@ -296,22 +195,9 @@ func (c *Client) ListTools(ctx context.Context, namespace string, runContext map
 		return nil, nil, err
 	}
 
-	// Globals list first so their tool names always win; each group is ordered by name,
-	// which keeps prompts and durable activity results deterministic.
-	var globalNames, userNames []string
-	for name, config := range resolved.configs {
-		if config.Namespace == "" {
-			globalNames = append(globalNames, name)
-		} else {
-			userNames = append(userNames, name)
-		}
-	}
-	for name := range resolved.invalid {
-		userNames = append(userNames, name)
-	}
-	sort.Strings(globalNames)
-	sort.Strings(userNames)
-	names := append(globalNames, userNames...)
+	// Servers go in the store's order, which keeps prompts and durable
+	// activity results deterministic: on a tool-name clash, the earlier keeps it.
+	names := resolved.names
 	statuses := make([]agents.ConnectorStatus, 0, len(names))
 	tools := []agents.Tool{}
 	exposed := map[string]bool{}
@@ -322,8 +208,8 @@ func (c *Client) ListTools(ctx context.Context, namespace string, runContext map
 			return nil, nil, err
 		}
 		config, valid := resolved.configs[name]
-		// Global connectors are mandatory; namespace connectors are enabled unless disabled.
-		if (!valid || config.Namespace != "") && slices.Contains(selected.Disable, name) {
+		// A run may turn off any server that is not always on.
+		if !config.AlwaysOn && slices.Contains(selected.Disable, name) {
 			continue
 		}
 		if !valid {
@@ -333,15 +219,12 @@ func (c *Client) ListTools(ctx context.Context, namespace string, runContext map
 			continue
 		}
 
-		// A global misconfiguration fails the run; a user's own only fails that connector.
+		// A misconfiguration fails only that connector.
 		server, err := c.build(ctx, config)
 		if err != nil {
 			logUnavailable(ctx, namespace, name, err)
-			if config.Namespace != "" {
-				statuses = append(statuses, agents.FailedConnectorStatus(name, err))
-				continue
-			}
-			return nil, nil, fmt.Errorf("configure MCP server %q: %w", name, err)
+			statuses = append(statuses, agents.FailedConnectorStatus(name, err))
+			continue
 		}
 
 		// Preserve per-connector failures as status while other connectors continue.
@@ -359,10 +242,10 @@ func (c *Client) ListTools(ctx context.Context, namespace string, runContext map
 		var bound []agents.Tool
 		var conflict string
 		claimed := map[string]bool{}
-		// Like Disable, a run narrows only a namespace's own servers: a global
-		// server keeps every tool its configuration allows.
+		// Like Disable, a run narrows only servers that are not always on: an
+		// always-on server keeps every tool its configuration allows.
 		var selection agents.MCPToolSelection
-		if config.Namespace != "" {
+		if !config.AlwaysOn {
 			selection = selected.Tools[name]
 		}
 		for _, tool := range listed {
@@ -389,14 +272,10 @@ func (c *Client) ListTools(ctx context.Context, namespace string, runContext map
 			bound = append(bound, &boundTool{BaseTool: &copy, client: c})
 		}
 
-		// Tool names change upstream without a config edit, so a user connector that collides
-		// is dropped on its own rather than failing the owner's runs. Globals keep failing
-		// loudly: the developer owns both sides of the conflict.
+		// Tool names change upstream without a config edit, so a connector that
+		// collides is dropped on its own rather than failing the run.
 		if conflict != "" {
 			logUnavailable(ctx, namespace, name, fmt.Errorf("tool %q conflicts with another connector", conflict))
-			if config.Namespace == "" {
-				return nil, nil, fmt.Errorf("duplicate MCP tool %q; configure distinct tool prefixes", conflict)
-			}
 			statuses = append(statuses, agents.FailedConnectorStatus(name, fmt.Errorf("tool %q conflicts with another connector; configure a distinct tool prefix", conflict)))
 			continue
 		}

@@ -10,7 +10,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-func TestHandlerReportsOAuthConnectionAndForgetsItOnDelete(t *testing.T) {
+func TestHandlerReportsOAuthConnectionAndDisconnectForgetsIt(t *testing.T) {
 	store := newTestStore(t)
 	config := ServerConfig{Name: "mail", Endpoint: "https://mail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}
 	config.Authorization.RedirectURL = "https://app.example/mcp/mail/callback"
@@ -42,15 +42,15 @@ func TestHandlerReportsOAuthConnectionAndForgetsItOnDelete(t *testing.T) {
 
 	stored := config
 	stored.Namespace = "alice"
-	key := OAuthCredentialKey(connectorFor(stored))
+	key := OAuthCredentialKey(stored)
 	require.NoError(t, provider.store.Save(t.Context(), "alice", key, &oauth2.Token{AccessToken: "alice-token"}))
 	require.True(t, *list(handler)["mail"].Connected)
 
-	// Deleting the server also forgets the user's grant for it.
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/mail", nil))
-	require.Equal(t, http.StatusNoContent, recorder.Code)
+	// A host deleting the server disconnects it first, forgetting the user's grant.
+	require.NoError(t, provider.Disconnect(t.Context(), "alice", stored))
 	_, err := provider.store.Load(t.Context(), "alice", key)
 	require.ErrorIs(t, err, ErrCredentialNotFound)
+	require.False(t, *list(handler)["mail"].Connected)
+	require.NoError(t, store.Delete(t.Context(), "alice", "mail"))
 	require.NotContains(t, list(handler), "mail")
 }

@@ -24,6 +24,8 @@ type authServer struct {
 	challenge     atomic.Value
 	// noRegistration leaves the registration endpoint out of the metadata.
 	noRegistration bool
+	// unknownClient is a client ID the token endpoint no longer knows.
+	unknownClient string
 }
 
 func newAuthServer(t *testing.T, noRegistration bool) *authServer {
@@ -59,6 +61,15 @@ func newAuthServer(t *testing.T, noRegistration bool) *authServer {
 			})
 		case "/token":
 			_ = r.ParseForm()
+			clientID, _, basic := r.BasicAuth()
+			if !basic {
+				clientID = r.Form.Get("client_id")
+			}
+			if s.unknownClient != "" && clientID == s.unknownClient {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+				return
+			}
 			assert.Equal(t, base+"/mcp", r.Form.Get("resource"), "the grant is bound to the MCP server")
 			switch r.Form.Get("grant_type") {
 			case "authorization_code":
@@ -88,7 +99,7 @@ func TestOAuthHandlerDiscoversAndRegisters(t *testing.T) {
 	as := newAuthServer(t, false)
 	provider, store := oauthTestProvider(t, "")
 	config := discoveredConfig(as.URL + "/mcp")
-	handler := NewHandler(NewClient(nil, WithInlineServers(config)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
+	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
 
 	connect := func() (*url.URL, *http.Cookie) {
 		t.Helper()
@@ -118,7 +129,7 @@ func TestOAuthHandlerDiscoversAndRegisters(t *testing.T) {
 	require.EqualValues(t, 1, as.exchanges.Load())
 
 	// The grant and the client that holds it are both kept.
-	key := OAuthCredentialKey(connectorFor(config))
+	key := OAuthCredentialKey(config)
 	token, err := store.Load(t.Context(), "ada", key)
 	require.NoError(t, err)
 	require.Equal(t, "refresh", token.RefreshToken)
@@ -128,7 +139,7 @@ func TestOAuthHandlerDiscoversAndRegisters(t *testing.T) {
 	require.Equal(t, as.URL+"/token", client.TokenURL)
 
 	// Runs use it.
-	credential, err := provider.Resolve(t.Context(), "ada", connectorFor(config), nil)
+	credential, err := provider.Resolve(t.Context(), "ada", config, nil)
 	require.NoError(t, err)
 	current, err := credential.TokenSource.Token()
 	require.NoError(t, err)
@@ -140,12 +151,71 @@ func TestOAuthHandlerDiscoversAndRegisters(t *testing.T) {
 	require.EqualValues(t, 1, as.registrations.Load())
 }
 
+// connectTo starts an attempt as a browser does, returning where it was sent
+// and the cookie that binds the attempt to it.
+func connectTo(t *testing.T, handler http.Handler, server string) (*url.URL, *http.Cookie) {
+	t.Helper()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/"+server+"/connect", nil))
+	require.Equal(t, http.StatusFound, response.Code, response.Body.String())
+	location, err := url.Parse(response.Header().Get("Location"))
+	require.NoError(t, err)
+	require.Len(t, response.Result().Cookies(), 1)
+	return location, response.Result().Cookies()[0]
+}
+
+// returnTo brings the browser back to the callback with query.
+func returnTo(handler http.Handler, server string, cookie *http.Cookie, query url.Values) int {
+	request := httptest.NewRequest(http.MethodGet, "/"+server+"/callback?"+query.Encode(), nil)
+	request.AddCookie(cookie)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response.Code
+}
+
+// A client registered at an earlier authorization that the authorization
+// server no longer knows is forgotten, so the next attempt registers anew.
+func TestOAuthHandlerForgetsAClientTheServerNoLongerKnows(t *testing.T) {
+	as := newAuthServer(t, false)
+	as.unknownClient = "forgotten"
+	provider, store := oauthTestProvider(t, "")
+	config := discoveredConfig(as.URL + "/mcp")
+	key := OAuthCredentialKey(config)
+	require.NoError(t, store.SaveOAuthClient(t.Context(), "ada", key, &OAuthClient{ClientID: "forgotten", TokenURL: as.URL + "/token"}))
+	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
+
+	location, cookie := connectTo(t, handler, "notes")
+	require.Equal(t, "forgotten", location.Query().Get("client_id"), "the earlier registration is reused")
+	require.Equal(t, http.StatusBadGateway, returnTo(handler, "notes", cookie, url.Values{"code": {"code"}, "state": {location.Query().Get("state")}}))
+	_, err := store.LoadOAuthClient(t.Context(), "ada", key)
+	require.ErrorIs(t, err, ErrCredentialNotFound)
+
+	location, _ = connectTo(t, handler, "notes")
+	require.Equal(t, "registered-1", location.Query().Get("client_id"))
+}
+
+// A discovered authorization server's response naming another issuer is
+// refused before its code is exchanged (RFC 9207).
+func TestOAuthHandlerChecksTheIssuer(t *testing.T) {
+	as := newAuthServer(t, false)
+	provider, store := oauthTestProvider(t, "")
+	config := discoveredConfig(as.URL + "/mcp")
+	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
+
+	location, cookie := connectTo(t, handler, "notes")
+	query := url.Values{"code": {"code"}, "state": {location.Query().Get("state")}, "iss": {"https://elsewhere.example"}}
+	require.Equal(t, http.StatusBadGateway, returnTo(handler, "notes", cookie, query))
+	require.Zero(t, as.exchanges.Load())
+	_, err := store.Load(t.Context(), "ada", OAuthCredentialKey(config))
+	require.ErrorIs(t, err, ErrCredentialNotFound)
+}
+
 // A server that offers no registration, with no client configured, cannot be
 // signed in to, and says so before sending the user anywhere.
 func TestOAuthHandlerWithoutRegistration(t *testing.T) {
 	as := newAuthServer(t, true)
 	provider, _ := oauthTestProvider(t, "")
-	handler := NewHandler(NewClient(nil, WithInlineServers(discoveredConfig(as.URL+"/mcp"))), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
+	handler := NewHandler(NewClient(NewInlineStore(discoveredConfig(as.URL+"/mcp"))), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
 
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/notes/connect", nil))
@@ -159,7 +229,7 @@ func TestOAuthHandlerWithoutRegistration(t *testing.T) {
 func TestOAuthConfigValidation(t *testing.T) {
 	endpoint := "https://notes.example/mcp"
 	valid := func(auth *OAuthConfig) error {
-		_, err := resolveOAuthConfig(Connector{Name: "notes", Endpoint: endpoint, Authorization: auth})
+		_, err := newOAuthServer(ServerConfig{Name: "notes", Endpoint: endpoint, Authorization: auth})
 		return err
 	}
 	redirect := "http://localhost/auth/mcp/notes/callback"
@@ -171,7 +241,7 @@ func TestOAuthConfigValidation(t *testing.T) {
 	require.Error(t, valid(&OAuthConfig{RedirectURL: redirect, ClientSecret: "secret"}), "a secret needs its client")
 
 	// A discovered grant is bound to the MCP endpoint that decides its authorization server.
-	a := OAuthCredentialKey(Connector{Name: "notes", Endpoint: endpoint, Authorization: &OAuthConfig{RedirectURL: redirect}})
-	b := OAuthCredentialKey(Connector{Name: "notes", Endpoint: "https://other.example/mcp", Authorization: &OAuthConfig{RedirectURL: redirect}})
+	a := OAuthCredentialKey(ServerConfig{Name: "notes", Endpoint: endpoint, Authorization: &OAuthConfig{RedirectURL: redirect}})
+	b := OAuthCredentialKey(ServerConfig{Name: "notes", Endpoint: "https://other.example/mcp", Authorization: &OAuthConfig{RedirectURL: redirect}})
 	require.NotEqual(t, a, b)
 }

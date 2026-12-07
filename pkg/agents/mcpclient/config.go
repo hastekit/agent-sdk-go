@@ -4,21 +4,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
 )
 
-// ServerConfig is a serializable MCP definition. Namespace is its owner, which
-// the Client sets from the store it read the definition from: empty for a
-// built-in (developer-owned, global), the namespace for a user's own.
-// Built-ins are always enabled; namespace-owned servers are enabled unless selected for disabling.
-// Namespace-owned definitions must be literal (no templates), use public HTTP endpoints,
-// and cannot set UseCredentials or CredentialsProvider, which hand application-held
-// credentials to a global definition.
-// Applications authorize writes; never let a user choose an arbitrary write namespace.
+// ServerConfig is a serializable MCP definition.
+//
+// AlwaysOn marks a server no run can turn off or narrow; any other is on
+// unless a run's MCPSelection turns it off.
+//
+// Namespace is set by a host's Store on a definition one namespace owns, such
+// as one its user saved. Such a definition is held to user rules: literal (no
+// templates), public HTTP endpoints, and no UseCredentials or
+// CredentialsProvider, which hand application-held credentials to it. Hosts
+// authorize writes; never let a user choose an arbitrary namespace.
 //
 // A server's credentials come from at most one of: Authorization, an OAuth grant each
 // user connects, through the client's CredentialProvider; UseCredentials, the client's
@@ -27,6 +28,7 @@ import (
 type ServerConfig struct {
 	Name                  string            `json:"name"`
 	Namespace             string            `json:"namespace,omitempty"`
+	AlwaysOn              bool              `json:"alwaysOn,omitempty"`
 	Endpoint              string            `json:"endpoint,omitempty"`
 	Transport             string            `json:"transport,omitempty"`
 	Command               []string          `json:"command,omitempty"`
@@ -45,11 +47,10 @@ type ServerConfig struct {
 
 	// CredentialsProvider supplies this server's credentials in place of the
 	// client's provider, as the MCP Go SDK's transports each take an OAuth
-	// handler of their own. It is for definitions written in code, given with
-	// WithInlineServers: it is never JSON, so no stored definition carries one,
-	// a store refuses to save one, and a user-owned definition cannot set one,
-	// as its endpoint is the user's choice. A stdio server has no request to
-	// put a token on.
+	// handler of their own. It is for definitions written in code, such as an
+	// InlineStore's: it is never JSON, so no file or database definition
+	// carries one, and a user-owned definition cannot set one, as its endpoint
+	// is the user's choice. A stdio server has no request to put a token on.
 	CredentialsProvider CredentialProvider `json:"-"`
 }
 
@@ -87,6 +88,14 @@ func cloneServerConfig(config ServerConfig) (ServerConfig, error) {
 	return copy, nil
 }
 
+// ValidateServerConfig checks a definition as the client will before using
+// it: a name, a supported transport, one credentials source, and, for a
+// namespace's own (a non-empty Namespace), the user rules. A host that lets
+// users save servers checks each with it before keeping it.
+func ValidateServerConfig(config ServerConfig) error {
+	return validateServerConfig(config)
+}
+
 // validateServerConfig rejects ambiguous names and unsupported transports before storage or discovery.
 func validateServerConfig(config ServerConfig) error {
 	if config.Name == "" || config.Name != strings.TrimSpace(config.Name) || strings.ContainsAny(config.Name, "/\\") {
@@ -120,7 +129,7 @@ func validateServerConfig(config ServerConfig) error {
 		if config.Transport == TransportStdio {
 			return errors.New("MCP OAuth requires an HTTP transport")
 		}
-		if _, err := resolveOAuthConfig(Connector{Name: config.Name, Namespace: config.Namespace, Endpoint: config.Endpoint, Authorization: config.Authorization}); err != nil {
+		if _, err := newOAuthServer(config); err != nil {
 			return err
 		}
 	}
@@ -197,33 +206,21 @@ func containsTemplate(value any) bool {
 	return false
 }
 
-// discovered reports whether the endpoints come from the server's metadata rather than this config.
-func (c *OAuthConfig) discovered() bool {
+// requiresDiscovery reports whether the config leaves out both endpoints, so
+// the authorization server must be found through the MCP server's metadata.
+func (c *OAuthConfig) requiresDiscovery() bool {
 	return c.AuthURL == "" && c.TokenURL == ""
 }
 
-// authorizationConfig creates the exchange options for one server definition.
-func (c *OAuthConfig) authorizationConfig() *authorizationConfig {
-	if c == nil {
-		return nil
-	}
-	config := &authorizationConfig{OAuth: oauth2.Config{
+// oauth2Config is the config as golang.org/x/oauth2 takes it. For a server
+// that requires discovery, the endpoints are filled in later, from the client
+// its grant was issued through.
+func (c *OAuthConfig) oauth2Config() oauth2.Config {
+	return oauth2.Config{
 		ClientID:     c.ClientID,
 		ClientSecret: c.ClientSecret,
 		RedirectURL:  c.RedirectURL,
 		Scopes:       c.Scopes,
 		Endpoint:     oauth2.Endpoint{AuthURL: c.AuthURL, TokenURL: c.TokenURL, AuthStyle: c.AuthStyle},
-	}}
-
-	// Sort optional consent parameters for deterministic authorization URLs.
-	keys := make([]string, 0, len(c.AuthCodeParams))
-	for key := range c.AuthCodeParams {
-		keys = append(keys, key)
 	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		config.AuthCodeOptions = append(config.AuthCodeOptions, oauth2.SetAuthURLParam(key, c.AuthCodeParams[key]))
-	}
-	config.AuthCodeParams = c.AuthCodeParams
-	return config
 }

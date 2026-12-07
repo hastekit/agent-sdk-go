@@ -36,12 +36,12 @@ func oauthTestConfig(tokenURL string) *OAuthConfig {
 
 // oauthTestKey names the stored grant for a global test connector.
 func oauthTestKey(name, tokenURL string) string {
-	return OAuthCredentialKey(Connector{Name: name, Authorization: oauthTestConfig(tokenURL)})
+	return OAuthCredentialKey(ServerConfig{Name: name, Authorization: oauthTestConfig(tokenURL)})
 }
 
 // oauthTestClient serves two global OAuth connectors written in code.
 func oauthTestClient(tokenURL string) *Client {
-	return NewClient(nil, WithInlineServers(
+	return NewClient(NewInlineStore(
 		ServerConfig{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(tokenURL)},
 		ServerConfig{Name: "calendar", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(tokenURL)},
 	))
@@ -68,7 +68,7 @@ func TestOAuthCredentialProviderRefreshPersistence(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			credential, err := provider.Resolve(t.Context(), "ada", Connector{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(server.URL)}, nil)
+			credential, err := provider.Resolve(t.Context(), "ada", ServerConfig{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(server.URL)}, nil)
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -87,7 +87,7 @@ func TestOAuthCredentialProviderRefreshPersistence(t *testing.T) {
 
 	// A source remains usable after the request that created it ends, and sees reauthorized credentials.
 	ctx, cancel := context.WithCancel(t.Context())
-	credential, err := provider.Resolve(ctx, "ada", Connector{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(server.URL)}, nil)
+	credential, err := provider.Resolve(ctx, "ada", ServerConfig{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(server.URL)}, nil)
 	require.NoError(t, err)
 	cancel()
 	require.NoError(t, store.Save(t.Context(), "ada", gmail, &oauth2.Token{AccessToken: "reconnected"}))
@@ -107,7 +107,7 @@ func TestOAuthCredentialProviderIsolation(t *testing.T) {
 	require.NoError(t, store.Save(t.Context(), "grace", oauthTestKey("gmail", tokenURL), &oauth2.Token{AccessToken: "grace-gmail"}))
 	require.NoError(t, store.Save(t.Context(), "ada", oauthTestKey("calendar", tokenURL), &oauth2.Token{AccessToken: "ada-calendar"}))
 	for _, pair := range [][2]string{{"ada", "gmail"}, {"grace", "gmail"}, {"ada", "calendar"}} {
-		credential, err := provider.Resolve(t.Context(), pair[0], Connector{Name: pair[1], Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}, map[string]any{"namespace": "spoofed"})
+		credential, err := provider.Resolve(t.Context(), pair[0], ServerConfig{Name: pair[1], Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}, map[string]any{"namespace": "spoofed"})
 		require.NoError(t, err)
 		token, err := credential.TokenSource.Token()
 		require.NoError(t, err)
@@ -115,13 +115,13 @@ func TestOAuthCredentialProviderIsolation(t *testing.T) {
 	}
 
 	// Missing identity is an auth error; missing OAuth settings fail before reading tokens.
-	_, err := provider.Resolve(t.Context(), "", Connector{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}, map[string]any{"namespace": "ada"})
+	_, err := provider.Resolve(t.Context(), "", ServerConfig{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}, map[string]any{"namespace": "ada"})
 	var authError *agents.ToolsetError
 	require.ErrorAs(t, err, &authError)
 	require.Equal(t, agents.ToolsetErrorAuth, authError.Kind)
-	_, err = provider.Resolve(t.Context(), "ada", Connector{Name: "gmail", Endpoint: "https://attacker.example/mcp"}, nil)
+	_, err = provider.Resolve(t.Context(), "ada", ServerConfig{Name: "gmail", Endpoint: "https://attacker.example/mcp"}, nil)
 	require.Error(t, err)
-	_, err = provider.Resolve(t.Context(), "unknown", Connector{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}, nil)
+	_, err = provider.Resolve(t.Context(), "unknown", ServerConfig{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}, nil)
 	require.ErrorIs(t, err, ErrCredentialNotFound)
 }
 
@@ -133,7 +133,7 @@ func TestOAuthRefreshErrorRedaction(t *testing.T) {
 	defer server.Close()
 	provider, store := oauthTestProvider(t, server.URL)
 	require.NoError(t, store.Save(t.Context(), "ada", oauthTestKey("gmail", server.URL), &oauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(-time.Hour)}))
-	credential, err := provider.Resolve(t.Context(), "ada", Connector{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(server.URL)}, nil)
+	credential, err := provider.Resolve(t.Context(), "ada", ServerConfig{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(server.URL)}, nil)
 	require.NoError(t, err)
 	_, err = credential.TokenSource.Token()
 	require.Error(t, err)

@@ -64,11 +64,11 @@ func WithAttachmentStore(store attachments.UploadStore) Option {
 	return func(o *options) { o.attachmentStore = store }
 }
 
-// WithMCPClient mounts connector management and OAuth routes under /mcp (see
-// mcpclient.NewHandler). Pass the agents'
-// whole mcpclient.Client, whose store users write to, and its OAuth provider
-// through mcpclient.WithOAuth. The handler always uses AG-UI's authenticated
-// namespace resolver.
+// WithMCPClient mounts the connector listing and OAuth routes under /mcp (see
+// mcpclient.NewHandler). Pass the agents' whole mcpclient.Client and its OAuth
+// provider through mcpclient.WithOAuth. The handler always uses AG-UI's
+// authenticated namespace resolver. A host whose store keeps users' own
+// servers serves the routes that change them itself.
 func WithMCPClient(client *mcpclient.Client, handlerOptions ...mcpclient.HandlerOption) Option {
 	return func(o *options) { o.mcpClient = client; o.mcpOptions = handlerOptions }
 }

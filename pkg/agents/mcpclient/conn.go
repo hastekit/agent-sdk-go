@@ -28,7 +28,7 @@ type serverConn struct {
 	// stops two clients being built with one name.
 	Name string
 
-	// Namespace is the configuration owner; empty identifies a global definition.
+	// Namespace is the namespace that owns the definition; empty if none does.
 	Namespace string
 
 	Transport string

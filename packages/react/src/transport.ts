@@ -180,7 +180,7 @@ export function createAGUITransport(
       return response.status === 204;
     },
 
-    // Manage the user's MCP servers. A server without an MCP store has none.
+    // List the app's MCP servers. A server without an MCP client has none.
     mcp: {
       async list(signal) {
         let response: Response;
@@ -193,24 +193,6 @@ export function createAGUITransport(
         if (response.status === 501)
           throw new HTTPError(501, "MCP server listing is not supported");
         return ((await response.json()) as Omit<MCPServer, "enabled">[]) ?? [];
-      },
-      async save(name, config, signal) {
-        const response = await request(mcpPath(name), {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(config),
-          signal,
-        });
-        if (response.status === 501)
-          throw new HTTPError(501, "MCP server management is not supported");
-      },
-      async remove(name, signal) {
-        const response = await request(mcpPath(name), {
-          method: "DELETE",
-          signal,
-        });
-        if (response.status === 501)
-          throw new HTTPError(501, "MCP server management is not supported");
       },
       connectUrl: (name) => `${mcpPath(name)}/connect`,
       callbackUrl: (name) => absolute(`${mcpPath(name)}/callback`),

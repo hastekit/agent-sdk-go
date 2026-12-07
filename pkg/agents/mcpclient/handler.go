@@ -3,9 +3,7 @@ package mcpclient
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"sort"
 	"strings"
 )
 
@@ -35,25 +33,33 @@ type ConnectorInfo struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace,omitempty"`
 	Transport string `json:"transport,omitempty"`
-	ReadOnly  bool   `json:"readOnly"`
-	OAuth     bool   `json:"oauth"`
-	// Error explains why a user-owned definition is unusable; delete or replace it to recover.
+	// ReadOnly marks a server no namespace owns (an empty Namespace). One a
+	// namespace owns is its to change, through whatever routes the host
+	// serves for them.
+	ReadOnly bool `json:"readOnly"`
+	// AlwaysOn marks a server no run can turn off or narrow.
+	AlwaysOn bool `json:"alwaysOn"`
+	OAuth    bool `json:"oauth"`
+	// Error explains why the definition is unusable.
 	Error string `json:"error,omitempty"`
 	// Connected reports whether the requester has authorized an OAuth server. It is
 	// set only when the handler serves OAuth routes, so a client can offer connect.
 	Connected *bool `json:"connected,omitempty"`
 }
 
-// NewHandler serves GET /, PUT /{server}, DELETE /{server}, and optional OAuth
-// GET /{server}/connect, GET /{server}/callback and POST /{server}/callback
-// routes; the POST finishes an attempt the app's own page relays (see
-// OAUTH.md). Mount with http.StripPrefix.
+// NewHandler serves GET / and optional OAuth GET /{server}/connect,
+// GET /{server}/callback and POST /{server}/callback routes; the POST finishes
+// an attempt the app's own page relays (see OAUTH.md). Mount with
+// http.StripPrefix.
 //
-// It shows the requester client's catalog, global servers read-only, so pass
-// the agents' whole client, not one narrowed with Only. Writes go to the
-// client's store, restricted to the authenticated namespace, and are refused
-// when the store is not a MutableStore. Without a namespace resolver, or for
-// SystemNamespace, requests fail closed. Pending OAuth state is process-local.
+// It lists the requester's catalog, so pass the agents' whole client, not one
+// narrowed with Only. It never writes definitions: a host whose store keeps
+// each namespace's own servers serves routes to change them itself, checking
+// each with ValidateServerConfig and revoking a removed server's grant with
+// OAuthCredentialProvider.Disconnect. Without a namespace resolver requests
+// fail closed. Authorizations in progress are sealed into their OAuth states,
+// so a callback may reach any process whose provider has the same
+// AuthorizationKey.
 func NewHandler(client *Client, options ...HandlerOption) http.Handler {
 	settings := handlerOptions{}
 	for _, option := range options {
@@ -65,13 +71,10 @@ func NewHandler(client *Client, options ...HandlerOption) http.Handler {
 		client = NewClient(nil)
 	}
 	h := &configHandler{client: client, options: settings}
-	h.store, _ = client.store.(MutableStore)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.list)
-	mux.HandleFunc("PUT /{server}", h.put)
-	mux.HandleFunc("DELETE /{server}", h.remove)
 	if settings.oauth != nil {
-		oauth := &oauthHandler{provider: settings.oauth, client: h.client, namespace: h.namespace, pending: make(map[string]pendingAuthorization)}
+		oauth := &oauthHandler{provider: settings.oauth, client: h.client, namespace: h.namespace}
 		mux.HandleFunc("GET /{server}/connect", oauth.connect)
 		mux.HandleFunc("GET /{server}/callback", oauth.callback)
 		mux.HandleFunc("POST /{server}/callback", oauth.complete)
@@ -80,8 +83,6 @@ func NewHandler(client *Client, options ...HandlerOption) http.Handler {
 }
 
 type configHandler struct {
-	// store is the client's store when it can be written, else nil.
-	store   MutableStore
 	client  *Client
 	options handlerOptions
 }
@@ -93,141 +94,40 @@ func (h *configHandler) namespace(r *http.Request) (string, error) {
 	return h.options.namespace(r)
 }
 
-// resolve scopes every catalog read and write to authenticated application identity.
-func (h *configHandler) resolve(w http.ResponseWriter, r *http.Request) (string, catalog, bool) {
+func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	namespace, err := h.namespace(r)
-	if err != nil || strings.TrimSpace(namespace) == "" || namespace == SystemNamespace {
+	if err != nil || strings.TrimSpace(namespace) == "" {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
-		return "", catalog{}, false
+		return
 	}
 	resolved, err := h.client.listServerConfigs(r.Context(), namespace, nil)
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)
-		return "", catalog{}, false
-	}
-	return namespace, resolved, true
-}
-
-func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
-	namespace, resolved, ok := h.resolve(w, r)
-	if !ok {
 		return
 	}
 
-	// Return safe summaries rather than serializing configuration secrets to the browser.
-	result := make([]ConnectorInfo, 0, len(resolved.configs)+len(resolved.invalid))
-	for _, config := range resolved.configs {
+	// Return safe summaries rather than serializing configuration secrets to
+	// the browser. Unusable records stay visible, with why.
+	result := make([]ConnectorInfo, 0, len(resolved.names))
+	for _, name := range resolved.names {
+		config, valid := resolved.configs[name]
+		if !valid {
+			owner := resolved.owners[name]
+			result = append(result, ConnectorInfo{Name: name, Namespace: owner, ReadOnly: owner == "", Error: resolved.invalid[name].Error()})
+			continue
+		}
 		info := ConnectorInfo{
 			Name: config.Name, Namespace: config.Namespace, Transport: config.Transport,
-			ReadOnly: config.Namespace == "" || h.store == nil, OAuth: config.Authorization != nil,
+			ReadOnly: config.Namespace == "", AlwaysOn: config.AlwaysOn, OAuth: config.Authorization != nil,
 		}
 		if h.options.oauth != nil && config.Authorization != nil {
-			_, err := h.options.oauth.store.Load(r.Context(), namespace, OAuthCredentialKey(connectorFor(config)))
+			_, err := h.options.oauth.store.Load(r.Context(), namespace, OAuthCredentialKey(config))
 			connected := err == nil
 			info.Connected = &connected
 		}
 		result = append(result, info)
 	}
-
-	// Unusable records stay visible to their owner, who can delete or replace them.
-	for name, err := range resolved.invalid {
-		result = append(result, ConnectorInfo{
-			Name: name, Namespace: namespace, ReadOnly: h.store == nil, Error: err.Error(),
-		})
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)
-}
-
-// writer protects globals regardless of the namespace specified in an incoming JSON body.
-func (h *configHandler) writer(w http.ResponseWriter, r *http.Request) (string, catalog, MutableStore, bool) {
-	namespace, resolved, ok := h.resolve(w, r)
-	if !ok {
-		return "", catalog{}, nil, false
-	}
-	name := r.PathValue("server")
-	if config, exists := resolved.configs[name]; exists && config.Namespace == "" {
-		http.Error(w, "Global MCP configurations are read-only", http.StatusForbidden)
-		return "", catalog{}, nil, false
-	}
-	if h.store == nil {
-		http.Error(w, "MCP configuration store is read-only", http.StatusForbidden)
-		return "", catalog{}, nil, false
-	}
-	return namespace, resolved, h.store, true
-}
-
-func (h *configHandler) put(w http.ResponseWriter, r *http.Request) {
-	namespace, _, store, ok := h.writer(w, r)
-	if !ok {
-		return
-	}
-
-	// Accept one bounded JSON definition; identity and name come from the trusted route context.
-	var config ServerConfig
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&config); err != nil {
-		http.Error(w, "Invalid MCP configuration", http.StatusBadRequest)
-		return
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		http.Error(w, "Expected one MCP configuration", http.StatusBadRequest)
-		return
-	}
-	config.Name = r.PathValue("server")
-	config.Namespace = namespace
-	if err := validateServerConfig(config); err != nil {
-		http.Error(w, "Invalid MCP configuration", http.StatusBadRequest)
-		return
-	}
-	if err := store.Put(r.Context(), namespace, config); err != nil {
-		configWriteError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h *configHandler) remove(w http.ResponseWriter, r *http.Request) {
-	namespace, resolved, store, ok := h.writer(w, r)
-	if !ok {
-		return
-	}
-
-	// Forget the user's grant before the definition, so a failure never leaves an orphaned token.
-	if config, exists := resolved.configs[r.PathValue("server")]; exists && config.Authorization != nil && h.options.oauth != nil {
-		key := OAuthCredentialKey(connectorFor(config))
-		lock := h.options.oauth.credentialLock(namespace, key)
-		lock.Lock()
-		err := h.options.oauth.store.Delete(r.Context(), namespace, key)
-		// A client registered for a discovered server goes with it.
-		if clients, ok := h.options.oauth.store.(OAuthClientStore); ok && err == nil {
-			err = clients.DeleteOAuthClient(r.Context(), namespace, key)
-		}
-		lock.Unlock()
-		if err != nil {
-			http.Error(w, "Unable to remove MCP authorization", http.StatusInternalServerError)
-			return
-		}
-	}
-	if err := store.Delete(r.Context(), namespace, r.PathValue("server")); err != nil {
-		configWriteError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func configWriteError(w http.ResponseWriter, err error) {
-	if errors.Is(err, ErrReadOnlyConfig) {
-		http.Error(w, "MCP configuration is read-only", http.StatusForbidden)
-		return
-	}
-	http.Error(w, "Unable to persist MCP configuration", http.StatusInternalServerError)
-}
-
-// connectorFor names the definition the way credential providers see it.
-func connectorFor(config ServerConfig) Connector {
-	return Connector{Namespace: config.Namespace, Name: config.Name, Endpoint: config.Endpoint, Authorization: config.Authorization}
 }

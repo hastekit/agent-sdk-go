@@ -553,7 +553,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 	// Connect to MCP servers, and list the tools. A server that could not be
 	// listed is reported to the model through the prompt's Dependencies below
 	// rather than ending the run.
-	connectors, mcpTools, err := e.PrepareMCPTools(ctx, in)
+	connectorStatus, mcpTools, err := e.PrepareMCPTools(ctx, in)
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: run.GetRunID()}, err
 	}
@@ -627,7 +627,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			DeferredTools: deferredToolInfos,
 			Skills:        skills,
 			SkillHint:     skillHint,
-			Connectors:    connectors,
+			Connectors:    connectorStatus,
 		})
 		if err != nil {
 			return &AgentOutput{Status: agentstate.RunStatusError, RunID: runId}, err

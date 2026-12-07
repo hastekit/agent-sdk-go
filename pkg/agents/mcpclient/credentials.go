@@ -18,23 +18,6 @@ import (
 // request the connection makes, so a run that pauses for an hour and resumes
 // presents a token minted after the pause rather than before it.
 
-// Connector identifies the MCP server a credential is being asked for. One
-// provider usually serves an agent's whole set of them — a token store does
-// not want to be instantiated once per server — so it has to be told which one
-// each call is about.
-//
-// Name is that identity: the name the connector was constructed with, the same
-// one it is reported under in the agent's prompt. Endpoint comes along because
-// a store keyed by resource URI would otherwise have to keep its own map from
-// one to the other, duplicating configuration that already lives here.
-type Connector struct {
-	// Namespace identifies the configuration scope; empty means global.
-	Namespace     string
-	Name          string
-	Endpoint      string
-	Authorization *OAuthConfig
-}
-
 // Credential is what a provider resolved for one connector on one run: where
 // the tokens come from, and whose they are.
 //
@@ -80,29 +63,32 @@ type Credential struct {
 // CredentialProvider resolves the access token for one MCP server.
 //
 // Resolve is called once per tool call — and once per listing — with the
-// execution namespace, connector, and run context. Namespace is a separate,
+// execution namespace, the server's definition, and run context. One provider
+// usually serves a client's whole catalog, so the definition says which server
+// each call is about: its Name, the name it is listed and reported under, and
+// its Endpoint, for a store keyed by resource URI. Namespace is a separate,
 // authoritative user/subject identifier; do not derive it from runContext.
 //
-// A connector with a non-empty Namespace is a user-owned definition whose
+// A server with a non-empty Namespace is a user-owned definition whose
 // endpoint the user chose. The client only calls a provider for one when it
 // carries its own Authorization (OAuth); never return application-held tokens
-// for such a connector. The client calls its own provider for connectors that
-// set Authorization or UseCredentials, OAuthCredentialProvider serving the
-// first, and a server's CredentialsProvider for that server alone.
+// for such a server. The client calls its own provider for servers that set
+// Authorization or UseCredentials, OAuthCredentialProvider serving the first,
+// and a server's CredentialsProvider for that server alone.
 //
 // Returning nil, or a Credential with no TokenSource, means "no auth".
 //
 // Only the http transports present a token. A stdio server is a child process
 // with no request to put a header on; give it credentials through withEnv.
 type CredentialProvider interface {
-	Resolve(ctx context.Context, namespace string, connector Connector, runContext map[string]any) (*Credential, error)
+	Resolve(ctx context.Context, namespace string, server ServerConfig, runContext map[string]any) (*Credential, error)
 }
 
 // CredentialProviderFn adapts a function to CredentialProvider.
-type CredentialProviderFn func(ctx context.Context, namespace string, connector Connector, runContext map[string]any) (*Credential, error)
+type CredentialProviderFn func(ctx context.Context, namespace string, server ServerConfig, runContext map[string]any) (*Credential, error)
 
-func (f CredentialProviderFn) Resolve(ctx context.Context, namespace string, connector Connector, runContext map[string]any) (*Credential, error) {
-	return f(ctx, namespace, connector, runContext)
+func (f CredentialProviderFn) Resolve(ctx context.Context, namespace string, server ServerConfig, runContext map[string]any) (*Credential, error) {
+	return f(ctx, namespace, server, runContext)
 }
 
 // withCredentials installs the provider selected by the aggregate client.
@@ -126,9 +112,7 @@ func (srv *server) credentialsFor(ctx context.Context, namespace string, runCont
 		return nil, "", nil
 	}
 
-	connector := Connector{Name: srv.Name, Endpoint: srv.Endpoint, Namespace: srv.namespace, Authorization: srv.authorization}
-
-	cred, err := srv.credentials.Resolve(ctx, namespace, connector, runContext)
+	cred, err := srv.credentials.Resolve(ctx, namespace, srv.config, runContext)
 	if err != nil {
 		return nil, "", fmt.Errorf("mcp: resolving credentials for %q: %w", srv.Name, err)
 	}

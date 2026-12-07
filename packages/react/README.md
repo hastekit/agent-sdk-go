@@ -355,11 +355,10 @@ are sent when the run has paused.
 
 ## MCP servers
 
-When the server has an MCP store, the client loads the user's MCP servers from
-`GET /mcp` on mount. The list is not scoped to an agent. Global servers are the
-developer's: always on and read-only. The user's own servers are on unless
-turned off. Use `mcpServers`, `loadingMCPServers`, `mcpServersError`, and
-`refreshMCPServers()` for the list. A server without an MCP store returns an
+When the server has an MCP client, the client loads its MCP servers from
+`GET /mcp` on mount. The list is not scoped to an agent. A server marked
+`alwaysOn` cannot be turned off; any other is on unless turned off. Use `mcpServers`, `loadingMCPServers`, `mcpServersError`, and
+`refreshMCPServers()` for the list. A server without an MCP client returns an
 empty list, and custom transports may omit `transport.mcp`.
 
 ```tsx
@@ -371,7 +370,7 @@ return chat.mcpServers.map((server) => (
       <input
         type="checkbox"
         checked={server.enabled}
-        disabled={!server.namespace} // global servers stay on
+        disabled={server.alwaysOn}
         onChange={(event) =>
           chat.setMCPServerEnabled(server.name, event.target.checked)
         }
@@ -383,20 +382,14 @@ return chat.mcpServers.map((server) => (
         Connect
       </a>
     )}
-    {server.namespace && (
-      <button onClick={() => chat.removeMCPServer(server.name)}>Remove</button>
-    )}
   </div>
 ));
 ```
 
-`saveMCPServer(name, config)` adds or replaces one of the user's servers: an
-`endpoint`, optional `transport` (`streamable-http` or `sse`), `toolPrefix`,
-literal `headers` for API keys, and optional OAuth `authorization`. For OAuth,
-set `redirectUrl` to `mcpCallbackUrl(name)` and open `mcpConnectUrl(name)` in a
-new tab to sign in; `connected` reports whether the user has. The server rejects
-templates, private network addresses, and names taken by global servers.
-`removeMCPServer(name)` also forgets the user's OAuth grant for that server.
+The app decides which servers there are; the package only lists them. For a
+server that signs in with OAuth, open `mcpConnectUrl(name)` in a new tab;
+`connected` reports whether the user has. `mcpCallbackUrl(name)` is the callback
+route to register with the provider.
 
 The client sends turned-off servers as `forwardedProps.mcp` with a `disable`
 array, like skills. `resetMCPServers()` turns every server back on.

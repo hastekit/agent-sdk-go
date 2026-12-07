@@ -3,34 +3,64 @@ package mcpclient
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
-// SystemNamespace is the namespace a Store keeps global servers under. A run's
-// namespace is never it: a Client refuses to list for it, and NewHandler to
-// manage it.
-const SystemNamespace = "system"
-
-// Store lists one namespace's server definitions in one consistent snapshot. A
-// Client reads global servers from it under SystemNamespace, and each run's
-// own under the run's namespace (see NewClient). FileStore is the SDK's; a
-// host can bring its own, such as one over a database, by implementing Store,
-// or MutableStore to let NewHandler save definitions to it.
+// Store is where a Client gets its MCP servers. The client reads it on every
+// listing and every call, so servers added at run time appear on the next run.
 //
-// Implementations must keep namespaces apart and be safe for concurrent
-// callers. A definition that cannot be read may still be listed by name, with
-// no settings: the client then reports it unusable, and its owner can delete
-// or replace it.
+// The SDK's stores, InlineStore and FileStore, serve the same servers to every
+// namespace. The namespace and run context are passed through so a host's own
+// Store can add servers for one namespace, such as from a database; such a
+// server sets Namespace to that namespace, and is held to user rules (see
+// ValidateServerConfig).
+//
+// A definition that fails validation, or a name listed twice, fails only its
+// own connector. Implementations must be safe for concurrent callers.
 type Store interface {
 	ListServerConfigs(ctx context.Context, namespace string, runContext map[string]any) ([]ServerConfig, error)
 }
 
-// MutableStore is a Store that also saves definitions. NewHandler validates
-// every definition before it reaches Put, and never writes SystemNamespace.
-type MutableStore interface {
-	Store
-	Put(ctx context.Context, namespace string, config ServerConfig) error
-	Delete(ctx context.Context, namespace, name string) error
+// InlineStore serves servers written in code to every namespace. Only
+// definitions written in code may carry a CredentialsProvider.
+type InlineStore struct {
+	configs []ServerConfig
+	err     error
 }
 
-// ErrReadOnlyConfig reports a write to a store that does not persist them.
-var ErrReadOnlyConfig = errors.New("MCP configuration is read-only")
+var _ Store = (*InlineStore)(nil)
+
+// NewInlineStore copies configs, so later changes to the caller's maps and
+// slices do not apply. Each must leave Namespace empty. Servers written in
+// code are checked here, so an invalid or duplicate one fails every listing.
+func NewInlineStore(configs ...ServerConfig) *InlineStore {
+	store := &InlineStore{}
+	names := map[string]bool{}
+	for _, config := range configs {
+		copy, err := cloneServerConfig(config)
+		switch {
+		case err != nil:
+		case copy.Namespace != "":
+			err = fmt.Errorf("inline MCP server %q must leave its namespace empty", copy.Name)
+		case names[copy.Name]:
+			err = fmt.Errorf("duplicate MCP server %q", copy.Name)
+		default:
+			err = validateServerConfig(copy)
+		}
+		names[copy.Name] = true
+		if err != nil {
+			store.err = errors.Join(store.err, err)
+			continue
+		}
+		store.configs = append(store.configs, copy)
+	}
+	return store
+}
+
+// ListServerConfigs returns the same servers whatever the namespace.
+func (s *InlineStore) ListServerConfigs(ctx context.Context, _ string, _ map[string]any) ([]ServerConfig, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return append([]ServerConfig{}, s.configs...), ctx.Err()
+}

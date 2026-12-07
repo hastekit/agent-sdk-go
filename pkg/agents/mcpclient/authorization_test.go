@@ -22,7 +22,7 @@ func TestOAuthSettingsComeFromServerConfig(t *testing.T) {
 	// A provider resolves any configured server without a registration phase.
 	provider := authorizationProvider(t)
 	require.NoError(t, provider.store.Save(t.Context(), "alice", oauthTestKey("mail", "https://accounts.example/token"), &oauth2.Token{AccessToken: "alice-token"}))
-	connector := Connector{Name: "mail", Endpoint: "https://mail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}
+	connector := ServerConfig{Name: "mail", Endpoint: "https://mail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}
 	credential, err := provider.Resolve(t.Context(), "alice", connector, nil)
 	require.NoError(t, err)
 	token, err := credential.TokenSource.Token()

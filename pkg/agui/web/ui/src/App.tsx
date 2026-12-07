@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
 import type { InputContent } from "@ag-ui/core";
 import { HastekitAgent } from "@hastekit/copilotkit";
-import { fetchMCPServers, isGlobalMCPServer, type MCPServerInfo } from "./api";
+import { fetchMCPServers, isAlwaysOnMCPServer, type MCPServerInfo } from "./api";
 import { AttachmentMessageView } from "./attachment-message";
 import { ComposerMCPContext, ComposerSkillsContext } from "./composer-menu";
 import { AgentLibrary } from "./agent-library";
@@ -37,7 +37,7 @@ import { useThreadList } from "./hooks/useThreadList";
 // answering them fires a fresh run with the spec's resume entries.
 
 // The user's own MCP servers can be turned off; the developer's global ones cannot.
-const isUserMCPServer = (server: MCPServerInfo) => !isGlobalMCPServer(server);
+const isOptionalMCPServer = (server: MCPServerInfo) => !isAlwaysOnMCPServer(server);
 
 export default function App() {
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +81,7 @@ export default function App() {
   // The user's own MCP servers are shared by every agent: loaded once,
   // remembered once per browser, and sent with every run and resume.
   const agentServers = useAgentServers(agentName);
-  const mcp = useCatalogChoices({ enabled: server.mcpStoreEnabled, storageKey: "hastekit-mcp", load: fetchMCPServers, optional: isUserMCPServer });
+  const mcp = useCatalogChoices({ enabled: server.mcpStoreEnabled, storageKey: "hastekit-mcp", load: fetchMCPServers, optional: isOptionalMCPServer });
   useEffect(() => {
     if (agent) agent.skillSelection = { disable: skills.disabled };
   }, [agent, skills.disabled]);
@@ -177,7 +177,6 @@ export default function App() {
         routinesLoading={routineList.loading}
         routineError={routineList.error}
         onManageRoutines={server.routinesEnabled ? () => setRoutinesOpen(true) : undefined}
-        onManageMCP={server.mcpStoreEnabled ? () => setMCPLibraryOpen(true) : undefined}
         onManageAgents={manageAgents}
         onRetry={threadList.refresh}
         listingSupported={threadList.supported}

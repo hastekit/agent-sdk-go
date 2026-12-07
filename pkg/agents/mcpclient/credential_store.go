@@ -26,8 +26,8 @@ type CredentialStore interface {
 	Delete(context.Context, string, string) error
 }
 
-// OAuthClient is the OAuth client and endpoints the MCP SDK's authorization flow
-// resolved for a server whose endpoints are discovered: the client the config
+// OAuthClient is the OAuth client and endpoints an authorization resolved for
+// a server whose endpoints are discovered: the client the config
 // names, or one registered with the authorization server (RFC 7591). Refreshing
 // the grant needs them, and a later authorization reuses the registration.
 type OAuthClient struct {
@@ -37,6 +37,18 @@ type OAuthClient struct {
 	TokenURL     string           `json:"tokenUrl"`
 	AuthStyle    oauth2.AuthStyle `json:"authStyle,omitempty"`
 	Scopes       []string         `json:"scopes,omitempty"`
+}
+
+// oauth2Config is the client as golang.org/x/oauth2 takes it, redirecting to
+// redirectURL.
+func (c *OAuthClient) oauth2Config(redirectURL string) oauth2.Config {
+	return oauth2.Config{
+		ClientID:     c.ClientID,
+		ClientSecret: c.ClientSecret,
+		RedirectURL:  redirectURL,
+		Scopes:       c.Scopes,
+		Endpoint:     oauth2.Endpoint{AuthURL: c.AuthURL, TokenURL: c.TokenURL, AuthStyle: c.AuthStyle},
+	}
 }
 
 // OAuthClientStore is implemented by a CredentialStore that can also keep the

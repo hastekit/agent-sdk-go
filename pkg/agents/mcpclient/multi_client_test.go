@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -34,68 +33,22 @@ func catalogConfig(name, endpoint string) ServerConfig {
 	return ServerConfig{Name: name, Endpoint: endpoint, Transport: TransportStreamableHTTP, ToolPrefix: name + "__"}
 }
 
-// newTestStore is a FileStore in a folder of the test's own.
-func newTestStore(t *testing.T) *FileStore {
-	t.Helper()
-	store, err := NewFileStore(t.TempDir())
-	require.NoError(t, err)
-	return store
-}
-
-func TestFileStoreScopeIsolationAndRoundTrip(t *testing.T) {
-	// The store keeps one name per namespace and returns only the requested one:
-	// SystemNamespace is a key like any other.
-	root := t.TempDir()
-	store, err := NewFileStore(root)
-	require.NoError(t, err)
-	for _, scope := range []string{SystemNamespace, "alice", "bob"} {
-		config := catalogConfig("same", "https://example.test/"+scope)
-		config.Namespace = "forged"
-		require.NoError(t, store.Put(t.Context(), scope, config))
-	}
-	require.FileExists(t, filepath.Join(root, "system", "same.json"))
-	require.FileExists(t, filepath.Join(root, "user", "alice", "same.json"))
-	visible, err := store.ListServerConfigs(t.Context(), "alice", nil)
-	require.NoError(t, err)
-	require.Len(t, visible, 1)
-	require.Equal(t, "https://example.test/alice", visible[0].Endpoint)
-	// The file's path, not its content, says whose it is.
-	require.Empty(t, visible[0].Namespace)
-	visible, err = store.ListServerConfigs(t.Context(), SystemNamespace, nil)
-	require.NoError(t, err)
-	require.Len(t, visible, 1)
-	require.Equal(t, "https://example.test/system", visible[0].Endpoint)
-
-	// Namespace writes and deletes never modify another namespace's definition with the same name.
-	require.NoError(t, store.Delete(t.Context(), "alice", "same"))
-	visible, err = store.ListServerConfigs(t.Context(), "alice", nil)
-	require.NoError(t, err)
-	require.Empty(t, visible)
-	visible, err = store.ListServerConfigs(t.Context(), "bob", nil)
-	require.NoError(t, err)
-	require.Len(t, visible, 1)
-	reopened, err := NewFileStore(root)
-	require.NoError(t, err)
-	again, err := reopened.ListServerConfigs(t.Context(), "bob", nil)
-	require.NoError(t, err)
-	require.Equal(t, visible, again)
-}
-
 func TestClientGlobalPrecedenceSelectionAndExecution(t *testing.T) {
 	store := newTestStore(t)
 	global := catalogConfig("docs", catalogServer(t, "global"))
 	global.ToolFilter = ToolFilter{Include: []string{"read", "write"}}
-	require.NoError(t, store.Put(t.Context(), SystemNamespace, global))
+	global.AlwaysOn = true
+	require.NoError(t, store.Put(t.Context(), "", global))
 	require.NoError(t, store.Put(t.Context(), "alice", catalogConfig("docs", "https://down.invalid/mcp")))
 	user := catalogConfig("private", userCatalogServer(t, "alice"))
 	require.NoError(t, store.Put(t.Context(), "alice", user))
 	require.NoError(t, store.Put(t.Context(), "bob", catalogConfig("bob", "https://down.invalid/mcp")))
-	// One store holds both: SystemNamespace holds the globals.
+	// One store holds both: "" holds the globals.
 	client := NewClient(store)
 
 	// User configuration cannot replace a global destination or re-enable its excluded
-	// tools, and a run narrows only the user's own server: the global keeps every
-	// configured tool even when the run tries to exclude them all.
+	// tools, and a run narrows only a server that is not always on: the global keeps
+	// every configured tool even when the run tries to exclude them all.
 	input := &agents.AgentInput{Namespace: "alice", MCP: agents.MCPSelection{
 		Tools: map[string]agents.MCPToolSelection{"docs": {Exclude: []string{"*"}}, "private": {Exclude: []string{"write", "hidden"}}},
 	}}
@@ -306,7 +259,7 @@ func TestStoredOAuthBindingsAreNamespaceScoped(t *testing.T) {
 
 	// Shared authorization setup does not force public servers to use OAuth.
 	public := catalogConfig("public", catalogServer(t, "public"))
-	require.NoError(t, store.Put(t.Context(), SystemNamespace, public))
+	require.NoError(t, store.Put(t.Context(), "", public))
 	statuses, tools, err := client.ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.Len(t, tools, 3)

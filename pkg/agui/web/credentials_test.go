@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
@@ -16,8 +17,15 @@ import (
 
 func TestMCPCredentialsThroughWebHandler(t *testing.T) {
 	// Exercise a real code exchange without contacting an external OAuth service.
+	var exchanged atomic.Bool
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if exchanged.Swap(true) {
+			// A code is exchanged once.
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"access_token":"private-access","refresh_token":"private-refresh","token_type":"Bearer","expires_in":3600}`))
 	}))
 	defer tokenServer.Close()
@@ -29,7 +37,7 @@ func TestMCPCredentialsThroughWebHandler(t *testing.T) {
 	require.NoError(t, err)
 
 	// OAuth settings are available to HTTP routes before any agent discovery.
-	configs := mcpclient.NewClient(nil, mcpclient.WithInlineServers(mcpclient.ServerConfig{
+	configs := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
 		Name: "gmail", Endpoint: "https://mcp.example/gmail",
 		Authorization: &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: callbackURL, AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL},
 	}))
@@ -79,14 +87,15 @@ func TestMCPCredentialsThroughWebHandler(t *testing.T) {
 
 	// Store the result under the chat namespace and resolve it through the shared MCP provider.
 	require.Equal(t, http.StatusOK, request(callback, "alice", cookies[0]).Code)
-	credential, err := provider.Resolve(t.Context(), "alice", mcpclient.Connector{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: callbackURL, AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}}, nil)
+	credential, err := provider.Resolve(t.Context(), "alice", mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: callbackURL, AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}}, nil)
 	require.NoError(t, err)
 	token, err := credential.TokenSource.Token()
 	require.NoError(t, err)
 	require.Equal(t, "private-access", token.AccessToken)
 	_, err = store.Load(t.Context(), "bob", "gmail")
 	require.ErrorIs(t, err, mcpclient.ErrCredentialNotFound)
-	require.Equal(t, http.StatusBadRequest, request(callback, "alice", cookies[0]).Code)
+	// A replay brings back a code the authorization server already exchanged.
+	require.Equal(t, http.StatusBadGateway, request(callback, "alice", cookies[0]).Code)
 }
 
 // An app that authenticates with headers starts sign-in from a script and
@@ -103,7 +112,7 @@ func TestMCPCredentialsFromScriptThroughWebHandler(t *testing.T) {
 	provider, err := mcpclient.NewOAuthCredentialProvider(mcpclient.OAuthCredentialProviderConfig{Store: store})
 	require.NoError(t, err)
 	authorization := &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: "https://app.example/oauth-callback.html", AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}
-	configs := mcpclient.NewClient(nil, mcpclient.WithInlineServers(mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: authorization}))
+	configs := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: authorization}))
 	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
 		return r.Header.Get("Subject"), nil
 	}))
@@ -127,7 +136,7 @@ func TestMCPCredentialsFromScriptThroughWebHandler(t *testing.T) {
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, relay)
 	require.Equal(t, http.StatusNoContent, response.Code)
-	token, err := store.Load(t.Context(), "alice", mcpclient.OAuthCredentialKey(mcpclient.Connector{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: authorization}))
+	token, err := store.Load(t.Context(), "alice", mcpclient.OAuthCredentialKey(mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: authorization}))
 	require.NoError(t, err)
 	require.Equal(t, "private-refresh", token.RefreshToken)
 }

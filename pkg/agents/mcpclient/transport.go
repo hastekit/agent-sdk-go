@@ -178,7 +178,7 @@ func newHTTPClient(conn serverConn) (*http.Client, *authStatus) {
 	rt := &mcpRoundTripper{server: conn.Name, headers: conn.Headers, tokens: conn.TokenSource, auth: auth}
 	client := &http.Client{Transport: rt}
 
-	// The definition's owner determines policy; a global server can still run for any user.
+	// The definition's owner determines policy; one no namespace owns can still run for any user.
 	if conn.Namespace != "" {
 		rt.base = publicRoundTripper{base: userHTTPTransport}
 		rt.origin, _ = url.Parse(conn.Endpoint)

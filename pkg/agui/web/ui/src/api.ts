@@ -239,43 +239,24 @@ export async function runRoutineNow(id: string): Promise<{ id: string }> {
   return routineRequest(`/${encodeURIComponent(id)}/run`, { method: "POST" });
 }
 
-// One MCP server the user can see. Global servers (no namespace) are the
-// developer's: always on and read-only. The user's own are on unless turned off.
+// One MCP server the user can see. An always-on server cannot be turned off;
+// any other is on unless turned off. A server with a namespace is the user's own.
 export interface MCPServerInfo {
   name: string;
   namespace?: string;
   transport?: string;
   readOnly: boolean;
+  alwaysOn: boolean;
   oauth: boolean;
   // Present when OAuth connect is available: whether this user has connected.
   connected?: boolean;
   error?: string;
 }
 
-// A user-owned remote server. Headers are literal (API keys); the server rejects
-// templates, private addresses, and names taken by global servers.
-export interface MCPServerConfig {
-  endpoint: string;
-  transport?: "streamable-http" | "sse";
-  toolPrefix?: string;
-  headers?: Record<string, string>;
-  // Only redirectUrl is required: without a client ID the server discovers the
-  // authorization server and registers a client there. authUrl and tokenUrl pin
-  // the endpoints for servers that publish no metadata, and need a clientId.
-  authorization?: {
-    clientId?: string;
-    clientSecret?: string;
-    authUrl?: string;
-    tokenUrl?: string;
-    redirectUrl: string;
-    scopes?: string[];
-  };
-}
-
 const mcpPath = (name: string) => `${API}/mcp/${encodeURIComponent(name)}`;
 
-export function isGlobalMCPServer(server: MCPServerInfo): boolean {
-  return !server.namespace;
+export function isAlwaysOnMCPServer(server: MCPServerInfo): boolean {
+  return server.alwaysOn;
 }
 
 export async function fetchMCPServers(): Promise<MCPServerInfo[]> {
@@ -285,21 +266,8 @@ export async function fetchMCPServers(): Promise<MCPServerInfo[]> {
   return (await r.json()) ?? [];
 }
 
-export async function saveMCPServer(name: string, config: MCPServerConfig): Promise<void> {
-  const r = await fetch(mcpPath(name), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(config) });
-  if (!r.ok) throw new Error(await r.text());
-}
-
-export async function deleteMCPServer(name: string): Promise<void> {
-  const r = await fetch(mcpPath(name), { method: "DELETE" });
-  if (!r.ok) throw new Error(await r.text());
-}
-
-// Open in a new tab to sign in; the provider must redirect to mcpCallbackUrl.
+// Open in a new tab to sign in; the provider redirects to the server's callback route.
 export function mcpConnectUrl(name: string): string {
   return `${mcpPath(name)}/connect`;
 }
 
-export function mcpCallbackUrl(name: string): string {
-  return new URL(`${mcpPath(name)}/callback`, window.location.href).toString();
-}

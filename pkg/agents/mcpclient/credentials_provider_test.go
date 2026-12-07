@@ -83,7 +83,7 @@ func (p *hostTokens) signIn(namespace, token string) {
 	p.tokens[namespace] = token
 }
 
-func (p *hostTokens) Resolve(_ context.Context, namespace string, _ Connector, _ map[string]any) (*Credential, error) {
+func (p *hostTokens) Resolve(_ context.Context, namespace string, _ ServerConfig, _ map[string]any) (*Credential, error) {
 	p.asked.Add(1)
 	p.mu.Lock()
 	token, ok := p.tokens[namespace]
@@ -119,13 +119,13 @@ func TestCredentialsProviderValidation(t *testing.T) {
 }
 
 // A credentials provider is code's alone: a definition written in code keeps it
-// through the client's listing, while no JSON carries one, no store saves one,
+// through the client's listing, while no JSON carries one,
 // and a user's stored record that sets one is unusable.
 func TestCredentialsProviderIsCodeOnly(t *testing.T) {
 	provider := &hostTokens{}
 	config := ServerConfig{Name: "planner", Endpoint: "https://mcp.example/planner/mcp", CredentialsProvider: provider}
 
-	resolved, err := NewClient(nil, WithInlineServers(config)).listServerConfigs(t.Context(), "alice", nil)
+	resolved, err := NewClient(NewInlineStore(config)).listServerConfigs(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	require.NotNil(t, resolved.configs["planner"].CredentialsProvider, "a definition in code keeps its provider")
 
@@ -136,9 +136,9 @@ func TestCredentialsProviderIsCodeOnly(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"name":"planner","endpoint":"https://mcp.example/planner/mcp","credentialsProvider":{"x":1},"CredentialsProvider":"y"}`), &decoded))
 	assert.Nil(t, decoded.CredentialsProvider, "no JSON sets one")
 
-	files := newTestStore(t)
-	require.ErrorContains(t, files.Put(t.Context(), SystemNamespace, config), "WithInlineServers")
-	require.ErrorContains(t, files.Put(t.Context(), "alice", config), "credentials provider")
+	user := config
+	user.Namespace = "alice"
+	require.Error(t, ValidateServerConfig(user), "a namespace's server never has a provider of its own")
 
 	users := &recordStore{records: []ServerConfig{{Name: "mine", Namespace: "alice", Endpoint: "https://mcp.example/mine", CredentialsProvider: provider}}}
 	resolved, err = NewClient(users).listServerConfigs(t.Context(), "alice", nil)
@@ -154,17 +154,17 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 	own := providerTestResource(t, "list_programs", "own-token", &bearers)
 	shared := providerTestResource(t, "list_reports", "shared-token", &bearers)
 	var ownAsked, sharedAsked atomic.Int32
-	ownProvider := CredentialProviderFn(func(_ context.Context, namespace string, connector Connector, _ map[string]any) (*Credential, error) {
+	ownProvider := CredentialProviderFn(func(_ context.Context, namespace string, connector ServerConfig, _ map[string]any) (*Credential, error) {
 		ownAsked.Add(1)
 		assert.Equal(t, "planner", connector.Name)
 		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "own-token"}), Principal: namespace}, nil
 	})
-	sharedProvider := CredentialProviderFn(func(_ context.Context, namespace string, connector Connector, _ map[string]any) (*Credential, error) {
+	sharedProvider := CredentialProviderFn(func(_ context.Context, namespace string, connector ServerConfig, _ map[string]any) (*Credential, error) {
 		sharedAsked.Add(1)
 		assert.Equal(t, "reports", connector.Name)
 		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "shared-token"}), Principal: namespace}, nil
 	})
-	client := NewClient(nil, WithInlineServers(
+	client := NewClient(NewInlineStore(
 		ServerConfig{Name: "planner", Endpoint: own.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: ownProvider},
 		ServerConfig{Name: "reports", Endpoint: shared.URL + "/mcp", Transport: TransportStreamableHTTP, UseCredentials: true},
 	), WithCredentials(sharedProvider))
@@ -182,7 +182,7 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 	assert.True(t, crossed, "the shared provider's server got its token")
 
 	// A server with a provider of its own needs no client provider.
-	alone := NewClient(nil, WithInlineServers(ServerConfig{Name: "planner", Endpoint: own.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: ownProvider}))
+	alone := NewClient(NewInlineStore(ServerConfig{Name: "planner", Endpoint: own.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: ownProvider}))
 	statuses, _, err = alone.ListTools(t.Context(), "alice", nil)
 	require.NoError(t, err)
 	assert.True(t, statuses[0].Connected, statuses[0].Detail)
@@ -192,7 +192,7 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 // rebuilt with another provider never gets a session the first one opened.
 func TestPoolKeyNamesTheProvider(t *testing.T) {
 	first, second := &hostTokens{}, &hostTokens{}
-	fn := CredentialProviderFn(func(context.Context, string, Connector, map[string]any) (*Credential, error) { return nil, nil })
+	fn := CredentialProviderFn(func(context.Context, string, ServerConfig, map[string]any) (*Credential, error) { return nil, nil })
 	assert.Empty(t, authorizationDigest(nil, nil))
 	assert.Equal(t, authorizationDigest(nil, first), authorizationDigest(nil, first))
 	assert.NotEqual(t, authorizationDigest(nil, first), authorizationDigest(nil, second))
@@ -211,7 +211,7 @@ func TestClientMixesCredentialStrategies(t *testing.T) {
 	host := &hostTokens{}
 	oauth, err := NewOAuthCredentialProvider(OAuthCredentialProviderConfig{Store: fileTestStore(t)})
 	require.NoError(t, err)
-	client := NewClient(nil, WithInlineServers(
+	client := NewClient(NewInlineStore(
 		ServerConfig{Name: "planner", Endpoint: hosted.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: host},
 		ServerConfig{Name: "reports", Endpoint: static.URL + "/mcp", Transport: TransportStreamableHTTP, Headers: map[string]string{"Authorization": "Bearer static-token"}},
 		ServerConfig{Name: "assets", Endpoint: open.URL + "/mcp", Transport: TransportStreamableHTTP},
@@ -296,7 +296,7 @@ func TestOAuthRefreshesThroughCredentialUpdater(t *testing.T) {
 	store := &updatingStore{FileCredentialStore: fileTestStore(t)}
 	provider, err := NewOAuthCredentialProvider(OAuthCredentialProviderConfig{Store: store})
 	require.NoError(t, err)
-	connector := Connector{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(accounts.URL + "/token")}
+	connector := ServerConfig{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(accounts.URL + "/token")}
 	ctx := context.Background()
 	key := OAuthCredentialKey(connector)
 	require.NoError(t, store.Save(ctx, "alice", key, &oauth2.Token{AccessToken: "old", RefreshToken: "old-refresh", Expiry: time.Now().Add(-time.Minute)}))

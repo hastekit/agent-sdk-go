@@ -29,7 +29,7 @@ func main() {
 
 	model := client.Model("OpenAI/gpt-4.1-mini")
 
-	mcpClient := mcpclient.NewClient(nil, mcpclient.WithInlineServers(mcpclient.ServerConfig{Name: "users",
+	mcpClient := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "users",
 		Endpoint: "http://localhost:9001/sse",
 		Headers: map[string]string{
 			"token": "your-token",

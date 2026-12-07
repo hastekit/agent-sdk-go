@@ -54,7 +54,7 @@ export function ThreadsDrawer({ threads, activeThreadId, error, onSelect, onNew,
   // React 18 custom elements need property assignment and native event listeners.
   return createElement("copilotkit-threads-drawer", {
     ref, class: "hastekit-threads-drawer",
-    // Slotted navigation (agents/MCP/routines) must dismiss the mobile overlay too.
+    // Slotted navigation (agents, routines) must dismiss the mobile overlay too.
     onClick: (event: MouseEvent<HTMLElement>) => {
       if (event.target instanceof Element && event.target.closest("[slot]") && event.target.closest("button")) {
         ref.current!.open = false;

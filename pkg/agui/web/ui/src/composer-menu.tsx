@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { isGlobalMCPServer, type AgentServer, type MCPServerInfo, type SkillInfo } from "./api";
+import { isAlwaysOnMCPServer, type AgentServer, type MCPServerInfo, type SkillInfo } from "./api";
 
 export const ComposerSkillsContext = createContext<{
   // The agent's skills that can't be turned off: built in, or picked by its config.
@@ -41,11 +41,11 @@ function MCPSubmenu() {
         {error && <p className="composer-skills-hint" role="alert">{error}</p>}
         {!error && !servers.length && <p className="composer-skills-hint">{own ? "This agent uses no MCP servers." : "No MCP servers yet."}</p>}
         {servers.map(server => {
-          const always = own ? own.get(server.name) === true : isGlobalMCPServer(server);
+          const always = own ? own.get(server.name) === true : isAlwaysOnMCPServer(server);
           const checked = always || (choices[server.name] ?? true);
           const problem = server.error ? "Needs fixing in Manage MCP servers" : server.connected === false ? "Not connected · connect in Manage MCP servers" : "";
           const note = always
-            ? [isGlobalMCPServer(server) ? "Built in · always on" : "Yours · always on for this agent", problem].filter(Boolean).join(" · ")
+            ? [own ? "Always on for this agent" : "Always on", problem].filter(Boolean).join(" · ")
             : problem;
           return <Menu.CheckboxItem key={server.name} className="composer-skill" role="switch"
             aria-label={server.name} checked={checked} disabled={always}

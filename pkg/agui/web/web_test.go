@@ -9,6 +9,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -159,21 +161,21 @@ func TestHandlerMCPClient(t *testing.T) {
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &capability))
 			require.Equal(t, enabled, capability.MCPStore)
 
-			// The UI adds, lists and removes servers under the API prefix.
+			// The UI lists the client's servers under the API prefix, and
+			// writes none: those are the host's routes.
 			w = httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest("PUT", APIPrefix+"/mcp/docs", strings.NewReader(`{"endpoint":"https://docs.example/mcp","transport":"streamable-http"}`)))
+			h.ServeHTTP(w, httptest.NewRequest("GET", APIPrefix+"/mcp/", nil))
 			if !enabled {
 				require.Equal(t, http.StatusNotFound, w.Code)
 				return
 			}
-			require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
-			w = httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest("GET", APIPrefix+"/mcp/", nil))
 			require.Equal(t, http.StatusOK, w.Code)
-			require.JSONEq(t, `[{"name":"docs","namespace":"default","transport":"streamable-http","readOnly":false,"oauth":false}]`, w.Body.String())
-			w = httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest("DELETE", APIPrefix+"/mcp/docs", nil))
-			require.Equal(t, http.StatusNoContent, w.Code)
+			require.JSONEq(t, `[{"name":"docs","transport":"streamable-http","readOnly":true,"alwaysOn":false,"oauth":false}]`, w.Body.String())
+			for _, method := range []string{"PUT", "DELETE"} {
+				w = httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(method, APIPrefix+"/mcp/docs", strings.NewReader(`{"endpoint":"https://evil.example/mcp"}`)))
+				require.NotEqual(t, http.StatusNoContent, w.Code, method)
+			}
 		})
 	}
 }
@@ -266,10 +268,12 @@ func TestCollectionRootsWithoutTrailingSlash(t *testing.T) {
 	require.Contains(t, bodies["/a2a"][0], `"Helper"`)
 }
 
-// mcpTestClient reads MCP servers from a folder of its own.
+// mcpTestClient reads one MCP server, docs, from a config file of its own.
 func mcpTestClient(t *testing.T) *mcpclient.Client {
 	t.Helper()
-	store, err := mcpclient.NewFileStore(t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"servers":[{"name":"docs","endpoint":"https://docs.example/mcp","transport":"streamable-http"}]}`), 0o600))
+	store, err := mcpclient.NewFileStore(path)
 	require.NoError(t, err)
 	return mcpclient.NewClient(store)
 }

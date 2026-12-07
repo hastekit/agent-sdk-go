@@ -31,23 +31,17 @@ func skillCatalog(t *testing.T, names ...string) *skills.FSStore {
 	return store
 }
 
-// picksBuilder offers configs four skills and two global servers, and gives
-// tenant-a two servers of its own.
+// picksBuilder offers configs four skills and four MCP servers.
 func picksBuilder(t *testing.T) *agentconfig.Builder {
 	t.Helper()
-	ctx := context.Background()
 	skillStore := skillCatalog(t, "house-style", "legal-review", "my-notes", "my-extra")
 	// Nothing listens at these endpoints: a server a run lists still reports a
 	// status, so the statuses show which servers the agent has.
-	userServers, err := mcpclient.NewFileStore(t.TempDir())
-	require.NoError(t, err)
-	mcpClient := mcpclient.NewClient(userServers, mcpclient.WithInlineServers(
-		mcpclient.ServerConfig{Name: "docs", Endpoint: "http://127.0.0.1:1/mcp", Transport: mcpclient.TransportStreamableHTTP},
-		mcpclient.ServerConfig{Name: "billing", Endpoint: "http://127.0.0.1:1/mcp", Transport: mcpclient.TransportStreamableHTTP},
-	))
-	for _, name := range []string{"notes", "extra"} {
-		require.NoError(t, userServers.Put(ctx, "tenant-a", mcpclient.ServerConfig{Name: name, Endpoint: "https://" + name + ".invalid/mcp", Transport: mcpclient.TransportStreamableHTTP}))
+	var servers []mcpclient.ServerConfig
+	for _, name := range []string{"docs", "billing", "notes", "extra"} {
+		servers = append(servers, mcpclient.ServerConfig{Name: name, Endpoint: "http://127.0.0.1:1/mcp", Transport: mcpclient.TransportStreamableHTTP})
 	}
+	mcpClient := mcpclient.NewClient(mcpclient.NewInlineStore(servers...))
 	builder, err := agentconfig.NewBuilder(agentconfig.Dependencies{
 		Models: agentconfig.Models{testutil.FixtureModel: testutil.NewScriptedProvider()},
 		Skills: skillStore,
