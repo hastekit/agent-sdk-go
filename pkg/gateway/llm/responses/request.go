@@ -63,6 +63,11 @@ type ReasoningParam struct {
 	Summary      *string `json:"summary"` // "auto", "concise", "detailed"
 	Effort       *string `json:"effort"`  // "none", "low", "medium", "high", "xhigh"
 	BudgetTokens *int    `json:",omitempty"`
+
+	// Display selects which reasoning text comes back. Only the Anthropic
+	// provider reads it today (as `thinking.display`); others ignore it, and
+	// it is never sent to OpenAI.
+	Display ReasoningDisplay `json:"display,omitempty"`
 }
 
 type InputUnion struct {
@@ -282,6 +287,14 @@ type EasyMessage struct {
 	ID      string                       `json:"id,omitempty"`
 	Role    constants.Role               `json:"role,omitempty"`
 	Content EasyInputContentUnion        `json:"content"`
+	// Phase labels an assistant message (OpenAI); see OutputMessage.Phase.
+	Phase Phase `json:"phase,omitempty"`
+	// ThoughtSignature is Gemini's signature for an assistant message; see
+	// OutputMessage.ThoughtSignature.
+	ThoughtSignature *string `json:"thought_signature,omitempty"`
+	// ThinkingSignature is Claude's signature for a progress update; see
+	// OutputMessage.ThinkingSignature.
+	ThinkingSignature *string `json:"thinking_signature,omitempty"`
 }
 
 type InputMessage struct {
@@ -342,6 +355,14 @@ type ReasoningMessage struct {
 	ID               string                         `json:"id,omitempty"`
 	Summary          []SummaryTextContent           `json:"summary"`
 	EncryptedContent *string                        `json:"encrypted_content,omitempty"`
+}
+
+// IsRedacted reports whether the item is a redacted reasoning block: encrypted
+// content with no summary at all (a nil Summary, not an empty one). Claude's
+// redacted_thinking blocks, and Bedrock's redactedContent, are stored this way
+// and must be sent back as redacted blocks, not as thinking with a signature.
+func (m *ReasoningMessage) IsRedacted() bool {
+	return m.Summary == nil && m.EncryptedContent != nil && *m.EncryptedContent != ""
 }
 
 type ImageGenerationCallMessage struct {

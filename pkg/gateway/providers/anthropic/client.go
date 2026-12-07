@@ -64,16 +64,7 @@ func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*re
 	req.Header.Set("x-api-key", c.opts.ApiKey)
 	req.Header.Set("Anthropic-Version", "2023-06-01")
 
-	var betaHeaders []string
-	if anthropicRequest.OutputFormat != nil {
-		betaHeaders = append(betaHeaders, "structured-outputs-2025-11-13")
-	}
-	for _, t := range anthropicRequest.Tools {
-		if t.OfCodeExecutionTool != nil {
-			betaHeaders = append(betaHeaders, "code-execution-2025-08-25")
-		}
-	}
-	if betaHeaders != nil && len(betaHeaders) > 0 {
+	if betaHeaders := anthropicRequest.BetaHeaders(); len(betaHeaders) > 0 {
 		req.Header.Set("anthropic-beta", strings.Join(betaHeaders, ","))
 	}
 
@@ -98,7 +89,7 @@ func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*re
 		return nil, errors.New(anthropicResponse.Error.Message)
 	}
 
-	return anthropicResponse.ToNativeResponse(), nil
+	return anthropicResponse.ToNativeResponse(anthropicRequest), nil
 }
 
 func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Request) (chan *responses2.ResponseChunk, error) {
@@ -117,16 +108,7 @@ func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Requ
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-api-key", c.opts.ApiKey)
 	req.Header.Set("Anthropic-Version", "2023-06-01")
-	var betaHeaders []string
-	if anthropicRequest.OutputFormat != nil {
-		betaHeaders = append(betaHeaders, "structured-outputs-2025-11-13")
-	}
-	for _, t := range anthropicRequest.Tools {
-		if t.OfCodeExecutionTool != nil {
-			betaHeaders = append(betaHeaders, "code-execution-2025-08-25")
-		}
-	}
-	if betaHeaders != nil && len(betaHeaders) > 0 {
+	if betaHeaders := anthropicRequest.BetaHeaders(); len(betaHeaders) > 0 {
 		req.Header.Set("anthropic-beta", strings.Join(betaHeaders, ","))
 	}
 	for k, v := range c.opts.Headers {
@@ -144,7 +126,9 @@ func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Requ
 		return nil, base.ParseErrorResponse(res)
 	}
 
-	converter := anthropic_responses2.ResponseChunkToNativeResponseChunkConverter{}
+	converter := anthropic_responses2.ResponseChunkToNativeResponseChunkConverter{
+		ProgressUpdates: anthropicRequest.ReturnsProgressUpdates(),
+	}
 	return base.StreamResponsesSSE(ctx, res.Body, func(data []byte) ([]*responses2.ResponseChunk, error) {
 		chunk := &anthropic_responses2.ResponseChunk{}
 		if err := sonic.Unmarshal(data, chunk); err != nil {

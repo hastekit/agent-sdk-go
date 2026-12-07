@@ -12,10 +12,15 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 		},
 	}
 
-	// Grok doesn't support reasoning effort except for older models like grok-3
+	// Grok doesn't support reasoning effort except for older models like grok-3,
+	// nor reasoning.display. Work on a copy so the caller's request is untouched.
 	if in.Reasoning != nil {
+		r.Reasoning = in.Reasoning.WithoutDisplay()
 		r.Reasoning.Effort = nil
 	}
+
+	// Drop the history fields the OpenAI-style format doesn't define.
+	r.Input.OfInputMessageList = in.Input.OfInputMessageList.ForOpenAI()
 
 	// Filter out image generation tools as xAI doesn't support image generation as a tool.
 	// xAI supports image generation via a separate api.

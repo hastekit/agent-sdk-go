@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/genai"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -119,8 +120,9 @@ func (e *Agent) runExecution(ctx context.Context, in *AgentInput) (*AgentOutput,
 	return result, err
 }
 
-// Text concatenates assistant output text in order, excluding reasoning and tool
-// messages. It is safe for nil, empty and multimodal results.
+// Text concatenates assistant output text in order, excluding reasoning, tool
+// messages and progress updates (commentary-phase messages the model writes
+// between tool calls). It is safe for nil, empty and multimodal results.
 func (o *AgentOutput) Text() string {
 	if o == nil {
 		return ""
@@ -128,6 +130,9 @@ func (o *AgentOutput) Text() string {
 	var b strings.Builder
 	for _, message := range o.Output {
 		if message.OfOutputMessage == nil || message.OfOutputMessage.Content == nil {
+			continue
+		}
+		if message.OfOutputMessage.Phase == responses.PhaseCommentary {
 			continue
 		}
 		for _, content := range *message.OfOutputMessage.Content {

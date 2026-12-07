@@ -137,6 +137,20 @@ type OutputMessage struct {
 	Type    constants.MessageTypeMessage `json:"type,omitempty"`          // Always "message".
 	Role    constants.Role               `json:"role,omitempty,required"` // Any of "user", "system", "developer".
 	Content *OutputContent               `json:"content,omitempty,required"`
+	// Phase labels an assistant message: PhaseCommentary for a progress update
+	// between tool calls, PhaseFinalAnswer for the answer. OpenAI sets it, and
+	// so does the SDK on Claude progress updates. Keep it when the message is
+	// sent back on later turns.
+	Phase Phase `json:"phase,omitempty"`
+	// ThoughtSignature is the signature Gemini attached to this text part
+	// (Gemini only, like FunctionCallMessage.ThoughtSignature). Gemini asks
+	// for it back on the same part on later turns.
+	ThoughtSignature *string `json:"thought_signature,omitempty"`
+	// ThinkingSignature is set on a Claude progress update: Claude returns it
+	// as a thinking block, which the SDK turns into this commentary message.
+	// It is that block's signature, and the message goes back to Claude as
+	// the same thinking block (Claude only; stripped for OpenAI).
+	ThinkingSignature *string `json:"thinking_signature,omitempty"`
 }
 
 type OutputContent []OutputContentUnion

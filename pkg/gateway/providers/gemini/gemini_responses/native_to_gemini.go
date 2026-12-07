@@ -65,19 +65,26 @@ func NativeReasoningParamToGeminiThinkingConfig(in *responses2.Request) *Thinkin
 		return nil
 	}
 
-	var effort string // "LOW" or "HIGH"
-	switch *in.Reasoning.Effort {
-	case "none", "minimal", "low", "medium":
-		effort = "LOW"
-	case "high", "xhigh":
-		effort = "HIGH"
-	}
-
-	return &ThinkingConfig{
+	// Reasoning.Display has no Gemini equivalent: Gemini writes no progress
+	// updates, and thought summaries stay on (includeThoughts) as before.
+	out := &ThinkingConfig{
 		IncludeThoughts: utils.Ptr(true),
 		ThinkingBudget:  in.Reasoning.BudgetTokens,
-		ThinkingLevel:   utils.Ptr(effort),
 	}
+
+	// Effort may be unset, e.g. when only Display is given for Claude.
+	if in.Reasoning.Effort != nil {
+		var effort string // "LOW" or "HIGH"
+		switch *in.Reasoning.Effort {
+		case "none", "minimal", "low", "medium":
+			effort = "LOW"
+		case "high", "xhigh":
+			effort = "HIGH"
+		}
+		out.ThinkingLevel = utils.Ptr(effort)
+	}
+
+	return out
 }
 
 func NativeRoleToRole(role constants.Role) Role {
@@ -169,10 +176,34 @@ func NativeMessagesToMessages(in responses2.InputUnion) []Content {
 					}
 				}
 
+				// Gemini puts the signature on a response's last part, and
+				// wants it back on the same part.
+				if sig := nativeMessage.OfEasyInput.ThoughtSignature; sig != nil && len(parts) > 0 {
+					parts[len(parts)-1].ThoughtSignature = sig
+				}
+
 				out = append(out, Content{
 					Role:  NativeRoleToRole(nativeMessage.OfEasyInput.Role),
 					Parts: parts,
 				})
+			}
+
+			// Assistant reply from an earlier turn, as the agent loop keeps it
+			// in memory (it comes back as an EasyMessage once stored and
+			// reloaded).
+			if nativeMessage.OfOutputMessage != nil && nativeMessage.OfOutputMessage.Content != nil {
+				parts := []Part{}
+				for _, nativeContent := range *nativeMessage.OfOutputMessage.Content {
+					if nativeContent.OfOutputText != nil {
+						parts = append(parts, Part{Text: utils.Ptr(nativeContent.OfOutputText.Text)})
+					}
+				}
+				if sig := nativeMessage.OfOutputMessage.ThoughtSignature; sig != nil && len(parts) > 0 {
+					parts[len(parts)-1].ThoughtSignature = sig
+				}
+				if len(parts) > 0 {
+					out = append(out, Content{Role: RoleModel, Parts: parts})
+				}
 			}
 
 			// Text Message
@@ -307,6 +338,9 @@ func NativeResponseToResponse(in *responses2.Response) *Response {
 					Text: utils.Ptr(nativeContent.OfOutputText.Text),
 				})
 			}
+			if sig := nativeOutput.OfOutputMessage.ThoughtSignature; sig != nil && len(parts) > 0 {
+				parts[len(parts)-1].ThoughtSignature = sig
+			}
 		}
 
 		if nativeOutput.OfFunctionCall != nil {
@@ -315,6 +349,7 @@ func NativeResponseToResponse(in *responses2.Response) *Response {
 					Name: nativeOutput.OfFunctionCall.Name,
 					Args: nativeOutput.OfFunctionCall.Arguments,
 				},
+				ThoughtSignature: nativeOutput.OfFunctionCall.ThoughtSignature,
 			})
 		}
 
