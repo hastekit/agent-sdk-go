@@ -93,8 +93,11 @@ func (a *AgentBuilder) BackgroundTask(ctx workflow.Context, in *BackgroundTaskIn
 
 	// The thread was idle and this workflow now holds its claim: run the
 	// snapshot's agent so it can react, as a child that outlives this one.
+	// Keyed by this run, not the thread's stream (see
+	// temporal_runtime.TemporalRuntime.Run): the delivered message's id, which
+	// the decision activity journaled, so a replay starts the same child.
 	runCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{
-		WorkflowID:        in.Ref.ThreadStreamID,
+		WorkflowID:        WorkflowName + "-delivery-" + decision.Message.ID,
 		ParentClosePolicy: enums.PARENT_CLOSE_POLICY_ABANDON,
 	})
 	run := workflow.ExecuteChildWorkflow(runCtx, WorkflowName, in.Snapshot, &agents.AgentInput{

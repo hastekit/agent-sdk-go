@@ -58,10 +58,9 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 	if err := input.Snapshot.Check(input.Namespace); err != nil {
 		return nil, restate.TerminalError(err)
 	}
+	// The run streams on the StreamID the caller set; one started without it
+	// does not stream (see restate_runtime.AgentWorkflow.Run).
 	streamID := input.StreamID
-	if streamID == "" {
-		streamID = restate.Key(ctx)
-	}
 	agent, err := b.buildAgent(ctx, input, streamID, input.Snapshot.Root, map[string]*agents.Agent{})
 	if err != nil {
 		if errors.Is(err, agentconfig.ErrInvalid) {

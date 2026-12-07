@@ -88,10 +88,15 @@ func (r *RestateRuntime) Run(ctx context.Context, agent *agents.Agent, in *agent
 		ProviderConfigKey: gateway.ProviderConfigKeyFromContext(ctx),
 	}
 
+	// The workflow is keyed by the run, not the stream. The stream id is the
+	// thread's channel and the same for every turn on it, while a Restate
+	// workflow key runs once: keyed by the stream, a thread's second turn fails
+	// with 409 "the workflow method was already invoked". The run claim on the
+	// stream already keeps one run per thread in flight.
 	return ingress.Workflow[*WorkflowInput, *agents.AgentOutput](
 		r.client,
 		"AgentWorkflow",
-		streamID,
+		agents.ExecutionID(in),
 		"Run",
 	).Request(ctx, input)
 }

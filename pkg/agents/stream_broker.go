@@ -42,6 +42,30 @@ func StreamIDForThread(namespace, threadID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("hastekit:stream:"+namespace+"\x00"+threadID)).String()
 }
 
+// ExecutionID is the id a durable runtime runs one execution under (a
+// Temporal workflow id, a Restate workflow key), named as hastekit-ai-gateway
+// names its runs:
+//
+//   - the caller's RunID, when it chose one;
+//   - else one derived from the namespace, thread and opening message's id.
+//     Every turn opens with a message of its own, so turns differ, while a
+//     start repeated for the same message — a retried call — names the same
+//     execution;
+//   - else, with no message id to go on, a fresh id.
+//
+// It is deliberately not the stream id, which names the thread's channel and
+// is the same for every turn on it, while a workflow id or key names one
+// execution.
+func ExecutionID(in *AgentInput) string {
+	if in.RunID != "" {
+		return in.RunID
+	}
+	if in.Message.ID != "" {
+		return uuid.NewSHA1(uuid.NameSpaceOID, []byte(in.Namespace+"\x00"+in.ThreadID+"\x00"+in.Message.ID)).String()
+	}
+	return uuid.NewString()
+}
+
 // StreamIDForTask returns the broker channel a background task streams its
 // progress on.
 //

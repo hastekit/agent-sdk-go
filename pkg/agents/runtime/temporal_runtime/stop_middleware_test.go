@@ -46,8 +46,8 @@ func (h activityWaitingMiddleware) WrapToolCall(agents.ToolCallFunc) agents.Tool
 }
 
 func (h activityWaitingMiddleware) WrapModelCall(agents.ModelCallFunc) agents.ModelCallFunc {
-	return func(ctx context.Context, _ *agents.ModelCall, _ *responses.Request) (*responses.Response, error) {
-		return nil, h.wait(ctx, activity.GetInfo(ctx).WorkflowExecution.ID)
+	return func(ctx context.Context, call *agents.ModelCall, _ *responses.Request) (*responses.Response, error) {
+		return nil, h.wait(ctx, call.StreamID)
 	}
 }
 
@@ -71,7 +71,7 @@ func TestStopMiddlewareRunsInsideTemporalActivities(t *testing.T) {
 				args = []any{tool.BaseTool, call, map[string]any{}}
 			case "model":
 				fn = temporal_runtime.NewTemporalLLM(nil, broker, middleware).NewStreamingResponsesActivity
-				args = []any{&responses.Request{}, &agents.ModelCall{StreamID: "not-the-workflow-stream"}}
+				args = []any{&responses.Request{}, &agents.ModelCall{StreamID: "model-stream"}}
 			}
 			env.RegisterActivity(fn)
 			_, err := env.ExecuteActivity(fn, args...)

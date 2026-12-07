@@ -43,8 +43,8 @@ type snapshotRun struct {
 func (s *snapshotRun) StreamBroker() agents.StreamBroker        { return s.runtime.broker }
 func (s *snapshotRun) RegisterAgent(*agents.AgentOptions) error { return nil }
 
-// Run starts the workflow keyed by the run's stream, as static agents' runs
-// are, and waits for its output.
+// Run starts the workflow keyed by the run, as static agents' runs are (see
+// temporal_runtime.TemporalRuntime.Run), and waits for its output.
 func (s *snapshotRun) Run(ctx context.Context, _ *agents.Agent, in *agents.AgentInput) (*agents.AgentOutput, error) {
 	if s.runtime.client == nil {
 		return nil, errors.New("no temporal client available")
@@ -54,7 +54,7 @@ func (s *snapshotRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 	}
 	run, err := s.runtime.client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		TaskQueue: TaskQueue,
-		ID:        in.StreamID,
+		ID:        agents.ExecutionID(in),
 	}, WorkflowName, s.snapshot, in)
 	if err != nil {
 		return nil, err

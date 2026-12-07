@@ -47,9 +47,10 @@ type snapshotRun struct {
 func (s *snapshotRun) StreamBroker() agents.StreamBroker        { return s.runtime.broker }
 func (s *snapshotRun) RegisterAgent(*agents.AgentOptions) error { return nil }
 
-// Run invokes the workflow under a key of its own. A Restate workflow key runs
-// once, and a thread's stream id is the same on every turn, so the stream id
-// travels in the input instead of naming the invocation.
+// Run invokes the workflow keyed by the run (see agents.ExecutionID). A
+// Restate workflow key runs once, and a thread's stream id is the same on
+// every turn, so the stream id travels in the input instead of naming the
+// invocation.
 func (s *snapshotRun) Run(ctx context.Context, _ *agents.Agent, in *agents.AgentInput) (*agents.AgentOutput, error) {
 	if in.StreamID == "" {
 		in.StreamID = uuid.NewString()
@@ -75,5 +76,5 @@ func (s *snapshotRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 			ProviderConfigKey: gateway.ProviderConfigKeyFromContext(ctx),
 		},
 	}
-	return ingress.Workflow[*Input, *agents.AgentOutput](s.runtime.client, ServiceName, uuid.NewString(), "Run").Request(ctx, input)
+	return ingress.Workflow[*Input, *agents.AgentOutput](s.runtime.client, ServiceName, agents.ExecutionID(in), "Run").Request(ctx, input)
 }
