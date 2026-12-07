@@ -382,14 +382,14 @@ func (cm *ConversationRunManager) AddMessages(ctx context.Context, message Messa
 	for _, o := range opts {
 		o(&cfg)
 	}
-	cm.processIncoming(message, false, cfg)
+	cm.processIncoming(ctx, message, false, cfg)
 }
 
 // AddMessagesToQueue appends bundles sent into the run while it was going.
 // They are input (see AsInput).
 func (cm *ConversationRunManager) AddMessagesToQueue(ctx context.Context, msgs []Message) {
 	for _, m := range msgs {
-		cm.processIncoming(m, true, addMessageConfig{estimate: true, input: true})
+		cm.processIncoming(ctx, m, true, addMessageConfig{estimate: true, input: true})
 	}
 }
 
@@ -790,11 +790,11 @@ func (cm *ConversationRunManager) loadSubAgentContext(ctx context.Context) {
 // ProcessIncomingMessages appends an inbound message, estimating its size
 // against the context window. It is input (see AsInput). Use AddMessages
 // with AlreadyMeasured to append one the provider has already counted.
-func (cm *ConversationRunManager) ProcessIncomingMessages(message Message, queue bool) {
-	cm.processIncoming(message, queue, addMessageConfig{estimate: true, input: true})
+func (cm *ConversationRunManager) ProcessIncomingMessages(ctx context.Context, message Message, queue bool) {
+	cm.processIncoming(ctx, message, queue, addMessageConfig{estimate: true, input: true})
 }
 
-func (cm *ConversationRunManager) processIncoming(message Message, queue bool, cfg addMessageConfig) {
+func (cm *ConversationRunManager) processIncoming(ctx context.Context, message Message, queue bool, cfg addMessageConfig) {
 	// A background task's result landing is the answer to something the run is
 	// carrying, the same as an approval is — so it is reconciled here, where
 	// every incoming bundle already passes and where the run state is to hand.
@@ -852,6 +852,11 @@ func (cm *ConversationRunManager) processIncoming(message Message, queue bool, c
 		bundle := message
 		if len(stored) != len(message.Messages) {
 			bundle.Messages = stored
+		}
+		// Stamped here, where it joins the run, and only when it is kept: an
+		// approval-only bundle never reads the clock.
+		if bundle.CreatedAt.IsZero() {
+			bundle.CreatedAt = cm.now(ctx)
 		}
 		cm.trackRun(bundle)
 

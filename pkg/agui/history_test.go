@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
@@ -334,4 +335,29 @@ func TestHistoryToMessagesSkipsEveryMessageInABackgroundBundle(t *testing.T) {
 	}}
 
 	assert.Empty(t, HistoryToMessages(rows))
+}
+
+// The chat shows when each message was sent; on reload that time comes from
+// the stored bundle.
+func TestHistoryToMessagesCarriesMessageTimes(t *testing.T) {
+	asked := time.Date(2026, 10, 1, 9, 30, 0, 0, time.UTC)
+	answered := asked.Add(4 * time.Second)
+	user := messages.New("user", []responses.InputMessageUnion{responses.UserMessage("hi")})
+	user.CreatedAt = asked
+	reply := messages.New("Assistant", []responses.InputMessageUnion{
+		{OfFunctionCall: &responses.FunctionCallMessage{ID: "fc_1", CallID: "call_1", Name: "lookup", Arguments: `{}`}},
+		{OfFunctionCallOutput: &responses.FunctionCallOutputMessage{ID: "fco_1", CallID: "call_1", Output: responses.FunctionCallOutputContentUnion{OfString: utils.Ptr("ok")}}},
+		{OfOutputMessage: &responses.OutputMessage{ID: "msg_1", Role: constants.RoleAssistant, Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "hello"}}}}},
+	})
+	reply.CreatedAt = answered
+	legacy := messages.New("user", []responses.InputMessageUnion{responses.UserMessage("from before times were stored")})
+
+	out := HistoryToMessages([]history.ConversationMessage{{RunID: "turn-1", Messages: []history.Message{user, reply, legacy}}})
+	require.Len(t, out, 5)
+	assert.Equal(t, "2026-10-01T09:30:00Z", out[0].Metadata["createdAt"])
+	assert.Equal(t, "2026-10-01T09:30:04Z", out[1].Metadata["createdAt"], "the tool-call carrier")
+	assert.Equal(t, "2026-10-01T09:30:04Z", out[2].Metadata["createdAt"], "the tool result")
+	assert.Equal(t, "2026-10-01T09:30:04Z", out[3].Metadata["createdAt"])
+	require.Contains(t, out[4].Metadata, "createdAt", "a stored message says it has no time")
+	assert.Nil(t, out[4].Metadata["createdAt"])
 }

@@ -74,6 +74,11 @@ type ToolCallResponse struct {
 	// anything the wait needs — the call's arguments, a cursor, a handle — has
 	// to travel, and a field in memory does not.
 	TaskPayload json.RawMessage `json:"task_payload,omitempty"`
+
+	// Metadata is what the runtime knows about the call besides its result,
+	// such as when it was produced (ToolCallCreatedAtMetadataKey). It is not shown to the
+	// model.
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 type Tool interface {

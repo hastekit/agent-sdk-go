@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
@@ -39,6 +40,9 @@ func stripContextBlocks(s string) string {
 //     summary text (and any encrypted content) so the reasoning panel
 //     rehydrates the same way it rendered live; empty reasoning items
 //     (no summary) are skipped
+//   - user, assistant and tool messages carry their bundle's time as
+//     metadata.createdAt, null when the bundle was stored without one (so a
+//     client can tell a stored message from one it only saw live)
 //   - bundles carrying a background task's result are skipped whole:
 //     they are a synthetic user turn addressed to the model
 //   - approval responses and other variants are skipped — hydration is
@@ -77,6 +81,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 			if bundle.BackgroundTaskID != "" {
 				continue
 			}
+			bundleStart := len(out)
 			for _, msg := range bundle.Messages {
 				switch {
 				case msg.OfEasyInput != nil:
@@ -193,6 +198,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 					})
 				}
 			}
+			stampCreatedAt(out[bundleStart:], bundle)
 		}
 	}
 	return out
@@ -267,4 +273,23 @@ func functionOutputText(output responses.FunctionCallOutputContentUnion) string 
 		}
 	}
 	return ""
+}
+
+// stampCreatedAt records the stored bundle's time on the user, assistant and
+// tool messages built from it, as metadata.createdAt: RFC 3339, or null when
+// the bundle was stored without a time.
+func stampCreatedAt(msgs []Message, bundle history.Message) {
+	var createdAt any
+	if !bundle.CreatedAt.IsZero() {
+		createdAt = bundle.CreatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	for i := range msgs {
+		if msgs[i].Role != RoleUser && msgs[i].Role != RoleAssistant && msgs[i].Role != RoleTool {
+			continue
+		}
+		if msgs[i].Metadata == nil {
+			msgs[i].Metadata = map[string]any{}
+		}
+		msgs[i].Metadata["createdAt"] = createdAt
+	}
 }

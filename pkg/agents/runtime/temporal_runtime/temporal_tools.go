@@ -35,7 +35,7 @@ func NewTemporalTool(wrappedTool agents.Tool, broker agents.StreamBroker, middle
 	return &TemporalTool{
 		wrappedTool: wrappedTool,
 		broker:      broker,
-		middlewares: append([]agents.ToolCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(broker)}}, middlewares...),
+		middlewares: append([]agents.ToolCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(broker)}, agents.TimestampMiddleware{}}, middlewares...),
 	}
 }
 

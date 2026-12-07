@@ -1491,3 +1491,35 @@ func TestAgentLoop_FormElicitationRoundTrip(t *testing.T) {
 	assert.Equal(t, "Ada Lovelace", name, "the submitted form must reach the tool")
 	assert.Contains(t, messagesText(out.Output), "booked for Ada Lovelace")
 }
+
+// A model reply and a tool result are stored with when they were produced, as
+// stamped by the built-in TimestampMiddleware inside their calls: the tool
+// result after the tool finished, the reply that asked for it before.
+func TestRepliesAndToolResultsKeepWhenTheyWereProduced(t *testing.T) {
+	store := history.NewInMemoryConversationPersistence()
+	llm := &scriptedLLM{script: []*responses.Response{
+		toolCallResponse("call_lookup", "lookup", "{}"),
+		textResponse("found it"),
+	}}
+	agent := newScriptedAgent("main", llm, history.NewConversationManager(store), streambroker.NewMemoryStreamBroker(),
+		[]agents.Tool{newFakeTool("lookup", false, "result")}, nil)
+
+	before := time.Now()
+	runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-stamped", Message: userMessage("look it up")})
+
+	rows, err := history.LoadTranscript(context.Background(), store, "test", "thread-stamped")
+	require.NoError(t, err)
+	var asked, answered time.Time
+	for _, bundle := range rows[0].Messages {
+		for _, msg := range bundle.Messages {
+			if msg.OfFunctionCall != nil {
+				asked = bundle.CreatedAt
+			}
+			if msg.OfFunctionCallOutput != nil && msg.OfFunctionCallOutput.CallID == "call_lookup" {
+				answered = bundle.CreatedAt
+			}
+		}
+	}
+	require.False(t, asked.Before(before), "the reply carries its own time")
+	require.False(t, answered.Before(asked), "the result was produced after the reply that asked for it")
+}

@@ -167,7 +167,7 @@ func NewAgent(opts *AgentOptions) *Agent {
 	modelMiddlewares := ModelCallMiddlewaresOf(opts.Middlewares)
 	if opts.DurableStep == nil {
 		// Durable adapters install stop middleware inside the provider step.
-		modelMiddlewares = append([]ModelCallMiddleware{StopMiddleware{Watcher: StopWatcherFrom(streamBroker)}}, modelMiddlewares...)
+		modelMiddlewares = append([]ModelCallMiddleware{StopMiddleware{Watcher: StopWatcherFrom(streamBroker)}, TimestampMiddleware{}}, modelMiddlewares...)
 	}
 
 	conversationHistory := opts.History
@@ -847,8 +847,16 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			// AlreadyMeasured: TrackUsage above counted this reply against the
 			// context window as part of the call's reported total, so
 			// estimating it here would count it twice.
-			run.AddMessages(ctx, messages.NewWithID(messageIDs.Next(), e.Name, inputMsgs),
-				history.AlreadyMeasured())
+			reply := messages.NewWithID(messageIDs.Next(), e.Name, inputMsgs)
+			// When the model call returned, as stamped inside its step. It is
+			// a display nicety: a reply without a readable one is still the
+			// model's answer, and joins the run at the run clock's time.
+			if at, ok, stampErr := resp.CreatedAt(); stampErr != nil {
+				slog.WarnContext(ctx, "unreadable created_at on a model reply", slog.Any("error", stampErr))
+			} else if ok {
+				reply.CreatedAt = at
+			}
+			run.AddMessages(ctx, reply, history.AlreadyMeasured())
 			finalOutput = append(finalOutput, inputMsgs...)
 
 			// Extract tool calls
@@ -1110,8 +1118,15 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 					{OfFunctionCallOutput: toolResult.FunctionCallOutputMessage},
 				}
 
-				run.AddMessages(ctx, messages.NewWithID(
-					messageIDs.Next(), in.Message.SenderID, toolResultMsg))
+				resultBundle := messages.NewWithID(messageIDs.Next(), in.Message.SenderID, toolResultMsg)
+				// When the tool call returned, as stamped inside its step; like
+				// a reply's, an unreadable one does not cost the result.
+				if at, ok, stampErr := toolResult.CreatedAt(); stampErr != nil {
+					slog.WarnContext(ctx, "unreadable created_at on a tool result", slog.Any("error", stampErr))
+				} else if ok {
+					resultBundle.CreatedAt = at
+				}
+				run.AddMessages(ctx, resultBundle)
 				finalOutput = append(finalOutput, toolResultMsg...)
 			}
 

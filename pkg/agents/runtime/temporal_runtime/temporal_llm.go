@@ -48,7 +48,7 @@ func NewTemporalLLM(wrappedLLM llm.Provider, broker agents.StreamBroker, middlew
 func (l *TemporalLLM) NewStreamingResponsesActivity(ctx context.Context, in *responses.Request, call *agents.ModelCall) (*responses.Response, error) {
 	streamID := activity.GetInfo(ctx).WorkflowExecution.ID
 
-	middlewares := append([]agents.ModelCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(l.broker), StreamID: streamID}}, l.middlewares...)
+	middlewares := append([]agents.ModelCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(l.broker), StreamID: streamID}, agents.TimestampMiddleware{}}, l.middlewares...)
 
 	resp, err := agents.ExecuteModelCallWithMiddleware(ctx, middlewares, call, in, func(ctx context.Context, call *agents.ModelCall, in *responses.Request) (*responses.Response, error) {
 		return agents.InvokeModelCall(ctx, l.wrappedLLM, call, in, func(chunk *responses.ResponseChunk) {
