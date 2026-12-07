@@ -93,7 +93,7 @@ func TestRoutineConversationHistoryAcrossAgents(t *testing.T) {
 		t.Helper()
 		require.NoError(t, persistence.SaveMessages(ctx, ns,
 
-			routineID, run, previous, thread, "", nil, map[string]any{
+			routineID, "", false, run, previous, thread, "", nil, map[string]any{
 				history.RunContextMetaKey: map[string]any{history.RoutineIDContextKey: routineID, history.RoutineAgentContextKey: agent},
 			}))
 	}

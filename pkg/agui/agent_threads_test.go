@@ -68,8 +68,8 @@ func TestAgentsSharingAStoreListOnlyTheirOwnThreads(t *testing.T) {
 		ID: "msg_old", Role: constants.RoleAssistant,
 		Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "an old answer"}}},
 	}}})
-	require.NoError(t, persistence.SaveMessages(ctx, "default", "", "old-run", "", "old-thread", "old-conversation", []history.Message{question, answer}, map[string]any{}))
-	require.NoError(t, persistence.SaveMessages(ctx, "default", "", "orphan-run", "", "orphan-thread", "orphan-conversation", []history.Message{question}, map[string]any{}))
+	require.NoError(t, persistence.SaveMessages(ctx, "default", "", "", false, "old-run", "", "old-thread", "old-conversation", []history.Message{question, answer}, map[string]any{}))
+	require.NoError(t, persistence.SaveMessages(ctx, "default", "", "", false, "orphan-run", "", "orphan-thread", "orphan-conversation", []history.Message{question}, map[string]any{}))
 
 	assert.ElementsMatch(t, []string{"joke-thread", "old-thread", "orphan-thread"}, threadIDs(t, server, "joker"))
 	assert.ElementsMatch(t, []string{"root-thread", "orphan-thread"}, threadIDs(t, server, "root"))

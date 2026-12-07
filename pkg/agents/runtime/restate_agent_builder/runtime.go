@@ -61,6 +61,8 @@ func (s *snapshotRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 			RunID:             in.RunID,
 			Namespace:         in.Namespace,
 			GroupID:           in.GroupID,
+			ParentThreadID:    in.ParentThreadID,
+			Hidden:            in.Hidden,
 			ThreadID:          in.ThreadID,
 			SessionID:         in.SessionID,
 			PreviousRunID:     in.PreviousRunID,

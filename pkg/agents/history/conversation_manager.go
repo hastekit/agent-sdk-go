@@ -18,8 +18,14 @@ var (
 )
 
 // ConversationMessage represents a turn within a thread.
+//
+// ParentThreadID is the thread that started the conversation: empty for
+// user-started conversations, the spawning thread for agent-started ones.
+// Hidden marks internal conversations that listing UIs may skip.
 type ConversationMessage struct {
 	GroupID        string         `json:"group_id,omitempty" db:"group_id"`
+	ParentThreadID string         `json:"parent_thread_id,omitempty" db:"parent_thread_id"`
+	Hidden         bool           `json:"hidden,omitempty" db:"hidden"`
 	RunID          string         `json:"run_id" db:"run_id"`
 	ThreadID       string         `json:"thread_id" db:"thread_id"`
 	ConversationID string         `json:"conversation_id" db:"conversation_id"`
@@ -45,12 +51,15 @@ type ConversationPersistenceAdapter interface {
 	NewRunID(ctx context.Context) string
 	Now(ctx context.Context) time.Time
 	LoadMessages(ctx context.Context, namespace string, threadID string, previousRunID string) ([]ConversationMessage, error)
-	// SaveMessages assigns the group (empty selects DefaultGroupID) to a new conversation. Implementations
-	// must preserve its group on continuations, incremental saves, and forks.
+	// SaveMessages assigns the group (empty selects DefaultGroupID), parent thread (empty for
+	// user-started conversations) and hidden flag to a new conversation. Implementations must
+	// preserve all three on continuations, incremental saves, and forks. A new thread joining an
+	// existing conversation takes that conversation's group, unless it has a parent thread: an
+	// agent-started thread keeps the group supplied.
 	// The loop saves its opening message before generation, then saves later increments under the
 	// same run ID. Append the supplied messages and replace non-nil metadata, including on saves
 	// with no new messages; preserve the run's conversation, thread, and creation time.
-	SaveMessages(ctx context.Context, namespace, groupID, runId, previousRunId, threadID string, conversationId string, messages []Message, meta map[string]any) error
+	SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadID string, conversationId string, messages []Message, meta map[string]any) error
 	SaveSummary(ctx context.Context, namespace string, summary Summary) error
 }
 
@@ -128,6 +137,8 @@ type ConversationRunManager struct {
 	ConversationPersistenceAdapter
 
 	groupID        string
+	parentThreadID string
+	hidden         bool
 	namespace      string
 	conversationId string
 	runId          string
@@ -275,6 +286,27 @@ func WithGroupID(id string) RunOption {
 	return func(cm *ConversationRunManager) {
 		if cm.previousRunId == "" {
 			cm.groupID = NormalizeGroupID(id)
+		}
+	}
+}
+
+// WithParentThreadID records the thread that started a new conversation, for
+// conversations an agent spawns. Restored threads and forks retain their
+// original parent. Empty marks a user-started conversation.
+func WithParentThreadID(id string) RunOption {
+	return func(cm *ConversationRunManager) {
+		if cm.previousRunId == "" {
+			cm.parentThreadID = id
+		}
+	}
+}
+
+// WithHidden marks a new conversation as internal, for listing UIs to skip.
+// Restored threads and forks retain their original visibility.
+func WithHidden(hidden bool) RunOption {
+	return func(cm *ConversationRunManager) {
+		if cm.previousRunId == "" {
+			cm.hidden = hidden
 		}
 	}
 }
@@ -596,6 +628,8 @@ func (cm *ConversationRunManager) LoadMessages(ctx context.Context, namespace st
 		cm.threadId = msg.ThreadID
 		cm.conversationId = msg.ConversationID
 		cm.groupID = NormalizeGroupID(msg.GroupID)
+		cm.parentThreadID = msg.ParentThreadID
+		cm.hidden = msg.Hidden
 		cm.previousRunId = msg.RunID
 
 		oldMessages = append(oldMessages, msg.Messages...)
@@ -629,6 +663,12 @@ func (cm *ConversationRunManager) GetMeta() map[string]any {
 // GetGroupID returns the group of the new or restored conversation.
 func (cm *ConversationRunManager) GetGroupID() string {
 	return cm.groupID
+}
+
+// GetParentThreadID returns the thread that started the new or restored
+// conversation, or empty for a user-started one.
+func (cm *ConversationRunManager) GetParentThreadID() string {
+	return cm.parentThreadID
 }
 
 // GetRunID returns the current run ID.
@@ -689,7 +729,7 @@ func (cm *ConversationRunManager) SaveMessages(ctx context.Context) error {
 	}
 
 	if cm.ConversationPersistenceAdapter != nil {
-		err := cm.ConversationPersistenceAdapter.SaveMessages(ctx, cm.namespace, cm.groupID, cm.runId, cm.previousRunId, cm.threadId, cm.conversationId, cm.newMessages, meta)
+		err := cm.ConversationPersistenceAdapter.SaveMessages(ctx, cm.namespace, cm.groupID, cm.parentThreadID, cm.hidden, cm.runId, cm.previousRunId, cm.threadId, cm.conversationId, cm.newMessages, meta)
 		if err != nil {
 			return err
 		}

@@ -274,7 +274,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 					return
 				}
 				for _, thread := range threads {
-					if thread.GroupID != routine.ID {
+					if thread.GroupID != routine.ID || thread.Hidden {
 						continue
 					}
 					if thread.AgentName != "" && thread.AgentName != name {
@@ -444,8 +444,14 @@ func serveThreads(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o
 		writeJSONError(w, http.StatusInternalServerError, "unable to list threads: "+err.Error())
 		return
 	}
+	// Hidden threads (sub-agent conversations, say) are internal; a client
+	// asks for them explicitly with include_hidden=true.
+	includeHidden := r.URL.Query().Get("include_hidden") == "true"
 	threads := make([]history.ThreadInfo, 0, len(listed))
 	for _, thread := range listed {
+		if thread.Hidden && !includeHidden {
+			continue
+		}
 		if group != history.DefaultGroupID || thread.AgentName == "" || thread.AgentName == agent.Name {
 			threads = append(threads, thread)
 		}

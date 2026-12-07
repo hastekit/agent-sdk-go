@@ -109,8 +109,6 @@ func NewAgentTool(name string, description string, agent *agents.Agent, contextM
 // outer history regains its function_call ↔ function_call_output
 // pair.
 func (t *AgentTool) Execute(ctx context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
-	namespace := params.Namespace + "/" + params.Name
-
 	var (
 		threadId      string
 		previousRunID string
@@ -175,12 +173,18 @@ func (t *AgentTool) Execute(ctx context.Context, params *agents.ToolCall) (*agen
 
 	var result *agents.AgentOutput
 	var err error
+	// The sub-agent's thread lives in the caller's namespace, grouped under and
+	// parented to the calling thread, and hidden from listing UIs. It shares
+	// the caller's session for its attachments (not its history).
 	agentInput := &agents.AgentInput{
-		Namespace:     namespace,
-		ThreadID:      threadId,
-		PreviousRunID: previousRunID,
-		Message:       history.Message{SenderID: params.AgentName, Messages: messages},
-		SessionID:     params.SessionID, // Using conversation id as the shared session id
+		Namespace:      params.Namespace,
+		GroupID:        params.NewThreadGroupID(),
+		ParentThreadID: params.ThreadID,
+		Hidden:         true,
+		ThreadID:       threadId,
+		PreviousRunID:  previousRunID,
+		Message:        history.Message{SenderID: params.AgentName, Messages: messages},
+		SessionID:      params.SessionID,
 	}
 	if t.withoutTracing {
 		result, err = t.agent.ExecuteWithoutTrace(ctx, agentInput)

@@ -354,6 +354,12 @@ func (e *Agent) ToolExecutor() ToolExecutor {
 type AgentInput struct {
 	// GroupID groups new conversations within a namespace (for example a routine or project). Empty selects "default".
 	GroupID string `json:"group_id,omitempty"`
+	// ParentThreadID records the thread that started a new conversation. Empty
+	// marks a user-started conversation; restored threads keep their own.
+	ParentThreadID string `json:"parent_thread_id,omitempty"`
+	// Hidden marks a new conversation as internal (a sub-agent's, say) so listing
+	// UIs can skip it. Restored threads keep their own.
+	Hidden bool `json:"hidden,omitempty"`
 	// Skills disables user-owned skills by name for this execution, including resumes.
 	Skills SkillSelection `json:"skills,omitempty"`
 	MCP    MCPSelection   `json:"mcp,omitempty"`
@@ -432,7 +438,7 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 		defer e.streamBroker.StartHeartbeat(ctx, in.StreamID)()
 	}
 
-	run, err := history.NewRun(ctx, e.history, in.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithRunContext(in.RunContext), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.SessionID), history.WithAgentName(in.owner.Name))
+	run, err := history.NewRun(ctx, e.history, in.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunContext(in.RunContext), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.SessionID), history.WithAgentName(in.owner.Name))
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: ""}, err
 	}
@@ -1018,6 +1024,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							Namespace:           in.Namespace,
 							SessionID:           in.SessionID,
 							ThreadID:            in.ThreadID,
+							GroupID:             in.ThreadID, // threads this call starts are grouped under the calling thread
 							StreamID:            in.StreamID,
 							RunContext:          in.RunContext,
 							State:               maps.Clone(run.State),
