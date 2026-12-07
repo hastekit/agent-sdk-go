@@ -28,6 +28,16 @@ func (t *sandboxHelper) getClient(ctx context.Context, params *agents.ToolCall) 
 	return sandbox.Acquire(ctx, t.provider, params.State, sandbox.CreateRequest{Profile: t.profile, Env: env, AgentName: params.AgentName, Session: sandbox.SessionKey{Namespace: params.Namespace, SessionID: params.SessionID}})
 }
 
+// Reads must not provision a sandbox: concurrent first reads would otherwise
+// create different resources before either reference reached run state.
+func (t *sandboxHelper) getExistingClient(ctx context.Context, params *agents.ToolCall) (sandbox.Sandbox, error) {
+	if params.State[sandbox.StateKey] == "" {
+		return nil, fmt.Errorf("sandbox is not initialized; use execute_bash_commands or write_file first")
+	}
+	cli, _, err := t.getClient(ctx, params)
+	return cli, err
+}
+
 type BashTool struct {
 	*agents.BaseTool
 	sandboxHelper *sandboxHelper
@@ -41,6 +51,7 @@ type BashToolInput struct {
 func NewBashTool(svc sandbox.Provider, profile string, env map[string]string) *BashTool {
 	return &BashTool{
 		BaseTool: &agents.BaseTool{
+			Annotations: &agents.ToolAnnotations{ReadOnlyHint: utils.Ptr(false), DestructiveHint: utils.Ptr(true)},
 			ToolUnion: responses.ToolUnion{
 				OfFunction: &responses.FunctionTool{
 					Name:        "execute_bash_commands",
@@ -118,10 +129,11 @@ type ReadFileToolOutput struct {
 func NewReadFileTool(svc sandbox.Provider, profile string, env map[string]string) *ReadFileTool {
 	return &ReadFileTool{
 		BaseTool: &agents.BaseTool{
+			Annotations: &agents.ToolAnnotations{ReadOnlyHint: utils.Ptr(true), DestructiveHint: utils.Ptr(false)},
 			ToolUnion: responses.ToolUnion{
 				OfFunction: &responses.FunctionTool{
 					Name:        "read_file",
-					Description: utils.Ptr("Read file content from the given file path"),
+					Description: utils.Ptr("Read file content from an existing sandbox. Initialize the sandbox with execute_bash_commands or write_file first."),
 					Parameters: map[string]any{
 						"type": "object",
 						"properties": map[string]any{
@@ -150,7 +162,7 @@ func (t *ReadFileTool) Execute(ctx context.Context, params *agents.ToolCall) (*a
 		return nil, err
 	}
 
-	cli, updates, err := t.sandboxHelper.getClient(ctx, params)
+	cli, err := t.sandboxHelper.getExistingClient(ctx, params)
 	if err != nil {
 		return nil, err
 	}
@@ -158,19 +170,19 @@ func (t *ReadFileTool) Execute(ctx context.Context, params *agents.ToolCall) (*a
 	// Read through the provider's native file API.
 	reader, err := cli.Files().Read(ctx, in.FilePath)
 	if err != nil {
-		return sandboxToolError(ctx, params, updates, err)
+		return sandboxToolError(ctx, params, nil, err)
 	}
 
 	defer reader.Close()
 	data, err := io.ReadAll(io.LimitReader(reader, (4<<20)+1))
 	if err != nil {
-		return sandboxToolError(ctx, params, updates, err)
+		return sandboxToolError(ctx, params, nil, err)
 	}
 	if len(data) > 4<<20 {
-		return sandboxToolError(ctx, params, updates, fmt.Errorf("file exceeds 4 MiB text tool limit; inspect it with shell commands"))
+		return sandboxToolError(ctx, params, nil, fmt.Errorf("file exceeds 4 MiB text tool limit; inspect it with shell commands"))
 	}
 	if !utf8.Valid(data) {
-		return sandboxToolError(ctx, params, updates, fmt.Errorf("file is binary; inspect it with shell commands"))
+		return sandboxToolError(ctx, params, nil, fmt.Errorf("file is binary; inspect it with shell commands"))
 	}
 	res := ReadFileToolOutput{Path: in.FilePath, Content: string(data)}
 
@@ -178,7 +190,6 @@ func (t *ReadFileTool) Execute(ctx context.Context, params *agents.ToolCall) (*a
 	txt, _ := sonic.Marshal(res)
 
 	return &agents.ToolCallResponse{
-		StateUpdates: updates,
 		FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
 			ID:     params.ID,
 			CallID: params.CallID,
@@ -201,6 +212,7 @@ type DeleteFileToolInput struct {
 func NewDeleteFileTool(svc sandbox.Provider, profile string, env map[string]string) *DeleteFileTool {
 	return &DeleteFileTool{
 		BaseTool: &agents.BaseTool{
+			Annotations: &agents.ToolAnnotations{ReadOnlyHint: utils.Ptr(false), DestructiveHint: utils.Ptr(true)},
 			ToolUnion: responses.ToolUnion{
 				OfFunction: &responses.FunctionTool{
 					Name:        "delete_file",
@@ -269,6 +281,7 @@ type WriteFileToolInput struct {
 func NewWriteFileTool(svc sandbox.Provider, profile string, env map[string]string) *WriteFileTool {
 	return &WriteFileTool{
 		BaseTool: &agents.BaseTool{
+			Annotations: &agents.ToolAnnotations{ReadOnlyHint: utils.Ptr(false), DestructiveHint: utils.Ptr(true)},
 			ToolUnion: responses.ToolUnion{
 				OfFunction: &responses.FunctionTool{
 					Name:        "write_file",

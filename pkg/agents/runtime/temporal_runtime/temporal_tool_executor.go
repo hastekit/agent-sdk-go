@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"go.temporal.io/sdk/temporal"
@@ -57,8 +56,8 @@ func WasStopped(err error) bool {
 // Stopping is handled inside the activity, where the tool actually runs
 // (see TemporalTool.Execute); cancelling from here would end the
 // workflow's wait and leave the work running. This side only reads the
-// outcome, and stops the round on a cancelled call since the rest would
-// only start and cancel themselves. That comes from a journaled activity
+// outcome, and skips later waves after a cancelled call. Independent calls
+// already scheduled in that wave are still awaited. That comes from a journaled activity
 // result, so a replay decides the same way.
 //
 // It holds no middlewares: the middlewares' wraps run inside the tool's activity, on the
@@ -72,40 +71,25 @@ func NewTemporalToolExecutor(workflowCtx workflow.Context) *TemporalToolExecutor
 }
 
 func (e *TemporalToolExecutor) ExecuteAll(ctx context.Context, executions []agents.ExecutableToolCall) []agents.ToolExecutionResult {
-	results := make([]agents.ToolExecutionResult, len(executions))
-
-	updates := map[string]string{}
-	stopped := false
-	for i, exec := range executions {
-		if stopped {
-			results[i] = agents.ToolExecutionResult{Err: agents.ErrToolCancelled, Cancelled: true}
-			continue
+	return agents.ExecuteToolBatches(executions, func(exec agents.ExecutableToolCall) func() agents.ToolExecutionResult {
+		var await func() (*agents.ToolCallResponse, error)
+		if tool, ok := exec.Tool.(interface {
+			startToolCall(*agents.ToolCall) func() (*agents.ToolCallResponse, error)
+		}); ok {
+			await = tool.startToolCall(exec.ToolCall)
+		} else {
+			// Loop-local tools (such as tool search) do not cross a durable
+			// boundary. Defer them until all durable calls are scheduled.
+			await = func() (*agents.ToolCallResponse, error) { return exec.Tool.Execute(ctx, exec.ToolCall) }
 		}
-
-		if exec.ToolCall != nil {
-			call := *exec.ToolCall
-			call.State = maps.Clone(call.State)
-			if call.State == nil {
-				call.State = map[string]string{}
+		return func() agents.ToolExecutionResult {
+			resp, err := agents.ExecuteToolWithMiddleware(ctx, nil, exec, func(context.Context, *agents.ToolCall) (*agents.ToolCallResponse, error) {
+				return await()
+			})
+			if WasAborted(err) {
+				err = fmt.Errorf("%w: %w", agents.ErrToolCallAborted, err)
 			}
-			maps.Copy(call.State, updates)
-			exec.ToolCall = &call
+			return agents.ToolExecutionResult{Response: resp, Err: err, Cancelled: wasCancelled(err) || errors.Is(err, agents.ErrToolCancelled)}
 		}
-
-		resp, err := agents.ExecuteToolWithMiddleware(ctx, nil, exec, exec.Tool.Execute)
-		if WasAborted(err) {
-			err = fmt.Errorf("%w: %w", agents.ErrToolCallAborted, err)
-		}
-		if err == nil && resp != nil {
-			maps.Copy(updates, resp.StateUpdates)
-		}
-		results[i] = agents.ToolExecutionResult{
-			Response:  resp,
-			Err:       err,
-			Cancelled: wasCancelled(err),
-		}
-		stopped = results[i].Cancelled
-	}
-
-	return results
+	})
 }

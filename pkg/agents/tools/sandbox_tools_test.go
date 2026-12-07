@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/sandbox"
@@ -19,6 +20,87 @@ type portableSandbox struct {
 	data    []byte
 	workdir string
 	execErr error
+}
+
+func TestReadFileDoesNotProvisionSandbox(t *testing.T) {
+	backend := &portableProvider{sb: &portableSandbox{}}
+	tool := NewReadFileTool(backend, "base", nil)
+	call := &agents.ToolCall{Namespace: "ns", SessionID: "session", FunctionCallMessage: &responses.FunctionCallMessage{Name: "read_file", Arguments: `{"file_path":"test"}`}}
+	results := (&agents.DefaultToolExecutor{}).ExecuteAll(context.Background(), []agents.ExecutableToolCall{{Tool: tool, ToolCall: call}, {Tool: tool, ToolCall: call}})
+	for _, result := range results {
+		if result.Err == nil || !strings.Contains(result.Err.Error(), "sandbox is not initialized") {
+			t.Fatalf("expected initialization error, got %+v", result)
+		}
+	}
+	if backend.creates != 0 {
+		t.Fatal("read-only calls provisioned compute")
+	}
+}
+
+type concurrentReadSandbox struct {
+	*portableSandbox
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *concurrentReadSandbox) Files() sandbox.FileSystem { return s }
+func (s *concurrentReadSandbox) Read(ctx context.Context, path string) (io.ReadCloser, error) {
+	s.started <- struct{}{}
+	select {
+	case <-s.release:
+		return s.portableSandbox.Read(ctx, path)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type concurrentReadProvider struct {
+	*portableProvider
+	reader *concurrentReadSandbox
+}
+
+func (p *concurrentReadProvider) Connect(context.Context, sandbox.Reference) (sandbox.Sandbox, error) {
+	return p.reader, nil
+}
+
+func TestWriteThenConcurrentSandboxReads(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sb := &portableSandbox{}
+	backend := &concurrentReadProvider{portableProvider: &portableProvider{sb: sb}, reader: &concurrentReadSandbox{portableSandbox: sb, started: make(chan struct{}, 2), release: make(chan struct{})}}
+	reader := NewReadFileTool(backend, "base", nil)
+	calls := []agents.ExecutableToolCall{}
+	for i, tool := range []agents.Tool{NewWriteFileTool(backend, "base", nil), reader, reader, NewDeleteFileTool(backend, "base", nil)} {
+		args := `{"file_path":"test"}`
+		if i == 0 {
+			args = `{"file_path":"test","content":"saved content"}`
+		}
+		calls = append(calls, agents.ExecutableToolCall{Tool: tool, ToolCall: &agents.ToolCall{Namespace: "ns", SessionID: "session", FunctionCallMessage: &responses.FunctionCallMessage{Name: tool.GetToolDescriptor().ToolUnion.OfFunction.Name, Arguments: args}}})
+	}
+	done := make(chan []agents.ToolExecutionResult, 1)
+	go func() { done <- (&agents.DefaultToolExecutor{}).ExecuteAll(ctx, calls) }()
+	for range 2 {
+		select {
+		case <-backend.reader.started:
+		case <-ctx.Done():
+			t.Fatal("sandbox reads did not overlap")
+		}
+	}
+	close(backend.reader.release)
+	results := <-done
+	for _, result := range results {
+		if result.Err != nil {
+			t.Fatal(result.Err)
+		}
+	}
+	for _, result := range results[1:3] {
+		if !strings.Contains(*result.Response.Output.OfString, "saved content") || len(result.Response.StateUpdates) != 0 {
+			t.Fatalf("read did not preserve write ordering or mutated state: %+v", result.Response)
+		}
+	}
+	if backend.creates != 1 || len(sb.data) != 0 {
+		t.Fatalf("expected one sandbox and deletion after reads: creates=%d data=%q", backend.creates, sb.data)
+	}
 }
 
 func (s *portableSandbox) Reference() sandbox.Reference {

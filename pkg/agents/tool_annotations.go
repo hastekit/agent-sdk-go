@@ -1,7 +1,7 @@
 package agents
 
 // ToolAnnotations carries the behavioural hints a tool advertises about
-// itself. The shape mirrors MCP's tool annotations so hints coming off an MCP
+// itself. The standard fields mirror MCP's tool annotations so hints coming off an MCP
 // server and hints declared on a locally defined function tool are the same
 // thing, and a single permission policy can read both.
 //
@@ -14,6 +14,13 @@ package agents
 // Hints are self-reported. They describe intent, not enforcement — never let a
 // hint from an untrusted server widen what a tool is allowed to do.
 type ToolAnnotations struct {
+	// ParallelHint is an SDK scheduling override, separate from the MCP hints.
+	// True allows calls to overlap even when they are not read-only (for
+	// example, independent sub-agent work). False requires exclusive execution.
+	// Unset uses the read-only/destructive hints. It does not change permissions
+	// or provide thread, state, or resource isolation.
+	ParallelHint *bool `json:"parallelHint,omitempty"`
+
 	// Title is a human-readable name for the tool, for UI use.
 	Title string `json:"title,omitempty"`
 
@@ -33,6 +40,15 @@ type ToolAnnotations struct {
 	// OpenWorldHint: the tool interacts with an open world of external
 	// entities (a web search does; a memory lookup does not). Default true.
 	OpenWorldHint *bool `json:"openWorldHint,omitempty"`
+}
+
+// AllowsParallelExecution applies the SDK override, falling back to concurrent
+// reads. Explicitly destructive or unannotated tools are exclusive by default.
+func (a *ToolAnnotations) AllowsParallelExecution() bool {
+	if a != nil && a.ParallelHint != nil {
+		return *a.ParallelHint
+	}
+	return a.IsReadOnly() && (a.DestructiveHint == nil || !*a.DestructiveHint)
 }
 
 // IsReadOnly reports whether the tool promised not to modify anything.

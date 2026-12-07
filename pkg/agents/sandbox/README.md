@@ -7,11 +7,12 @@ extending, and publishing it.
 All backends implement one contract:
 
 ```
-Tool → Acquire(run.State)
+Bash / write / delete → Acquire(run.State)
          reference present → Provider.Connect
          reference absent  → Provider.Create
       → Exec / Files
-      → StateUpdates → next tool call and persisted run.State
+      → StateUpdates → next batch and persisted run.State
+Read → existing reference → Provider.Connect → Files.Read
 
 Backend: Docker/Kubernetes → HasteKit daemon
          E2B               → envd
@@ -37,12 +38,29 @@ tools carry those updates in their results, including ordinary command/file
 failures after acquisition. Cancellation or a crash before the result is persisted
 can still orphan compute. No automatic command retries are introduced.
 
-All tool calls execute sequentially. Local, Temporal, and Restate executors pass
-successful response state updates to the next call in the same batch. State must
-also be persisted and restored between runs. It contains the reference, profile,
-and session, excluding credentials and environment values. Corrupt state, a scope
-mismatch, or a missing saved resource fails instead of silently provisioning again.
-Environment and TTL are creation settings; reconnect does not reconfigure compute.
+Local, Temporal, and Restate executors use tool annotations for scheduling.
+Consecutive calls explicitly marked read-only execute concurrently. Writes,
+destructive tools, and tools without annotations run one at a time in input
+order, with no reads overlapping them. An explicit destructive hint overrides
+contradictory read-only metadata. For example, `read, read, write, read` runs as
+`[read, read] → write → read`. The SDK-specific `ParallelHint` annotation
+overrides this default: `true` permits concurrency and `false` requires exclusive
+execution. Sub-agent tools set it to `true`, so multiple calls can overlap even
+when they target the same agent. This does not change their thread or state behavior.
+
+Each call receives its own state snapshot. Concurrent reads do not see one
+another's updates; successful updates merge in input order before the next
+batch, with the last writer to a key winning. State must also be persisted and
+restored between runs. It contains the reference, profile, and session, excluding
+credentials and environment values. Corrupt state, a scope mismatch, or a missing
+saved resource fails instead of silently provisioning again. Environment and TTL
+are creation settings; reconnect does not reconfigure compute.
+
+`read_file` is read-only and never creates compute or returns state updates. It
+requires an existing sandbox reference; initialize with `execute_bash_commands`
+or `write_file` first. This avoids duplicate provisioning when the first calls
+are concurrent reads. Bash, write, and delete tools are annotated as mutating
+and potentially destructive, so their acquisition and operations stay ordered.
 
 Concurrent runs of the same session are unsupported, including runs in different
 threads or workers. Separate threads do not share compute automatically: they must
@@ -129,7 +147,7 @@ The model-facing read tool allows at most 4 MiB of UTF-8 text; `FileSystem` tran
 arbitrary binary data. HasteKit writes publish atomically and confine paths with
 `os.Root`, including symlink traversal.
 
-Compute is created during the first sandbox tool execution, not when an attachment is staged in
+Compute is created during the first mutating sandbox tool execution, not when an attachment is staged in
 application storage. Docker/Kubernetes can mount the existing session workspace.
 Cloud providers need supported provider storage or a copy through `Files().Write`;
 an application S3/EFS folder does not automatically become a cloud sandbox mount.

@@ -61,7 +61,7 @@ var _ BackgroundTool = (*CallSubAgentTool)(nil)
 
 func newCallSubAgentTool(agent *Agent, client SubAgentClient) *CallSubAgentTool {
 	return &CallSubAgentTool{
-		BaseTool: &BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{
+		BaseTool: &BaseTool{Annotations: &ToolAnnotations{ParallelHint: utils.Ptr(true)}, ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{
 			Name:        CallSubAgentToolName,
 			Description: utils.Ptr(callSubAgentDescription),
 			Parameters: map[string]any{

@@ -18,9 +18,9 @@ type ToolCall struct {
 	StreamID     string         `json:"stream_id,omitempty"`
 	RunContext   map[string]any `json:"run_context"`
 
-	// State is the run's key-value scratchpad: whatever earlier tools and
-	// middlewares have written, and whatever survived from earlier runs on this
-	// thread.
+	// State is a snapshot of the run's key-value scratchpad, including updates
+	// from earlier completed calls. Concurrent calls receive separate
+	// snapshots and do not see one another's updates until the next batch.
 	//
 	// Write with ToolCallResponse.StateUpdates, not by assigning here. A
 	// durable runtime rebuilds this map from a serialized payload, so writes

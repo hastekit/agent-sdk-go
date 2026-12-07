@@ -28,6 +28,13 @@ func (t *RestateTool) Execute(ctx context.Context, params *agents.ToolCall) (*ag
 	}, restate.WithName(params.Name+"_ToolCall"))
 }
 
+func (t *RestateTool) startToolCall(params *agents.ToolCall) func() (*agents.ToolCallResponse, error) {
+	future := restate.RunAsync(t.restateCtx, func(runCtx restate.RunContext) (*agents.ToolCallResponse, error) {
+		return t.execute(runCtx, params)
+	}, restate.WithName(params.Name+"_ToolCall"))
+	return future.Result
+}
+
 func (t *RestateTool) execute(ctx context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	resp, err := agents.ExecuteWithTrace(ctx, t.wrappedTool, params, func(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 		// The same projection the local executor shows a middleware, so a

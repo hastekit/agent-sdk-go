@@ -81,4 +81,11 @@ func (t *restateMCPClientTool) Execute(ctx context.Context, call *agents.ToolCal
 	return t.client.CallTool(ctx, t.BaseTool, call)
 }
 
+func (t *restateMCPClientTool) startToolCall(call *agents.ToolCall) func() (*agents.ToolCallResponse, error) {
+	future := restate.RunAsync(t.client.ctx, func(ctx restate.RunContext) (*agents.ToolCallResponse, error) {
+		return t.client.executeTool(ctx, t.BaseTool, call)
+	}, restate.WithName("MCPToolCall"))
+	return future.Result
+}
+
 var _ agents.MCPClient = (*RestateMCPClient)(nil)

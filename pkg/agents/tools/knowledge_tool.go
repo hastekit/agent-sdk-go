@@ -28,6 +28,7 @@ type KnowledgeSearchInput struct {
 func NewKnowledgeTool(svc KnowledgePersistence, name string, description string, limit int) *KnowledgeTool {
 	return &KnowledgeTool{
 		BaseTool: &agents.BaseTool{
+			Annotations: &agents.ToolAnnotations{ReadOnlyHint: utils.Ptr(true), DestructiveHint: utils.Ptr(false)},
 			ToolUnion: responses.ToolUnion{
 				OfFunction: &responses.FunctionTool{
 					Name:        name,

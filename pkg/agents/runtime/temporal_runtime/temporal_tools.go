@@ -70,13 +70,16 @@ func NewTemporalToolProxy(workflowCtx workflow.Context, prefix string, wrappedTo
 }
 
 func (t *TemporalToolProxy) Execute(ctx context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
-	var output *agents.ToolCallResponse
-	err := workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_ExecuteToolActivity", params).Get(t.workflowCtx, &output)
-	if err != nil {
-		return nil, err
-	}
+	return t.startToolCall(params)()
+}
 
-	return output, nil
+func (t *TemporalToolProxy) startToolCall(params *agents.ToolCall) func() (*agents.ToolCallResponse, error) {
+	future := workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_ExecuteToolActivity", params)
+	return func() (*agents.ToolCallResponse, error) {
+		var output *agents.ToolCallResponse
+		err := future.Get(t.workflowCtx, &output)
+		return output, err
+	}
 }
 
 // GetToolDescriptor reports the wrapped tool's own identity, not this

@@ -35,9 +35,9 @@ type ToolExecutionResult struct {
 	Cancelled bool
 }
 
-// ToolExecutor executes tool calls sequentially in input order.
-// Implementations must return results in the same order and merge each successful
-// response's StateUpdates into the next call's State snapshot.
+// ToolExecutor executes consecutive parallel-eligible calls concurrently. Other calls
+// run exclusively in input order. Results and successful StateUpdates are merged
+// in input order before the next batch starts (the last writer to a key wins).
 type ToolExecutor interface {
 	ExecuteAll(ctx context.Context, executions []ExecutableToolCall) []ToolExecutionResult
 }
@@ -69,7 +69,7 @@ type BrokerAwareToolExecutor interface {
 	WithStreamBroker(broker StreamBroker) ToolExecutor
 }
 
-// DefaultToolExecutor executes tool calls sequentially.
+// DefaultToolExecutor executes consecutive parallel-eligible tool calls concurrently.
 type DefaultToolExecutor struct {
 	// StopWatcher is how this executor learns the run was stopped.
 	// NewAgent fills it in from the broker; set it directly to override.
@@ -116,35 +116,72 @@ func (e *DefaultToolExecutor) WithStreamBroker(broker StreamBroker) ToolExecutor
 	return &bound
 }
 
-// ExecuteAll runs calls sequentially, with stop middleware outside user middleware.
+// ExecuteAll runs parallel-eligible batches concurrently, with stop middleware outside user middleware.
 func (e *DefaultToolExecutor) ExecuteAll(ctx context.Context, executions []ExecutableToolCall) []ToolExecutionResult {
-	results := make([]ToolExecutionResult, len(executions))
 	middlewares := append([]ToolCallMiddleware{StopMiddleware{Watcher: e.StopWatcher, CancelGracePeriod: e.CancelGracePeriod}, TimestampMiddleware{}}, e.Middlewares...)
+	return ExecuteToolBatches(executions, func(ex ExecutableToolCall) func() ToolExecutionResult {
+		report := make(chan ToolExecutionResult, 1)
+		go func() {
+			resp, err := ExecuteWithTrace(ctx, ex.Tool, ex.ToolCall, func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
+				return ExecuteToolWithMiddleware(ctx, middlewares, ex, ex.Tool.Execute)
+			})
+			report <- ToolExecutionResult{Response: resp, Err: err, Cancelled: errors.Is(err, ErrToolCancelled)}
+		}()
+		return func() ToolExecutionResult { return <-report }
+	})
+}
+
+// ExecuteToolBatches is the shared scheduling contract for local and durable
+// executors. start schedules a call and returns a function that awaits its result.
+// Consecutive read-only calls and tools opting into parallel execution start
+// together. Other calls are exclusive barriers; no call crosses one in input order.
+// Each batch's successful state updates are merged before scheduling the next.
+// No native goroutines are used here, so durable executors can supply futures.
+func ExecuteToolBatches(executions []ExecutableToolCall, start func(ExecutableToolCall) func() ToolExecutionResult) []ToolExecutionResult {
+	results := make([]ToolExecutionResult, len(executions))
 	updates := map[string]string{}
 	stopped := false
-	for i, ex := range executions {
+	for first := 0; first < len(executions); {
 		if stopped {
-			results[i] = ToolExecutionResult{Err: ErrToolCancelled, Cancelled: true}
-			continue
-		}
-		if ex.ToolCall != nil {
-			call := *ex.ToolCall
-			call.State = maps.Clone(call.State)
-			if call.State == nil {
-				call.State = map[string]string{}
+			for i := first; i < len(executions); i++ {
+				results[i] = ToolExecutionResult{Err: ErrToolCancelled, Cancelled: true}
 			}
-			maps.Copy(call.State, updates)
-			ex.ToolCall = &call
+			break
 		}
-
-		resp, err := ExecuteWithTrace(ctx, ex.Tool, ex.ToolCall, func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
-			return ExecuteToolWithMiddleware(ctx, middlewares, ex, ex.Tool.Execute)
-		})
-		if err == nil && resp != nil {
-			maps.Copy(updates, resp.StateUpdates)
+		end := first + 1
+		if allowsParallelExecution(executions[first].Tool) {
+			for end < len(executions) && allowsParallelExecution(executions[end].Tool) {
+				end++
+			}
 		}
-		results[i] = ToolExecutionResult{Response: resp, Err: err, Cancelled: errors.Is(err, ErrToolCancelled)}
-		stopped = results[i].Cancelled
+		waits := make([]func() ToolExecutionResult, end-first)
+		for i := first; i < end; i++ {
+			ex := executions[i]
+			if ex.ToolCall != nil {
+				call := *ex.ToolCall
+				call.State = maps.Clone(call.State)
+				if call.State == nil {
+					call.State = map[string]string{}
+				}
+				maps.Copy(call.State, updates)
+				ex.ToolCall = &call
+			}
+			waits[i-first] = start(ex)
+		}
+		for i, wait := range waits {
+			result := wait()
+			results[first+i] = result
+			if result.Err == nil && result.Response != nil {
+				maps.Copy(updates, result.Response.StateUpdates)
+			}
+			stopped = stopped || result.Cancelled
+		}
+		first = end
 	}
 	return results
+}
+
+func allowsParallelExecution(tool Tool) bool {
+	descriptor := toolDescriptor(tool)
+	return descriptor != nil && descriptor.Annotations.AllowsParallelExecution()
 }

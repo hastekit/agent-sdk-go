@@ -24,13 +24,16 @@ func NewTemporalMCPToolProxy(workflowCtx workflow.Context, prefix string, runCon
 }
 
 func (t *TemporalMCPToolProxy) Execute(ctx context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
-	var output *agents.ToolCallResponse
+	return t.startToolCall(params)()
+}
+
+func (t *TemporalMCPToolProxy) startToolCall(params *agents.ToolCall) func() (*agents.ToolCallResponse, error) {
 	// The tool goes with the call: the activity side would otherwise have to
 	// find it by name, and the name it has is the model-facing one.
-	err := workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_ExecuteMCPToolActivity", t.BaseTool, params, t.runContext).Get(t.workflowCtx, &output)
-	if err != nil {
-		return nil, err
+	future := workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_ExecuteMCPToolActivity", t.BaseTool, params, t.runContext)
+	return func() (*agents.ToolCallResponse, error) {
+		var output *agents.ToolCallResponse
+		err := future.Get(t.workflowCtx, &output)
+		return output, err
 	}
-
-	return output, nil
 }

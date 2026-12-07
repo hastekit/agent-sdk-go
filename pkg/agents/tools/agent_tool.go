@@ -104,7 +104,7 @@ func newAgentTool(name string, description string, agent *agents.Agent, contextM
 			"description": "Thread ID for the agent conversation. Leave empty to start a new conversation.",
 		}
 	}
-	at.BaseTool = &agents.BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{
+	at.BaseTool = &agents.BaseTool{Annotations: &agents.ToolAnnotations{ParallelHint: utils.Ptr(true)}, ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{
 		Name:        name,
 		Description: utils.Ptr(description),
 		Parameters: map[string]any{
