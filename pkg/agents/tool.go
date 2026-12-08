@@ -52,6 +52,23 @@ type ToolCall struct {
 	Progress ProgressReporter `json:"-"`
 }
 
+// SubAgentTool is a tool whose calls hand work to another agent — a
+// sub-agent. A call can take as long as an agent's run, and repeating it would
+// start that work over, so durable runtimes give every call of one a step of
+// its own: as long as a run may take, alive only while its worker is, and
+// never retried. SubAgent only marks the tool.
+type SubAgentTool interface {
+	Tool
+	SubAgent()
+}
+
+// IsSubAgentTool reports whether tool's calls go to a sub-agent — see
+// SubAgentTool.
+func IsSubAgentTool(tool Tool) bool {
+	_, ok := tool.(SubAgentTool)
+	return ok
+}
+
 type ToolCallResponse struct {
 	*responses.FunctionCallOutputMessage
 	StateUpdates map[string]string     `json:"state_updates,omitempty"`

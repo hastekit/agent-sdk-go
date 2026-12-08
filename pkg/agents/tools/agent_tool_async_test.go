@@ -43,12 +43,14 @@ func TestAgentToolConstructorDecidesWhetherCallsWait(t *testing.T) {
 	sync := tools.NewAgentTool("research", "Research a topic", sub, tools.SubAgentContextModeNone)
 	_, isBackground := any(sync).(agents.BackgroundTool)
 	require.False(t, isBackground)
+	require.True(t, agents.IsSubAgentTool(sync))
 	waited, err := sync.Execute(ctx, toolCall("research", `{"message":"look this up"}`, "parent"))
 	require.NoError(t, err)
 	require.Empty(t, waited.TaskID, "waited on: the answer is the result")
 	require.True(t, strings.HasPrefix(*waited.Output.OfString, "found it"))
 
 	async := tools.NewAsyncAgentTool("research", "Research a topic", sub, tools.SubAgentContextModeNone)
+	require.True(t, agents.IsSubAgentTool(async), "async or not, a sub-agent's tool")
 	require.NotContains(t, async.GetToolDescriptor().ToolUnion.OfFunction.Parameters["properties"], "async", "nothing for the model to choose")
 	call := toolCall("research", `{"message":"and this"}`, "parent")
 	call.CallID = "call_async"

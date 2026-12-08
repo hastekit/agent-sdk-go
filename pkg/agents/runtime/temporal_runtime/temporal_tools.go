@@ -39,6 +39,11 @@ func NewTemporalTool(wrappedTool agents.Tool, broker agents.StreamBroker, middle
 
 func (t *TemporalTool) Execute(ctx context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	injectProgressReporter(ctx, t.broker, params)
+	// A sub-agent call is long; its activity heartbeats so a dead worker
+	// fails the call instead of holding it to its timeout.
+	if agents.IsSubAgentTool(t.wrappedTool) {
+		defer heartbeatWhileRunning(ctx)()
+	}
 
 	resp, err := agents.ExecuteWithTrace(ctx, t.wrappedTool, params, func(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 		// The same projection the local executor shows a middleware, so a
@@ -57,7 +62,12 @@ type TemporalToolProxy struct {
 
 // NewTemporalToolProxy wraps a tool for the workflow, keeping whichever
 // capabilities the loop will ask it about — see TemporalBackgroundToolProxy.
+// A sub-agent's tool runs with SubAgentActivityOptions rather than the run's
+// tool options.
 func NewTemporalToolProxy(workflowCtx workflow.Context, prefix string, wrappedTool agents.Tool) agents.Tool {
+	if agents.IsSubAgentTool(wrappedTool) {
+		workflowCtx = SubAgentActivityOptions(workflowCtx)
+	}
 	proxy := &TemporalToolProxy{
 		workflowCtx: workflowCtx,
 		prefix:      prefix,

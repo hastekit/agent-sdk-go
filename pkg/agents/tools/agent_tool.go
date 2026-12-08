@@ -57,7 +57,15 @@ type AsyncAgentTool struct {
 	*AgentTool
 }
 
-var _ agents.BackgroundTool = (*AsyncAgentTool)(nil)
+var (
+	_ agents.BackgroundTool = (*AsyncAgentTool)(nil)
+	_ agents.SubAgentTool   = (*AgentTool)(nil)
+	_ agents.SubAgentTool   = (*AsyncAgentTool)(nil)
+)
+
+// SubAgent marks the tool as a sub-agent's, waited on or not, so durable
+// runtimes run its calls in steps fit for an agent's run.
+func (t *AgentTool) SubAgent() {}
 
 type agentToolArgument struct {
 	Message  string `json:"message"`

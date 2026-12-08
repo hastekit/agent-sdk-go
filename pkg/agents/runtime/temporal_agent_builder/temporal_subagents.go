@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentconfig"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/runtime/temporal_runtime"
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -17,7 +15,7 @@ const subAgentCallActivity = WorkflowName + "_SubAgentCallActivity"
 
 // SubAgentCallTimeout bounds one sub-agent call: the sub-agent's whole run,
 // which the activity waits for.
-const SubAgentCallTimeout = time.Hour
+const SubAgentCallTimeout = temporal_runtime.SubAgentToolTimeout
 
 // SubAgentCallInput is the sub-agent activity's input: the run's snapshot, the
 // agent calling, and the call, whose name is the sub-agent's tool.
@@ -42,8 +40,8 @@ func (a *AgentBuilder) SubAgentCall(ctx context.Context, in *SubAgentCallInput) 
 }
 
 // subAgentProxy is a sub-agent tool in the workflow: described by the tool,
-// run in a SubAgentCall activity carrying the snapshot. A retry would start
-// the sub-agent over, so the activity runs once.
+// run in a SubAgentCall activity carrying the snapshot, with
+// temporal_runtime.SubAgentActivityOptions, as any sub-agent's call.
 type subAgentProxy struct {
 	ctx      workflow.Context
 	snapshot *agentconfig.Snapshot
@@ -52,10 +50,7 @@ type subAgentProxy struct {
 }
 
 func newSubAgentProxies(ctx workflow.Context, b *agentconfig.Builder, snapshot *agentconfig.Snapshot, agent string) []agents.Tool {
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		StartToCloseTimeout: SubAgentCallTimeout,
-		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 1},
-	})
+	ctx = temporal_runtime.SubAgentActivityOptions(ctx)
 	var proxies []agents.Tool
 	for _, tool := range b.SubAgentTools(snapshot, agent) {
 		proxy := &subAgentProxy{ctx: ctx, snapshot: snapshot, agent: agent, tool: tool}
