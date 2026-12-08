@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -715,11 +716,20 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		return
 	}
 
-	// Bookkeeping before the run exists stays out of the trace: see untraced.
-	sessionID, err := attachmentSessionID(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "unable to resolve conversation")
-		return
+	// The thread ID is the session of a new thread; one with history keeps
+	// its own, which the run settles from the history it loads. Attachments
+	// are validated against the session before the run, so only a turn that
+	// carries some looks it up here. Bookkeeping before the run exists stays
+	// out of the trace: see untraced.
+	sessionID := input.ThreadID
+	if hasAttachments(input.Messages) {
+		resolved, err := attachmentSessionID(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "agui: resolving the thread's session", slog.String("thread_id", input.ThreadID), slog.Any("error", err))
+			writeJSONError(w, http.StatusInternalServerError, "unable to resolve conversation")
+			return
+		}
+		sessionID = resolved
 	}
 	if err := validateMessageAttachments(r.Context(), requestNamespace(r), sessionID, input.Messages, o.attachmentStore); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid or inaccessible message attachments")

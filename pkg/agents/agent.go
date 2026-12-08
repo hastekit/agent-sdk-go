@@ -483,8 +483,13 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 
 	runId := run.GetRunID()
 
-	if in.SessionID == "" {
-		in.SessionID = run.GetConversationID()
+	// The run's conversation is the session. A caller's SessionID only picks
+	// the conversation of a new thread (WithDefaultConversationID above); a
+	// thread with history keeps the one it is stored under, forks included,
+	// and everything the run hands its middleware and tools has to agree with
+	// what it saves.
+	if id := run.GetConversationID(); id != "" {
+		in.SessionID = id
 	}
 
 	// The run's trace id comes from the ambient span (an externally-provided
@@ -570,8 +575,9 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history.ConversationRunManager) (*AgentOutput, error) {
 	publish := e.publisher(in.StreamID)
 
-	if in.SessionID == "" {
-		in.SessionID = run.GetConversationID()
+	// The run's conversation is the session: see ExecuteLocal.
+	if id := run.GetConversationID(); id != "" {
+		in.SessionID = id
 	}
 
 	// Prepare handoffs
