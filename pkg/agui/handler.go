@@ -715,7 +715,8 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		return
 	}
 
-	sessionID, err := attachmentSessionID(r.Context(), agent, requestNamespace(r), input.ThreadID)
+	// Bookkeeping before the run exists stays out of the trace: see untraced.
+	sessionID, err := attachmentSessionID(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "unable to resolve conversation")
 		return
@@ -754,7 +755,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 
 	// A client returning its tools' results: see answeringToolOutputs.
 	if !o.fullHistory && onlyToolOutputs(sdkMessages) {
-		kept, err := answeringToolOutputs(r.Context(), agent, requestNamespace(r), input.ThreadID, streamID, sdkMessages)
+		kept, err := answeringToolOutputs(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID, streamID, sdkMessages)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "unable to check the thread's paused tools: "+err.Error())
 			return
@@ -788,7 +789,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 	// This request starts the run, so the thread is settled: tool messages
 	// answering the client tools it is paused on become the resolutions that
 	// resume them. See resolveClientTools.
-	resolved, err := resolveClientTools(r.Context(), agent, requestNamespace(r), input.ThreadID, turn.Messages)
+	resolved, err := resolveClientTools(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID, turn.Messages)
 	if err != nil {
 		// Give back the claim, or the thread would look busy with no run on it.
 		_ = agent.StreamBroker().Close(context.WithoutCancel(r.Context()), streamID)
