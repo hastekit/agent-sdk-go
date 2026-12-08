@@ -63,8 +63,14 @@ Skills are configured by the host. Message metadata and JSON data parts have no
 special skill-selection or interrupt-resolution semantics. Request metadata is
 available under `RunContext.A2A.metadata`; it cannot override namespace or
 execution IDs.
-The `Header` run-context field uses the same `Authorization` and `X-*` header
-conventions as AG-UI.
+The `Header` run-context field uses the same conventions as AG-UI: `X-*`
+headers are forwarded with dashes turned into underscores (`X_Tenant`).
+`Authorization`, cookies and `X-*` headers whose names look like credentials or
+identity assertions (containing `auth`, `token`, `secret`, `key`, `session`,
+`jwt`, `oidc` and similar) are never forwarded, because RunContext is persisted
+with the run. A `{{Header.Authorization}}` MCP header template therefore no
+longer receives the caller's token: supply per-user tokens through an
+`mcpclient.CredentialProvider` instead (see `pkg/agents/mcpclient/OAUTH.md`).
 
 ## Tasks requiring input or authorization
 

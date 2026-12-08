@@ -913,8 +913,8 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 func collectHeaders(headers http.Header) map[string]string {
 	out := make(map[string]string, len(headers))
 	for k, v := range headers {
-		if strings.HasPrefix(k, "X-") || k == "Authorization" {
-			out[strings.ReplaceAll(k, "-", "_")] = v[0]
+		if name, ok := agents.RunContextHeaderName(k); ok && len(v) > 0 {
+			out[name] = v[0]
 		}
 	}
 	return out
