@@ -13,7 +13,7 @@ func TestThreadAttributesSurviveContinuationsAndFileReplay(t *testing.T) {
 	store, err := NewFileConversationPersistence(dir)
 	require.NoError(t, err)
 
-	require.NoError(t, store.SaveMessages(ctx, "tenant", "parent", "parent", true, "r1", "", "child", "conv", nil, nil))
+	require.NoError(t, store.SaveMessages(ctx, "tenant", "routine-1", "parent", true, "r1", "", "child", "conv", nil, nil))
 	// A continuation supplies no attributes; the thread keeps its own.
 	require.NoError(t, store.SaveMessages(ctx, "tenant", "", "", false, "r2", "r1", "child", "conv", nil, nil))
 	// A new thread in the same conversation keeps the attributes it was given.
@@ -23,7 +23,7 @@ func TestThreadAttributesSurviveContinuationsAndFileReplay(t *testing.T) {
 	reopened, err := NewFileConversationPersistence(dir)
 	require.NoError(t, err)
 	defer reopened.Close()
-	threads, err := reopened.ListThreads(ctx, "tenant", "parent")
+	threads, err := reopened.ListThreads(ctx, "tenant", "routine-1")
 	require.NoError(t, err)
 	byID := map[string]ThreadInfo{}
 	for _, thread := range threads {

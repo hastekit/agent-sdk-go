@@ -24,8 +24,8 @@ const (
 )
 
 // AgentTool lets a model hand a message to another agent, which works on it in
-// a thread of its own: hidden, grouped under and parented to the calling
-// thread, and sharing its session. In SubAgentContextModeNone the model passes
+// a thread of its own: hidden, parented to the calling thread, in the calling
+// thread's group, and sharing its session. In SubAgentContextModeNone the model passes
 // a thread_id back to follow up in the same thread; in
 // SubAgentContextModeIsolated each calling thread keeps one sub-agent thread.
 //
@@ -207,14 +207,14 @@ func (t *AgentTool) resume(ctx context.Context, params *agents.ToolCall) (*agent
 	}))
 }
 
-// input is the sub-agent's run: in the caller's namespace, in the group the
-// call names for new threads (the calling thread's), parented to the calling
-// thread, hidden from listing UIs, and sharing the caller's session for its
-// attachments (not its history).
+// input is the sub-agent's run: in the caller's namespace and group (a
+// routine's, say), parented to the calling thread — the one link between the
+// two — hidden from listing UIs, and sharing the caller's session for its
+// attachments and sandbox (not its history).
 func (t *AgentTool) input(params *agents.ToolCall, threadID, previousRunID string, message history.Message) *agents.AgentInput {
 	return &agents.AgentInput{
 		Namespace:      params.Namespace,
-		GroupID:        params.NewThreadGroupID(),
+		GroupID:        params.GroupID,
 		ParentThreadID: params.ThreadID,
 		Hidden:         true,
 		ThreadID:       threadID,
@@ -254,7 +254,6 @@ func (t *AgentTool) run(ctx context.Context, params *agents.ToolCall, input *age
 // durable runtime runs in another process.
 type agentTaskPayload struct {
 	ThreadID  string `json:"thread_id"`
-	GroupID   string `json:"group_id"`
 	MessageID string `json:"message_id"`
 	SenderID  string `json:"sender_id"`
 	Message   string `json:"message"`
@@ -263,7 +262,7 @@ type agentTaskPayload struct {
 // start answers an async call at once and leaves the task for AwaitTask.
 func (t *AgentTool) start(params *agents.ToolCall, message, threadID string) (*agents.ToolCallResponse, error) {
 	taskID := callDerivedID(params)
-	payload, err := json.Marshal(agentTaskPayload{ThreadID: threadID, GroupID: params.NewThreadGroupID(), MessageID: taskID, SenderID: params.AgentName, Message: message})
+	payload, err := json.Marshal(agentTaskPayload{ThreadID: threadID, MessageID: taskID, SenderID: params.AgentName, Message: message})
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +287,7 @@ func (t *AsyncAgentTool) AwaitTask(ctx context.Context, task agents.BackgroundTa
 		return agents.BackgroundResult{}, fmt.Errorf("agent task %s: reading its payload: %w", task.TaskID, err)
 	}
 
-	input := t.input(&agents.ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: payload.GroupID, SessionID: task.SessionID}, payload.ThreadID, "", history.Message{
+	input := t.input(&agents.ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, SessionID: task.SessionID}, payload.ThreadID, "", history.Message{
 		ID:       payload.MessageID,
 		SenderID: payload.SenderID,
 		Messages: []responses.InputMessageUnion{userText(payload.Message)},

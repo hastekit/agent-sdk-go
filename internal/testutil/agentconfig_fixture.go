@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/fstest"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentconfig"
@@ -89,7 +90,7 @@ func FixtureSteps() []Step {
 	return []Step{
 		{Tool: FixturePickedTool},
 		{Tool: FixturePickedMCP},
-		{Tool: agents.ReadSkillToolName, Arguments: `{"name":"` + FixturePickedSkill + `"}`},
+		{Tool: skills.ReadSkillToolName, Arguments: `{"name":"` + FixturePickedSkill + `"}`},
 		{Text: "all done"},
 	}
 }
@@ -101,10 +102,10 @@ func NewAgentFixture(t *testing.T, runtime agentconfig.Runtime, broker agents.St
 	calls := &Calls{}
 	provider := NewScriptedProvider(steps...)
 
-	skillStore, err := skills.NewInlineStore(
-		skillBundle(FixturePickedSkill, "How to write release notes."),
-		skillBundle(FixtureOtherSkill, "Never shown to this agent."),
-	)
+	skillStore, err := skills.NewFSStore(fstest.MapFS{
+		FixturePickedSkill + "/SKILL.md": skillFile(FixturePickedSkill, "How to write release notes."),
+		FixtureOtherSkill + "/SKILL.md":  skillFile(FixtureOtherSkill, "Never shown to this agent."),
+	})
 	require.NoError(t, err)
 
 	docs := mcpServer(t, calls, "docs", "search", "admin")
@@ -126,9 +127,9 @@ func NewAgentFixture(t *testing.T, runtime agentconfig.Runtime, broker agents.St
 		MCP:         map[string]mcpclient.ToolFilter{"docs": {Include: []string{"search"}}},
 	}
 	builder, err := agentconfig.NewBuilder(agentconfig.Dependencies{
-		Models:            agentconfig.Models{FixtureModel: provider},
-		BuiltInSkillStore: skillStore,
-		BuiltInMCPStore:   mcpStore,
+		Models: agentconfig.Models{FixtureModel: provider},
+		Skills: skillStore,
+		MCP:    mcpclient.NewClient(mcpStore),
 		Tools: map[string]agents.Tool{
 			FixturePickedTool:     newRecordingTool(calls, FixturePickedTool),
 			FixtureOtherTool:      newRecordingTool(calls, FixtureOtherTool),
@@ -152,10 +153,8 @@ func (f *AgentFixture) AddConfig(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func skillBundle(name, description string) skills.Bundle {
-	return skills.Bundle{Files: map[string][]byte{
-		"SKILL.md": []byte("---\nname: " + name + "\ndescription: " + description + "\n---\n\nInstructions for " + name + "."),
-	}}
+func skillFile(name, description string) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte("---\nname: " + name + "\ndescription: " + description + "\n---\n\nInstructions for " + name + ".")}
 }
 
 func mcpServer(t *testing.T, calls *Calls, label string, tools ...string) string {

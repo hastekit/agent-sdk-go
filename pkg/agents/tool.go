@@ -14,7 +14,7 @@ type ToolCall struct {
 	Namespace    string         `json:"namespace"`
 	SessionID    string         `json:"session_id"`
 	ThreadID     string         `json:"thread_id"`
-	GroupID      string         `json:"group_id,omitempty"` // the group threads started from this call belong to: the calling thread's id
+	GroupID      string         `json:"group_id,omitempty"` // the calling thread's group (a routine's, say), which threads started from this call join
 	StreamID     string         `json:"stream_id,omitempty"`
 	RunContext   map[string]any `json:"run_context"`
 
@@ -50,16 +50,6 @@ type ToolCall struct {
 	// boundary and is re-injected on the far side. Tools should emit via
 	// ReportProgress, which is nil-safe, rather than touching this directly.
 	Progress ProgressReporter `json:"-"`
-}
-
-// NewThreadGroupID is the group a thread started from this call — a
-// sub-agent's, say — belongs to: GroupID, or the calling thread's id for a
-// call built without one.
-func (c *ToolCall) NewThreadGroupID() string {
-	if c.GroupID != "" {
-		return c.GroupID
-	}
-	return c.ThreadID
 }
 
 type ToolCallResponse struct {

@@ -1527,7 +1527,7 @@ func TestRepliesAndToolResultsKeepWhenTheyWereProduced(t *testing.T) {
 // A sync agent tool in shared-thread mode bubbles its sub-agent's approval up
 // the same way, and a rejection resumes it too: the sub-agent is told no, its
 // tool never runs, and it finishes the task. The sub-agent's thread stays one
-// thread — hidden, in the caller's namespace, under the calling thread —
+// thread — hidden, in the caller's namespace, parented to the calling thread —
 // across the pause.
 func TestAgentLoop_SubAgentRejectionResumesTheSharedThread(t *testing.T) {
 	persistence := history.NewInMemoryConversationPersistence()
@@ -1565,8 +1565,14 @@ func TestAgentLoop_SubAgentRejectionResumesTheSharedThread(t *testing.T) {
 	require.Contains(t, text, "Thread ID: ")
 	require.Contains(t, text, "parent finished")
 
-	threads, err := persistence.ListThreads(context.Background(), "test", "thread-reject")
+	all, err := persistence.ListThreads(context.Background(), "test", "")
 	require.NoError(t, err)
+	var threads []history.ThreadInfo
+	for _, thread := range all {
+		if thread.ParentThreadID == "thread-reject" {
+			threads = append(threads, thread)
+		}
+	}
 	require.Len(t, threads, 1, "the pause and the resume are one sub-agent thread")
 	require.True(t, threads[0].Hidden)
 	require.Equal(t, "thread-reject", threads[0].ParentThreadID)

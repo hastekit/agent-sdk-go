@@ -241,12 +241,13 @@ func (b *Builder) Build(snapshot *Snapshot) (*agents.Agent, error) {
 }
 
 // SubAgentTools are the tools that call the snapshot's agent name's sub-agents,
-// in the config's order, each a tools.AgentTool named by SubAgent.ToolName.
+// in the config's order, each a tools.AgentTool named by SubAgent.ToolName —
+// a tools.AsyncAgentTool, which is an agents.BackgroundTool, for an Async one.
 // A call builds the sub-agent from the snapshot as it was frozen (see
-// Snapshot.Sub) and runs it in the snapshot's namespace, in the
-// SubAgentGroupID history group, on the Builder's Runtime when there is one:
-// durably, in a run of its own. Durable runtimes that run tools in steps of
-// their own build these there; nothing here does I/O until a call.
+// Snapshot.Sub) and runs it in the snapshot's namespace, on a thread of its
+// own that shares the caller's session, on the Builder's Runtime when there is
+// one: durably, in a run of its own. Durable runtimes that run tools in steps
+// of their own build these there; nothing here does I/O until a call.
 func (b *Builder) SubAgentTools(snapshot *Snapshot, name string) []agents.Tool {
 	var result []agents.Tool
 	for _, sub := range snapshot.Agents[name].SubAgents {
@@ -261,23 +262,45 @@ func (b *Builder) SubAgentTools(snapshot *Snapshot, name string) []agents.Tool {
 		if description == "" {
 			description = "Ask " + target.Name + " to help with part of the task."
 		}
+		// The shell stands in for the sub-agent, so it shares its history and
+		// broker: the tool looks there for a run already going on the
+		// sub-agent's thread, and an async call's wait for the run its message
+		// started.
 		shell := agents.NewAgent(&agents.AgentOptions{
-			Name:    target.Name,
-			Runtime: &subAgentRun{builder: b, snapshot: snapshot.Sub(target.Name)},
+			Name:         target.Name,
+			History:      b.history,
+			StreamBroker: b.broker,
+			Runtime:      &subAgentRun{builder: b, snapshot: snapshot.Sub(target.Name)},
 		})
+		if sub.Async {
+			result = append(result, tools.NewAsyncAgentTool(sub.ToolName(), description, shell, sub.contextMode(), tools.WithoutTracing))
+			continue
+		}
 		result = append(result, tools.NewAgentTool(sub.ToolName(), description, shell, sub.contextMode(), tools.WithoutTracing))
 	}
 	return result
+}
+
+// SubAgentTool is the snapshot's agent name's sub-agent tool called toolName,
+// as SubAgentTools builds it. Durable runtimes rebuild a sub-agent tool with it
+// in the step that runs a call, or waits for an async call's task.
+func (b *Builder) SubAgentTool(snapshot *Snapshot, name, toolName string) (agents.Tool, error) {
+	for _, tool := range b.SubAgentTools(snapshot, name) {
+		if function := tool.GetToolDescriptor().ToolUnion.OfFunction; function != nil && function.Name == toolName {
+			return tool, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %q has no sub-agent %q", ErrInvalid, name, toolName)
 }
 
 // subAgentRun is the runtime of a sub-agent tool's shell agent: it runs the
 // real sub-agent in its place.
 //
 // It runs in the namespace its snapshot was resolved for, where its picks of
-// the namespace's skills and connectors are. Its conversations are its own —
-// not the caller's session, which a thread's history group follows — so they
-// go to SubAgentGroupID, apart from the namespace's chats, and it does not
-// share the caller's attachments or sandbox.
+// the namespace's skills and connectors are. The rest of the run is the
+// tool's, as for any sub-agent: a hidden thread of its own, parented to the
+// calling thread, in the caller's group and session — so it works on the
+// caller's attachments and sandbox, but not its history.
 type subAgentRun struct {
 	builder  *Builder
 	snapshot *Snapshot
@@ -293,8 +316,6 @@ func (s *subAgentRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 	}
 	run := *in
 	run.Namespace = s.snapshot.Namespace
-	run.GroupID = SubAgentGroupID
-	run.SessionID = "" // a conversation of its own, in its own group
 	return agent.ExecuteWithoutTrace(ctx, &run)
 }
 

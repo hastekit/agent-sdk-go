@@ -217,12 +217,12 @@ func (p *InMemoryConversationPersistence) SaveMessages(ctx context.Context, name
 
 	groupID = NormalizeGroupID(groupID)
 	// New threads within an existing conversation belong to that same group,
-	// unless an agent started them: a thread with a parent is grouped under
-	// the thread that started it, as supplied. Parent and hidden describe the
-	// thread itself (a sub-agent thread shares its caller's conversation but
-	// not its visibility), so new threads keep the values supplied;
-	// continuations and forks keep their thread's.
-	if conversationId != "" && parentThreadID == "" {
+	// agent-started ones included: groups gather a routine's conversations,
+	// and only the parent thread links a thread to the one that started it.
+	// Parent and hidden describe the thread itself (a sub-agent thread shares
+	// its caller's conversation but not its visibility), so new threads keep
+	// the values supplied; continuations and forks keep their thread's.
+	if conversationId != "" {
 		for _, existing := range p.threads {
 			if existing.Namespace == namespace && existing.ConversationID == conversationId {
 				groupID = existing.GroupID

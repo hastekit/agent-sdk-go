@@ -16,8 +16,8 @@ func TestAgentToolKeepsSubAgentThreadsInCallerNamespace(t *testing.T) {
 	sub := newTestAgent(t, "researcher", "found it", store)
 	tool := tools.NewAgentTool("research", "Research a topic", sub, tools.SubAgentContextModeNone, tools.WithoutTracing)
 
-	// The caller's own thread, in the default group, owns the shared session.
-	require.NoError(t, store.SaveMessages(ctx, "tenant", "", "", false, "parent-run", "", "parent", "session", nil, nil))
+	// The caller's own thread, a routine's, owns the shared session.
+	require.NoError(t, store.SaveMessages(ctx, "tenant", "routine-1", "", false, "parent-run", "", "parent", "session", nil, nil))
 
 	call := toolCall("research", `{"message":"look this up"}`, "parent")
 	call.SessionID = "session"
@@ -30,14 +30,14 @@ func TestAgentToolKeepsSubAgentThreadsInCallerNamespace(t *testing.T) {
 	rows, err := history.LoadTranscript(ctx, store, "tenant", threadID)
 	require.NoError(t, err)
 	require.NotEmpty(t, rows, "sub-agent thread is stored in the caller's namespace")
-	require.Equal(t, "parent", rows[0].GroupID, "grouped under the origin thread, not the shared session's group")
+	require.Equal(t, "routine-1", rows[0].GroupID, "in the caller's group; only the parent thread links the two")
 	require.Equal(t, "parent", rows[0].ParentThreadID)
 	require.True(t, rows[0].Hidden)
 }
 
-// A sub-agent's thread goes into the group the call names for new threads —
-// the calling thread, as the agent loop sets it — whether the call waits for
-// the answer or not; parent_thread_id is always the calling thread.
+// A sub-agent's thread goes into the group the call names — the calling
+// thread's, as the agent loop sets it — whether the call waits for the answer
+// or not; parent_thread_id is always the calling thread.
 func TestAgentToolsGroupSubAgentThreadsByTheCallsGroupID(t *testing.T) {
 	ctx := context.Background()
 	store := history.NewInMemoryConversationPersistence()

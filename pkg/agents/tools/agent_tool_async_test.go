@@ -25,7 +25,7 @@ func awaitTask(t *testing.T, tool agents.BackgroundTool, resp *agents.ToolCallRe
 	t.Helper()
 	result, err := tool.AwaitTask(context.Background(), agents.BackgroundTaskRef{
 		TaskID: resp.TaskID, AgentName: caller.AgentName, Namespace: caller.Namespace,
-		ThreadID: caller.ThreadID, SessionID: caller.SessionID, Payload: resp.TaskPayload,
+		ThreadID: caller.ThreadID, SessionID: caller.SessionID, GroupID: caller.GroupID, Payload: resp.TaskPayload,
 	}, nil)
 	require.NoError(t, err)
 	return *result.Output.Output.OfString
@@ -124,7 +124,13 @@ func TestAsyncAgentToolIsolatedModeKeepsOneThread(t *testing.T) {
 	require.Equal(t, state, resp.StateUpdates, "the same sub-agent thread again")
 	awaitTask(t, tool, resp, second)
 
-	threads, err := store.ListThreads(ctx, "tenant", "parent")
+	threads, err := store.ListThreads(ctx, "tenant", "")
 	require.NoError(t, err)
-	require.Len(t, threads, 1)
+	var children []string
+	for _, thread := range threads {
+		if thread.ParentThreadID == "parent" {
+			children = append(children, thread.ThreadID)
+		}
+	}
+	require.Len(t, children, 1)
 }

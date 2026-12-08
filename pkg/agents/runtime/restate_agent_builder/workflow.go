@@ -121,11 +121,7 @@ func (b *AgentBuilder) buildAgent(ctx restate.WorkflowContext, input *Input, str
 		}
 		tools = append(tools, proxy)
 	}
-	// A sub-agent call runs as a step: the sub-agent's own run, which on this
-	// runtime is an invocation of its own the step waits for.
-	for _, tool := range b.builder.SubAgentTools(input.Snapshot, name) {
-		tools = append(tools, restate_runtime.NewRestateTool(ctx, tool, b.broker, toolMiddlewares...))
-	}
+	tools = append(tools, b.subAgentTools(ctx, input.Snapshot, name, toolMiddlewares)...)
 	var mcpClient agents.MCPClient
 	if real.MCPClient != nil {
 		mcpClient = restate_runtime.NewRestateMCPClient(ctx, real.MCPClient, b.broker, toolMiddlewares...)
@@ -172,4 +168,21 @@ func (b *AgentBuilder) buildAgent(ctx restate.WorkflowContext, input *Input, str
 		agent.AddHandoffs(agents.NewHandoff(h.Name, h.Description, target))
 	}
 	return agent, nil
+}
+
+// subAgentTools are the snapshot's agent name's sub-agent tools as the
+// workflow runs them. A call runs as a step: the sub-agent's own run, which on
+// this runtime is an invocation of its own the step waits for. An Async one's
+// step only starts a task, whose wait the background service runs.
+func (b *AgentBuilder) subAgentTools(ctx restate.WorkflowContext, snapshot *agentconfig.Snapshot, name string, middlewares []agents.ToolCallMiddleware) []agents.Tool {
+	var tools []agents.Tool
+	for _, tool := range b.builder.SubAgentTools(snapshot, name) {
+		proxy := restate_runtime.NewRestateTool(ctx, tool, b.broker, middlewares...)
+		if _, ok := tool.(agents.BackgroundTool); ok {
+			tools = append(tools, &backgroundTool{RestateTool: proxy, agent: name, key: subAgentToolName(tool), subAgent: true})
+			continue
+		}
+		tools = append(tools, proxy)
+	}
+	return tools
 }

@@ -44,6 +44,9 @@ type BackgroundTaskRef struct {
 	Namespace string `json:"namespace"`
 	ThreadID  string `json:"thread_id"`
 	SessionID string `json:"session_id"`
+	// GroupID is the calling thread's group, which threads the task starts
+	// join, as they would from the call itself.
+	GroupID string `json:"group_id,omitempty"`
 
 	// TaskStreamID is the task's own broker channel, where its progress is
 	// published. Nothing else writes to it and no run resets it, so progress
@@ -489,6 +492,7 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 		Namespace:      in.Namespace,
 		ThreadID:       in.ThreadID,
 		SessionID:      in.SessionID,
+		GroupID:        pe.ToolCall.GroupID,
 		TaskStreamID:   StreamIDForTask(in.Namespace, in.ThreadID, taskID),
 		ThreadStreamID: in.StreamID,
 		RunID:          runID,

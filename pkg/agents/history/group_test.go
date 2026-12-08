@@ -133,15 +133,22 @@ func TestNewThreadInExistingConversationGroup(t *testing.T) {
 
 	// A user-started thread joining the conversation takes its group.
 	require.NoError(t, p.SaveMessages(ctx, "tenant", "", "", false, "r2", "", "joined", "conversation", nil, nil))
-	// An agent-started thread is grouped under the thread that started it.
-	require.NoError(t, p.SaveMessages(ctx, "tenant", "origin", "origin", true, "r3", "", "sub-agent", "conversation", nil, nil))
+	// So does an agent-started one, whatever group it is given: only its
+	// parent thread links it to the thread that started it.
+	require.NoError(t, p.SaveMessages(ctx, "tenant", "elsewhere", "origin", true, "r3", "", "sub-agent", "conversation", nil, nil))
 
 	grouped, err := p.ListThreads(ctx, "tenant", "project-1")
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"origin", "joined"}, []string{grouped[0].ThreadID, grouped[1].ThreadID})
-	children, err := p.ListThreads(ctx, "tenant", "origin")
+	byThread := map[string]ThreadInfo{}
+	for _, thread := range grouped {
+		byThread[thread.ThreadID] = thread
+	}
+	require.Len(t, byThread, 3)
+	require.Contains(t, byThread, "origin")
+	require.Contains(t, byThread, "joined")
+	require.Equal(t, "origin", byThread["sub-agent"].ParentThreadID)
+	require.True(t, byThread["sub-agent"].Hidden)
+	none, err := p.ListThreads(ctx, "tenant", "origin")
 	require.NoError(t, err)
-	require.Len(t, children, 1)
-	require.Equal(t, "sub-agent", children[0].ThreadID)
-	require.Equal(t, "origin", children[0].ParentThreadID)
+	require.Empty(t, none, "a thread id is not a group")
 }

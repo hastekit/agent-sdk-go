@@ -1024,7 +1024,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							Namespace:           in.Namespace,
 							SessionID:           in.SessionID,
 							ThreadID:            in.ThreadID,
-							GroupID:             in.ThreadID, // threads this call starts are grouped under the calling thread
+							GroupID:             run.GetGroupID(), // the calling thread's group, which threads this call starts join
 							StreamID:            in.StreamID,
 							RunContext:          in.RunContext,
 							State:               maps.Clone(run.State),

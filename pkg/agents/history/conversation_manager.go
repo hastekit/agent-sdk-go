@@ -54,8 +54,8 @@ type ConversationPersistenceAdapter interface {
 	// SaveMessages assigns the group (empty selects DefaultGroupID), parent thread (empty for
 	// user-started conversations) and hidden flag to a new conversation. Implementations must
 	// preserve all three on continuations, incremental saves, and forks. A new thread joining an
-	// existing conversation takes that conversation's group, unless it has a parent thread: an
-	// agent-started thread keeps the group supplied.
+	// existing conversation takes that conversation's group, an agent-started one included: groups
+	// gather a routine's conversations, and only the parent thread links a thread to its starter.
 	// The loop saves its opening message before generation, then saves later increments under the
 	// same run ID. Append the supplied messages and replace non-nil metadata, including on saves
 	// with no new messages; preserve the run's conversation, thread, and creation time.

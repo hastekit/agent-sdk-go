@@ -15,13 +15,15 @@ import (
 // background tasks, one invocation per task.
 const BackgroundServiceName = "AgentBuilderBackground"
 
-// BackgroundInput is what the background service is invoked with: which
-// catalog tool to ask about the task, and the snapshot a run started by its
-// result enters, as the run that started the task saw it.
+// BackgroundInput is what the background service is invoked with: which tool
+// to ask about the task — a catalog key, or a sub-agent's tool name when
+// SubAgent — and the snapshot a run started by its result enters, as the run
+// that started the task saw it.
 type BackgroundInput struct {
 	Snapshot *agentconfig.Snapshot    `json:"snapshot"`
 	Agent    string                   `json:"agent"`
 	Tool     string                   `json:"tool"`
+	SubAgent bool                     `json:"sub_agent,omitempty"`
 	Ref      agents.BackgroundTaskRef `json:"ref"`
 
 	// ProviderConfigKey travels with the task as it travels with a run:
@@ -53,7 +55,7 @@ func (b *Background) Await(ctx restate.Context, in *BackgroundInput) (restate.Vo
 	if in == nil || in.Snapshot == nil {
 		return restate.Void{}, restate.TerminalError(fmt.Errorf("%w: no background task input", agentconfig.ErrInvalid))
 	}
-	tool, err := b.tool(in.Agent, in.Tool)
+	tool, err := b.tool(in)
 	if err != nil {
 		return restate.Void{}, restate.TerminalError(err)
 	}
@@ -84,27 +86,45 @@ func (b *Background) Await(ctx restate.Context, in *BackgroundInput) (restate.Vo
 	return restate.Void{}, nil
 }
 
-// tool resolves the catalog tool that started the task, with the Builder's
-// tool-call middlewares around its wait.
-func (b *Background) tool(agent, key string) (agents.BackgroundTool, error) {
-	tool, err := b.builder.Tool(key)
+// tool resolves the tool that started the task — a catalog tool, or an async
+// sub-agent of the snapshot's — with the Builder's tool-call middlewares
+// around its wait. A sub-agent's wait is the sub-agent's run.
+func (b *Background) tool(in *BackgroundInput) (agents.BackgroundTool, error) {
+	var tool agents.Tool
+	var err error
+	if in.SubAgent {
+		tool, err = b.builder.SubAgentTool(in.Snapshot, in.Agent, in.Tool)
+	} else {
+		tool, err = b.builder.Tool(in.Tool)
+	}
 	if err != nil {
 		return nil, err
 	}
 	background, ok := tool.(agents.BackgroundTool)
 	if !ok {
-		return nil, fmt.Errorf("%w: catalog tool %q starts no background tasks", agentconfig.ErrInvalid, key)
+		return nil, fmt.Errorf("%w: tool %q starts no background tasks", agentconfig.ErrInvalid, in.Tool)
 	}
-	return agents.WrapBackgroundTool(agent, background, agents.ToolCallMiddlewaresOf(b.builder.Middlewares())...), nil
+	return agents.WrapBackgroundTool(in.Agent, background, agents.ToolCallMiddlewaresOf(b.builder.Middlewares())...), nil
 }
 
-// backgroundTool is a catalog tool that starts background tasks, as the
-// workflow runs it: the loop asks it whether a task id is allowed, and the
-// runner reads its catalog key to hand the wait to the background service.
+// backgroundTool is a tool that starts background tasks — a catalog tool, or
+// an async sub-agent — as the workflow runs it: the loop asks it whether a
+// task id is allowed, and the runner reads its key (the catalog key, or the
+// sub-agent's tool name) to hand the wait to the background service.
 type backgroundTool struct {
 	*restate_runtime.RestateTool
-	agent string
-	key   string
+	agent    string
+	key      string
+	subAgent bool
+}
+
+// subAgentToolName is a sub-agent tool's name, which finds it again in the
+// snapshot.
+func subAgentToolName(tool agents.Tool) string {
+	if function := tool.GetToolDescriptor().ToolUnion.OfFunction; function != nil {
+		return function.Name
+	}
+	return ""
 }
 
 var _ agents.BackgroundTool = (*backgroundTool)(nil)
@@ -127,12 +147,13 @@ var _ agents.BackgroundRunner = (*backgroundRunner)(nil)
 func (r *backgroundRunner) StartTask(_ context.Context, tool agents.BackgroundTool, ref agents.BackgroundTaskRef) error {
 	proxy, ok := tool.(*backgroundTool)
 	if !ok {
-		return fmt.Errorf("background tool for task %s is not a config-built agent's catalog tool", ref.TaskID)
+		return fmt.Errorf("background tool for task %s is not a config-built agent's catalog tool or sub-agent", ref.TaskID)
 	}
 	restate.ServiceSend(r.ctx, BackgroundServiceName, "Await").Send(&BackgroundInput{
 		Snapshot:          r.snapshot,
 		Agent:             proxy.agent,
 		Tool:              proxy.key,
+		SubAgent:          proxy.subAgent,
 		Ref:               ref,
 		ProviderConfigKey: r.providerConfigKey,
 	})

@@ -105,11 +105,12 @@ type Handoff struct {
 }
 
 // SubAgent offers another agent to this one as a tool, named after it (see
-// ToolName). A call runs the sub-agent in the caller's namespace, in a
-// conversation of its own under SubAgentGroupID, so it can use the
-// namespace's skills and connectors and never shows among its chats. It does
-// not see the caller's conversation, attachments or sandbox: the model tells
-// it what it needs.
+// ToolName). A call runs the sub-agent in the caller's namespace, so it can
+// use the namespace's skills and connectors, on a hidden thread of its own
+// parented to the calling thread, so it never shows among its chats. The thread
+// shares the caller's session, so the sub-agent works on the caller's
+// attachments and sandbox; it does not see the caller's conversation: the
+// model tells it what it needs.
 type SubAgent struct {
 	// Name is the sub-agent's name.
 	Name string `json:"name"`
@@ -122,10 +123,19 @@ type SubAgent struct {
 	// tells the model each conversation's thread ID and lets it pass one back
 	// to continue it, or none to start afresh.
 	ContextMode tools.SubAgentContextMode `json:"context_mode,omitempty"`
+	// Async makes calls not wait for the sub-agent: the tool answers at once
+	// and the sub-agent's answer arrives as a message of its own when it is
+	// done (see tools.NewAsyncAgentTool). A call to a sub-agent still working
+	// on the same thread is added to its current task. False, the default,
+	// waits, and the answer is the tool's result.
+	Async bool `json:"async,omitempty"`
 }
 
-// SubAgentGroupID is the history group sub-agents' conversations are kept in,
-// apart from the namespace's chats (history.DefaultGroupID).
+// SubAgentGroupID is the history group sub-agents' conversations were kept in.
+//
+// Deprecated: a sub-agent's thread joins its caller's group and is linked to
+// the calling thread by its parent thread ID, as for any tools.AgentTool;
+// nothing is filed here any more.
 const SubAgentGroupID = "sub-agent"
 
 // ToolName is the tool the model calls the sub-agent by: its name, with any

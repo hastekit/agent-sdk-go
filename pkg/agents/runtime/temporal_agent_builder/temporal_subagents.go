@@ -2,6 +2,7 @@ package temporal_agent_builder
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,12 +34,11 @@ func (a *AgentBuilder) SubAgentCall(ctx context.Context, in *SubAgentCallInput) 
 	if in.Snapshot == nil || in.Call == nil {
 		return nil, configError(fmt.Errorf("%w: sub-agent call without its snapshot or call", agentconfig.ErrInvalid))
 	}
-	for _, tool := range a.builder.SubAgentTools(in.Snapshot, in.Agent) {
-		if function := tool.GetToolDescriptor().ToolUnion.OfFunction; function != nil && function.Name == in.Call.Name {
-			return temporal_runtime.NewTemporalTool(tool, a.broker, agents.ToolCallMiddlewaresOf(a.builder.Middlewares())...).Execute(ctx, in.Call)
-		}
+	tool, err := a.builder.SubAgentTool(in.Snapshot, in.Agent, in.Call.Name)
+	if err != nil {
+		return nil, configError(err)
 	}
-	return nil, configError(fmt.Errorf("%w: %q has no sub-agent %q", agentconfig.ErrInvalid, in.Agent, in.Call.Name))
+	return temporal_runtime.NewTemporalTool(tool, a.broker, agents.ToolCallMiddlewaresOf(a.builder.Middlewares())...).Execute(ctx, in.Call)
 }
 
 // subAgentProxy is a sub-agent tool in the workflow: described by the tool,
@@ -58,7 +58,12 @@ func newSubAgentProxies(ctx workflow.Context, b *agentconfig.Builder, snapshot *
 	})
 	var proxies []agents.Tool
 	for _, tool := range b.SubAgentTools(snapshot, agent) {
-		proxies = append(proxies, &subAgentProxy{ctx: ctx, snapshot: snapshot, agent: agent, tool: tool})
+		proxy := &subAgentProxy{ctx: ctx, snapshot: snapshot, agent: agent, tool: tool}
+		if _, ok := tool.(agents.BackgroundTool); ok {
+			proxies = append(proxies, &asyncSubAgentProxy{subAgentProxy: proxy})
+			continue
+		}
+		proxies = append(proxies, proxy)
 	}
 	return proxies
 }
@@ -73,3 +78,27 @@ func (t *subAgentProxy) Execute(_ context.Context, params *agents.ToolCall) (*ag
 }
 
 func (t *subAgentProxy) GetToolDescriptor() *agents.BaseTool { return t.tool.GetToolDescriptor() }
+
+// asyncSubAgentProxy is the proxy for an Async sub-agent. Its call, in the
+// SubAgentCall activity, only starts the task; the loop asks the proxy whether
+// a task id is allowed, so the proxy has to be a background tool too, and the
+// runner reads it to start the task's own workflow, whose AwaitTask activity
+// runs the sub-agent.
+type asyncSubAgentProxy struct {
+	*subAgentProxy
+}
+
+var _ agents.BackgroundTool = (*asyncSubAgentProxy)(nil)
+
+// AwaitTask is never called in the workflow: the background workflow waits.
+func (t *asyncSubAgentProxy) AwaitTask(context.Context, agents.BackgroundTaskRef, agents.ProgressReporter) (agents.BackgroundResult, error) {
+	return agents.BackgroundResult{}, errors.New("a sub-agent task is waited on by its own workflow, not inside the run that started it")
+}
+
+// name is the sub-agent's tool name, which finds it again in the snapshot.
+func (t *asyncSubAgentProxy) name() string {
+	if function := t.tool.GetToolDescriptor().ToolUnion.OfFunction; function != nil {
+		return function.Name
+	}
+	return ""
+}
