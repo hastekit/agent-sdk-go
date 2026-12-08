@@ -129,6 +129,12 @@ type BaseTool struct {
 	RequiresApproval bool
 	Deferred         bool
 
+	// TopLevelOnly offers the tool only in runs that are not a sub-agent's:
+	// runs on a thread with no parent thread. The tool AgentOptions.SelfSpawn
+	// adds sets it, so the copy it spawns is not offered the tool again and
+	// copies cannot nest without end.
+	TopLevelOnly bool `json:"top_level_only,omitempty"`
+
 	// Annotations are the tool's self-reported behavioural hints (read-only,
 	// destructive, ...). Nil when the tool declared none. They ride along with
 	// the rest of BaseTool across a durable runtime's serialization boundary,

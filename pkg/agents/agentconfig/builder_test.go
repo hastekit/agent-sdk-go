@@ -326,7 +326,6 @@ func TestAsyncSubAgentsAnswerLater(t *testing.T) {
 func TestSubAgentsAreValidated(t *testing.T) {
 	model := testutil.FixtureModel
 	for name, cfg := range map[string]agentconfig.Config{
-		"itself":                  {Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "a"}}},
 		"twice":                   {Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "b"}, {Name: "b"}}},
 		"an unknown context mode": {Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "b", ContextMode: "Shared"}}},
 		"a picked tool's name":    {Name: "a", Model: model, Tools: []string{"lookup"}, SubAgents: []agentconfig.SubAgent{{Name: "lookup"}}},
@@ -337,5 +336,7 @@ func TestSubAgentsAreValidated(t *testing.T) {
 		})
 	}
 	require.NoError(t, agentconfig.Validate(agentconfig.Config{Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "b", ContextMode: "None"}}}))
+	require.NoError(t, agentconfig.Validate(agentconfig.Config{Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "a"}}}),
+		"an agent may spawn copies of itself")
 	assert.Equal(t, "research_assistant", agentconfig.SubAgent{Name: "research assistant"}.ToolName())
 }

@@ -36,6 +36,9 @@ const (
 	// is FixtureBackgroundResult. No config picks it unless a test does.
 	FixtureBackgroundTool   = "index_docs"
 	FixtureBackgroundResult = "indexed 42 documents"
+	// FixtureGatedTool needs the user's approval before it runs. No config
+	// picks it unless a test does.
+	FixtureGatedTool = "publish_notes"
 )
 
 // Calls counts what ran, by tool name.
@@ -134,6 +137,7 @@ func NewAgentFixture(t *testing.T, runtime agentconfig.Runtime, broker agents.St
 			FixturePickedTool:     newRecordingTool(calls, FixturePickedTool),
 			FixtureOtherTool:      newRecordingTool(calls, FixtureOtherTool),
 			FixtureBackgroundTool: &backgroundTool{recordingTool: newRecordingTool(calls, FixtureBackgroundTool)},
+			FixtureGatedTool:      newGatedTool(calls, FixtureGatedTool),
 		},
 		History:      history.NewConversationManager(history.NewInMemoryConversationPersistence()),
 		StreamBroker: broker,
@@ -186,6 +190,13 @@ func newRecordingTool(calls *Calls, name string) *recordingTool {
 	}}}}
 }
 
+// newGatedTool is a recording tool the user has to approve first.
+func newGatedTool(calls *Calls, name string) *recordingTool {
+	tool := newRecordingTool(calls, name)
+	tool.RequiresApproval = true
+	return tool
+}
+
 func (t *recordingTool) Execute(_ context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	t.calls.add(t.name)
 	return &agents.ToolCallResponse{FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
@@ -210,4 +221,15 @@ func (t *backgroundTool) Execute(ctx context.Context, params *agents.ToolCall) (
 func (t *backgroundTool) AwaitTask(ctx context.Context, _ agents.BackgroundTaskRef, progress agents.ProgressReporter) (agents.BackgroundResult, error) {
 	t.calls.add(FixtureBackgroundTool + ":await")
 	return agents.BackgroundResult{Output: agents.BackgroundText(FixtureBackgroundResult)}, nil
+}
+
+// ApprovalTurn is the user's turn approving the paused calls callIDs.
+func ApprovalTurn(callIDs ...string) history.Message {
+	resolutions := make([]responses.InterruptResolution, 0, len(callIDs))
+	for _, id := range callIDs {
+		resolutions = append(resolutions, responses.InterruptResolution{CallID: id, Action: responses.InterruptActionApprove})
+	}
+	return history.Message{Messages: []responses.InputMessageUnion{{
+		OfFunctionCallInterruptResolution: &responses.FunctionCallInterruptResolutionMessage{Resolutions: resolutions},
+	}}}
 }

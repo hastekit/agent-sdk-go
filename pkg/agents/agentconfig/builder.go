@@ -255,12 +255,28 @@ func (b *Builder) SubAgentTools(snapshot *Snapshot, name string) []agents.Tool {
 		if !ok {
 			continue
 		}
+		// An agent listed as its own sub-agent spawns a fresh copy of itself,
+		// which is not offered the tool again: copies do not nest.
+		self := sub.Name == name
 		description := sub.Description
+		if description == "" && self {
+			description = agents.SelfSpawnDescription
+		}
 		if description == "" {
 			description = target.Description
 		}
 		if description == "" {
 			description = "Ask " + target.Name + " to help with part of the task."
+		}
+		options := []tools.AgentToolOption{tools.WithoutTracing}
+		mode := sub.contextMode()
+		if self {
+			options = append(options, tools.TopLevelOnly)
+			// A fresh copy per call, as agents.AgentOptions.SelfSpawn gives
+			// by default, unless the config says otherwise.
+			if sub.ContextMode == "" {
+				mode = tools.SubAgentContextModeNone
+			}
 		}
 		// The shell stands in for the sub-agent, so it shares its history and
 		// broker: the tool looks there for a run already going on the
@@ -273,10 +289,10 @@ func (b *Builder) SubAgentTools(snapshot *Snapshot, name string) []agents.Tool {
 			Runtime:      &subAgentRun{builder: b, snapshot: snapshot.Sub(target.Name)},
 		})
 		if sub.Async {
-			result = append(result, tools.NewAsyncAgentTool(sub.ToolName(), description, shell, sub.contextMode(), tools.WithoutTracing))
+			result = append(result, tools.NewAsyncAgentTool(sub.ToolName(), description, shell, mode, options...))
 			continue
 		}
-		result = append(result, tools.NewAgentTool(sub.ToolName(), description, shell, sub.contextMode(), tools.WithoutTracing))
+		result = append(result, tools.NewAgentTool(sub.ToolName(), description, shell, mode, options...))
 	}
 	return result
 }

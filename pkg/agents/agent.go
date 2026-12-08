@@ -100,6 +100,19 @@ type AgentOptions struct {
 	// in-process one and a durable agent gets none — see BackgroundRunner.
 	BackgroundRunner BackgroundRunner
 
+	// SelfSpawn, when set, gives the agent a tool that hands a self-contained
+	// task to a fresh copy of itself: the same agent, on a hidden thread of its
+	// own parented to the calling one, sharing its session (attachments and
+	// sandbox) but not its conversation. The zero value is a usable default.
+	//
+	// The tool is offered only in top-level runs (see BaseTool.TopLevelOnly),
+	// so a copy cannot spawn copies, and neither can the agent while it runs
+	// as another agent's sub-agent.
+	//
+	// NewAgent adds the tool to Tools as well as to the agent, as durable
+	// runtimes register the agent from these options.
+	SelfSpawn *SelfSpawnOptions
+
 	// SingleTurn ends the run as soon as the model has responded, before any
 	// tool is executed. The returned AgentOutput carries exactly what the model
 	// emitted — assistant text and/or tool calls — with status completed.
@@ -203,6 +216,15 @@ func NewAgent(opts *AgentOptions) *Agent {
 		options:              opts,
 	}
 
+	if opts.SelfSpawn != nil {
+		// Replacing any an earlier NewAgent on these options added, which
+		// would spawn that agent rather than this one.
+		base := slices.DeleteFunc(slices.Clone(opts.Tools), spawnsSelf)
+		tool := newSelfSpawnTool(agent, *opts.SelfSpawn)
+		agent.tools = append(slices.Clone(base), tool)
+		opts.Tools = append(base, tool)
+	}
+
 	// A runtime that can keep a wait alive past the call that started it says
 	// so by supplying a BackgroundRunner. Otherwise only a process that owns
 	// the whole run can hold one, in a goroutine. An agent left with neither
@@ -231,6 +253,12 @@ func (e *Agent) WithLLM(wrappedLLM LLM) *Agent {
 	// the wrong model.
 	if _, ok := clone.background.(*backgroundSupervisor); ok {
 		clone.background = newBackgroundSupervisor(&clone)
+	}
+
+	// Likewise the self-spawn tool: the copy spawns copies of itself, not of
+	// the agent it was copied from.
+	if e.options != nil && e.options.SelfSpawn != nil {
+		clone.tools = append(slices.DeleteFunc(slices.Clone(e.tools), spawnsSelf), newSelfSpawnTool(&clone, *e.options.SelfSpawn))
 	}
 	return &clone
 }
@@ -569,6 +597,17 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 	tools, err = e.prepareClientTools(ctx, in, tools)
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: run.GetRunID()}, err
+	}
+
+	// A sub-agent's run is not offered the tools only a top-level run may
+	// call, such as the one that spawns a copy of this agent. The parent
+	// thread is the stored one on a restored thread, so a sub-agent's thread
+	// resumed by whoever sends it a message is still one.
+	if run.GetParentThreadID() != "" {
+		tools = slices.DeleteFunc(tools, func(tool Tool) bool {
+			descriptor := tool.GetToolDescriptor()
+			return descriptor != nil && descriptor.TopLevelOnly
+		})
 	}
 
 	// Create tool schemas for input payload
