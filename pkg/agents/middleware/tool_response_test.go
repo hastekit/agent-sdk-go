@@ -84,6 +84,7 @@ func TestToolResponseOffloadRoundTrip(t *testing.T) {
 			require.Equal(t, int64(len(data)), info.Size)
 			require.Equal(t, mimeType, info.MediaType)
 			require.True(t, strings.HasPrefix(info.MountPath, "/uploads/tool-response"))
+			require.Contains(t, info.Instructions, "shell commands at mount_path")
 			require.NotEmpty(t, info.Summary)
 			require.LessOrEqual(t, len(info.Summary), 256)
 			require.LessOrEqual(t, len(*result.Output.OfString), 1024)
