@@ -14,6 +14,12 @@ type VectorStore interface {
 	UpsertVectors(ctx context.Context, collectionName string, ids []string, embeddings [][]float64, metadata []map[string]any) error
 
 	// Search performs a vector similarity search and returns the top results.
+	//
+	// Every filter entry must match. A scalar value is an exact match; a list
+	// value matches any of its elements, and an empty list matches nothing.
+	// Implementations must return an error for a condition they cannot
+	// express rather than ignore it: an ignored condition widens the search,
+	// and for a permission filter that exposes documents the caller may not see.
 	Search(ctx context.Context, collectionName string, queryVector []float64, limit int, filter map[string]any) ([]SearchResult, error)
 
 	// DeleteCollection removes the entire collection.
