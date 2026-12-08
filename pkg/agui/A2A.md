@@ -132,3 +132,77 @@ For manual mounting, `agent.A2A(card, agents.WithA2ANamespace(namespace),
 agents.WithA2AHandlerOptions(...))` returns `InvokeHandler` and `AgentCardHandler`.
 Retain that adapter across requests. The old unfinished adapter used the v0 SDK;
 card imports now come from `github.com/a2aproject/a2a-go/v2/a2a`.
+
+## Calling a remote agent as a sub-agent
+
+The other direction is in `pkg/agents`: an agent can have an agent that runs
+somewhere else, and speaks A2A, as a sub-agent. To the model it is a tool like
+`agents.NewAgentTool`'s: it sends the remote agent a message and reads its
+answer as the tool's result.
+
+```go
+support, err := agents.NewRemoteAgent(agents.RemoteAgentOptions{
+    Name: "support",
+    URL:  "https://support.example.com", // serves /.well-known/agent-card.json
+    Headers: func(ctx context.Context, call *agents.ToolCall) (map[string]string, error) {
+        return map[string]string{"Authorization": "Bearer " + supportKey, "X-Tenant": call.Namespace}, nil
+    },
+})
+
+agent := agents.NewAgent(&agents.AgentOptions{
+    Name:  "Assistant",
+    Tools: []agents.Tool{
+        agents.NewRemoteAgentTool("ask_support", "Ask the support agent about the product.", support, agents.SubAgentContextModeIsolated),
+    },
+})
+```
+
+`URL` is the agent's base URL or its card's own URL (one ending in `.json`); the
+card is read on the first call and names the endpoint, transport and protocol
+version, A2A 1.0 or 0.3 over JSON-RPC or HTTP+JSON. `Endpoint` instead calls an
+A2A 1.0 JSON-RPC endpoint without a card. Make a `RemoteAgent` once and keep it.
+The same names are in `pkg/agents/tools`.
+
+- **What the remote agent is sent.** The model's message, and the headers
+  `Headers` returns. Nothing else of the run crosses: not the conversation, the
+  run context, or the caller's request headers. The tool's name and description
+  are the host's; the card's text is never shown to the model.
+- **Where it is sent.** Only to the configured origin: redirects are not
+  followed (unless an `HTTPClient` of the host's sets its own `CheckRedirect`),
+  and a card that names an endpoint on another origin is refused unless
+  `TrustCardEndpoint` is set. A tenant named by an inbound A2A request is not
+  passed on to the remote agent.
+- **Conversations.** A call's A2A context ID is derived from the remote agent's
+  name, the run's namespace and the calling thread, so each thread keeps one
+  conversation with the remote agent and no namespace can name another's. With
+  `SubAgentContextModeNone` the model is told a thread ID per conversation and
+  passes it back to continue one.
+- **Tasks that stop.** `TASK_STATE_INPUT_REQUIRED` does not pause the caller:
+  the remote agent's question is the tool's result, and the next call in the
+  conversation is sent to the same task as its answer. `TASK_STATE_AUTH_REQUIRED`
+  is reported with the remote agent's instructions; the next call sends nothing
+  and reports where that task stands, since a message cannot authorize it. It
+  does not cancel that task if it runs out of time looking.
+  Failed, rejected and cancelled tasks are results too, with what the remote
+  agent said.
+- **Errors.** A remote agent that cannot be reached, refuses the request, or
+  does not answer within `Timeout` (five minutes by default) fails the tool call
+  with an error that names the agent and nothing else; the details are logged
+  and recorded on the call's `invoke_agent` span. A call that times out, or
+  whose run is stopped, cancels the remote task it started once it knows the
+  task's ID: a streamed call does as soon as the task is announced, while an
+  agent without streaming names its task only in its one response.
+- **Answers.** Streamed when the card offers streaming, with the remote agent's
+  status messages reported as tool progress. Text and JSON data parts are
+  returned; files are named, not fetched. `MaxAnswerBytes` bounds what the model
+  is handed.
+
+The tool is an `agents.SubAgentTool`, so the Temporal and Restate runtimes run
+a call as they run any sub-agent's: in one long, heartbeating step that is not
+retried, since a retry would send the message twice. For agents built from
+`agentconfig` configs, put the tool in the Builder's `Tools` catalog and pick it
+by name in a config's `tools`.
+
+Not supported yet: file parts in either direction, push notifications, and
+waiting for the remote agent in the background (an async remote sub-agent).
+

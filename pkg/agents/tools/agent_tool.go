@@ -33,3 +33,23 @@ func WithoutTracing(t *AgentTool) { agents.WithoutTracing(t) }
 
 // TopLevelOnly is agents.TopLevelOnly.
 func TopLevelOnly(t *AgentTool) { agents.TopLevelOnly(t) }
+
+// A remote agent, reached over A2A, is given to an agent as a tool the same
+// way. See agents.NewRemoteAgent and agents.NewRemoteAgentTool.
+
+type (
+	RemoteAgent           = agents.RemoteAgent
+	RemoteAgentOptions    = agents.RemoteAgentOptions
+	RemoteAgentTool       = agents.RemoteAgentTool
+	RemoteAgentToolOption = agents.RemoteAgentToolOption
+)
+
+// NewRemoteAgent is agents.NewRemoteAgent.
+func NewRemoteAgent(opts RemoteAgentOptions) (*RemoteAgent, error) {
+	return agents.NewRemoteAgent(opts)
+}
+
+// NewRemoteAgentTool is agents.NewRemoteAgentTool.
+func NewRemoteAgentTool(name string, description string, remote *RemoteAgent, contextMode SubAgentContextMode, opts ...RemoteAgentToolOption) *RemoteAgentTool {
+	return agents.NewRemoteAgentTool(name, description, remote, contextMode, opts...)
+}
