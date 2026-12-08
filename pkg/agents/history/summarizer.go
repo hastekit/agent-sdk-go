@@ -2,8 +2,10 @@ package history
 
 import (
 	"context"
+	"strings"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
 
@@ -41,3 +43,22 @@ type HistorySummarizer interface {
 // execution after its decision to compact. End includes the result or error. Observers
 // run in the caller, outside any durable summarizer activity.
 type SummarizationObserver func(started bool, result *SummaryResult, err error)
+
+// SummaryMessagePrefix opens the text of the message an LLM summarizer puts
+// in place of the turns it compacted. The message is a user-role turn — a
+// summary distilled from tool output must not carry system authority — so
+// this prefix is what tells it apart from something a person wrote.
+const SummaryMessagePrefix = "<conversation_summary>\n"
+
+// IsSummaryMessage reports whether a bundle is a summarizer's replacement for
+// earlier turns rather than a message anyone sent. Views of a thread skip it.
+func IsSummaryMessage(bundle messages.Message) bool {
+	if bundle.SenderID != "" || bundle.BackgroundTaskID != "" || len(bundle.Messages) != 1 {
+		return false
+	}
+	m := bundle.Messages[0].OfInputMessage
+	if m == nil || m.Role != constants.RoleUser || len(m.Content) == 0 || m.Content[0].OfInputText == nil {
+		return false
+	}
+	return strings.HasPrefix(m.Content[0].OfInputText.Text, SummaryMessagePrefix)
+}
