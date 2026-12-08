@@ -2,10 +2,13 @@ package sdk
 
 import (
 	"context"
+	"fmt"
+	"hash/fnv"
 	"maps"
 	"reflect"
 	"runtime"
 	"strings"
+	"unicode"
 
 	json "github.com/bytedance/sonic"
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
@@ -91,7 +94,7 @@ func NewTool[T any, S any](fn ToolFunc[T, S], opts ...ToolOption) *FunctionTool[
 	fnVal := reflect.ValueOf(fn)
 
 	ft := &FunctionTool[T, S]{
-		name: strings.SplitN(runtime.FuncForPC(fnVal.Pointer()).Name(), ".", 2)[1],
+		name: defaultToolName(runtime.FuncForPC(fnVal.Pointer()).Name()),
 		fn:   fn,
 	}
 
@@ -100,6 +103,68 @@ func NewTool[T any, S any](fn ToolFunc[T, S], opts ...ToolOption) *FunctionTool[
 	}
 
 	return ft
+}
+
+// maxToolNameLength is the shortest limit among providers (OpenAI's 64).
+const maxToolNameLength = 64
+
+// defaultToolName derives a provider-valid tool name (letters, digits, '_' and
+// '-') from a Go function's runtime name:
+//
+//	main.getWeather                       -> getWeather
+//	github.com/acme/tools.Send            -> Send
+//	github.com/acme/tools.(*Svc).Send-fm  -> Svc_Send
+//	main.main.func1                       -> main_func1
+//
+// When characters outside ASCII had to be replaced, or the name was cut to
+// fit, a short hash of the full runtime name is appended, so two such
+// functions do not end up sharing a name.
+//
+// The package path and name are dropped, so pass WithName when two tools from
+// different packages share a function name, and for closures, whose derived
+// names mean nothing to a model.
+func defaultToolName(funcName string) string {
+	name := funcName[strings.LastIndex(funcName, "/")+1:]
+	if _, rest, ok := strings.Cut(name, "."); ok {
+		name = rest
+	}
+	name = strings.TrimSuffix(name, "-fm")
+	if i := strings.Index(name, "["); i >= 0 {
+		if j := strings.LastIndex(name, "]"); j > i {
+			name = name[:i] + name[j+1:]
+		}
+	}
+	name = strings.NewReplacer("(*", "", "(", "", ")", "").Replace(name)
+
+	lossy := false
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			lossy = lossy || r > unicode.MaxASCII
+			b.WriteByte('_')
+		}
+	}
+	name = strings.Trim(b.String(), "_")
+	if name == "" || len(name) > maxToolNameLength {
+		lossy = true
+	}
+	if !lossy {
+		return name
+	}
+
+	h := fnv.New32a()
+	h.Write([]byte(funcName))
+	suffix := fmt.Sprintf("%08x", h.Sum32())
+	if name == "" {
+		return "tool_" + suffix
+	}
+	if limit := maxToolNameLength - len(suffix) - 1; len(name) > limit {
+		name = strings.TrimRight(name[:limit], "_-")
+	}
+	return name + "_" + suffix
 }
 
 type ToolOption func(ToolConfig)
