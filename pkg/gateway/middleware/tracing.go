@@ -83,10 +83,19 @@ func (m *Tracing) HandleStreamingRequest(next gateway.StreamingRequestHandler) g
 			return resp, err
 		}
 
+		// With no recording tracer there is nothing to observe: end the
+		// span now and hand back the provider's own channel, so an untraced
+		// client pays for no extra goroutine or copy per chunk.
+		if !span.IsRecording() {
+			span.End()
+			return resp, nil
+		}
+
 		// The span stays open until the stream drains; wrapStreamingResponse
 		// swaps in a channel that observes chunks, records the final usage /
-		// output, and ends the span when the provider's channel closes.
-		wrapStreamingResponse(span, resp)
+		// output, and ends the span when the provider's channel closes or the
+		// request is cancelled.
+		wrapStreamingResponse(ctx, span, resp)
 		return resp, nil
 	}
 }
@@ -105,7 +114,11 @@ func startLLMSpan(ctx context.Context, providerName llm.ProviderName, r *llm.Req
 		attribute.String(genai.AttrRequestModel, model),
 		attribute.String(genai.AttrRequestType, reqType),
 	)
-	setRequestAttributes(span, r)
+	// Request attributes serialize the whole conversation; skip that work
+	// when no tracer will record it.
+	if span.IsRecording() {
+		setRequestAttributes(span, r)
+	}
 	return ctx, span
 }
 
@@ -206,7 +219,7 @@ func setRequestAttributes(span trace.Span, r *llm.Request) {
 }
 
 func setResponseAttributes(span trace.Span, resp *llm.Response) {
-	if resp == nil {
+	if resp == nil || !span.IsRecording() {
 		return
 	}
 	switch {
@@ -264,82 +277,91 @@ func setResponseAttributes(span trace.Span, resp *llm.Response) {
 // the span when the channel closes. Only the modalities the gateway streams
 // (responses, chat completion, speech) are handled; anything else ends the
 // span immediately.
-func wrapStreamingResponse(span trace.Span, resp *llm.StreamingResponse) {
+func wrapStreamingResponse(ctx context.Context, span trace.Span, resp *llm.StreamingResponse) {
 	switch {
 	case resp != nil && resp.ResponsesStreamData != nil:
 		orig := resp.ResponsesStreamData
 		wrapped := make(chan *responses.ResponseChunk)
 		resp.ResponsesStreamData = wrapped
-		go func() {
-			// Defers run LIFO: end the span, then close the wrapped channel,
-			// so a consumer that sees the channel close is guaranteed the span
-			// is already recorded.
-			defer close(wrapped)
-			defer span.End()
-			for chunk := range orig {
-				wrapped <- chunk
-				if chunk.OfResponseCompleted != nil {
-					usage := chunk.OfResponseCompleted.Response.Usage
-					span.SetAttributes(attribute.Int(genai.AttrUsageInputTokens, usage.InputTokens))
-					span.SetAttributes(attribute.Int(genai.AttrCachedInputTokens, usage.InputTokensDetails.CachedTokens))
-					span.SetAttributes(attribute.Int(genai.AttrUsageOutputTokens, usage.OutputTokens))
-					if s, ok := genai.OutputMessages(chunk.OfResponseCompleted.Response.Output); ok {
-						span.SetAttributes(attribute.String(genai.AttrOutputMessages, s))
-					}
+		go forwardStream(ctx, span, orig, wrapped, func(chunk *responses.ResponseChunk) {
+			if chunk.OfResponseCompleted != nil {
+				usage := chunk.OfResponseCompleted.Response.Usage
+				span.SetAttributes(attribute.Int(genai.AttrUsageInputTokens, usage.InputTokens))
+				span.SetAttributes(attribute.Int(genai.AttrCachedInputTokens, usage.InputTokensDetails.CachedTokens))
+				span.SetAttributes(attribute.Int(genai.AttrUsageOutputTokens, usage.OutputTokens))
+				if s, ok := genai.OutputMessages(chunk.OfResponseCompleted.Response.Output); ok {
+					span.SetAttributes(attribute.String(genai.AttrOutputMessages, s))
 				}
 			}
-		}()
+		}, nil)
 
 	case resp != nil && resp.ChatCompletionStreamData != nil:
 		orig := resp.ChatCompletionStreamData
 		wrapped := make(chan *chat_completion.ResponseChunk)
 		resp.ChatCompletionStreamData = wrapped
-		go func() {
-			// Defers run LIFO: record the accumulated output, then end the
-			// span, then close the wrapped channel.
-			defer close(wrapped)
-			defer span.End()
-			var msgString strings.Builder
-			defer func() {
-				// Streaming chat accumulates plain text; wrap it as a semconv
-				// assistant message.
-				if s, ok := genai.AssistantText(msgString.String()); ok {
-					span.SetAttributes(attribute.String(genai.AttrOutputMessages, s))
+		var msgString strings.Builder
+		go forwardStream(ctx, span, orig, wrapped, func(chunk *chat_completion.ResponseChunk) {
+			if chunk.OfChatCompletionChunk != nil {
+				if chunk.OfChatCompletionChunk.Usage != nil {
+					span.SetAttributes(attribute.Int64(genai.AttrUsageInputTokens, chunk.OfChatCompletionChunk.Usage.PromptTokens))
+					span.SetAttributes(attribute.Int64(genai.AttrCachedInputTokens, chunk.OfChatCompletionChunk.Usage.PromptTokensDetails.CachedTokens))
+					span.SetAttributes(attribute.Int64(genai.AttrUsageOutputTokens, chunk.OfChatCompletionChunk.Usage.CompletionTokens))
 				}
-			}()
-			for chunk := range orig {
-				wrapped <- chunk
-				if chunk.OfChatCompletionChunk != nil {
-					if chunk.OfChatCompletionChunk.Usage != nil {
-						span.SetAttributes(attribute.Int64(genai.AttrUsageInputTokens, chunk.OfChatCompletionChunk.Usage.PromptTokens))
-						span.SetAttributes(attribute.Int64(genai.AttrCachedInputTokens, chunk.OfChatCompletionChunk.Usage.PromptTokensDetails.CachedTokens))
-						span.SetAttributes(attribute.Int64(genai.AttrUsageOutputTokens, chunk.OfChatCompletionChunk.Usage.CompletionTokens))
-					}
-					if len(chunk.OfChatCompletionChunk.Choices) > 0 {
-						msgString.WriteString(chunk.OfChatCompletionChunk.Choices[0].Delta.Content)
-					}
+				if len(chunk.OfChatCompletionChunk.Choices) > 0 {
+					msgString.WriteString(chunk.OfChatCompletionChunk.Choices[0].Delta.Content)
 				}
 			}
-		}()
+		}, func() {
+			// Streaming chat accumulates plain text; wrap it as a semconv
+			// assistant message.
+			if s, ok := genai.AssistantText(msgString.String()); ok {
+				span.SetAttributes(attribute.String(genai.AttrOutputMessages, s))
+			}
+		})
 
 	case resp != nil && resp.SpeechStreamData != nil:
 		orig := resp.SpeechStreamData
 		wrapped := make(chan *speech.ResponseChunk)
 		resp.SpeechStreamData = wrapped
-		go func() {
-			defer close(wrapped)
-			defer span.End()
-			for chunk := range orig {
-				wrapped <- chunk
-				if chunk.OfAudioDone != nil {
-					span.SetAttributes(attribute.Int(genai.AttrUsageInputTokens, chunk.OfAudioDone.Usage.InputTokens))
-					span.SetAttributes(attribute.Int(genai.AttrCachedInputTokens, chunk.OfAudioDone.Usage.InputTokensDetails.CachedTokens))
-					span.SetAttributes(attribute.Int(genai.AttrUsageOutputTokens, chunk.OfAudioDone.Usage.OutputTokens))
-				}
+		go forwardStream(ctx, span, orig, wrapped, func(chunk *speech.ResponseChunk) {
+			if chunk.OfAudioDone != nil {
+				span.SetAttributes(attribute.Int(genai.AttrUsageInputTokens, chunk.OfAudioDone.Usage.InputTokens))
+				span.SetAttributes(attribute.Int(genai.AttrCachedInputTokens, chunk.OfAudioDone.Usage.InputTokensDetails.CachedTokens))
+				span.SetAttributes(attribute.Int(genai.AttrUsageOutputTokens, chunk.OfAudioDone.Usage.OutputTokens))
 			}
-		}()
+		}, nil)
 
 	default:
 		span.End()
+	}
+}
+
+// forwardStream copies chunks from the provider's channel to the consumer's,
+// letting observe record each one. It ends the span and closes wrapped when
+// orig closes, or as soon as ctx is cancelled: a consumer that cancels and
+// stops reading must not leave this goroutine blocked on a send, holding the
+// span open, forever. After a cancellation the rest of orig is drained so the
+// provider is never blocked either.
+func forwardStream[T any](ctx context.Context, span trace.Span, orig <-chan T, wrapped chan<- T, observe func(T), finish func()) {
+	// Defers run LIFO: record the accumulated output, end the span, then close
+	// the wrapped channel, so a consumer that sees the channel close is
+	// guaranteed the span is already recorded.
+	defer close(wrapped)
+	defer span.End()
+	if finish != nil {
+		defer finish()
+	}
+	for chunk := range orig {
+		select {
+		case wrapped <- chunk:
+		case <-ctx.Done():
+			span.SetStatus(codes.Error, "stream abandoned: "+ctx.Err().Error())
+			go func() {
+				for range orig {
+				}
+			}()
+			return
+		}
+		observe(chunk)
 	}
 }
