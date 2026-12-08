@@ -3,6 +3,7 @@ import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
 import type { InputContent } from "@ag-ui/core";
 import { HastekitAgent } from "@hastekit/copilotkit";
 import { fetchMCPServers, isAlwaysOnMCPServer, type MCPServerInfo } from "./api";
+import { ToolResultLookup } from "./tool-results";
 import { AttachmentMessageView } from "./attachment-message";
 import { ComposerMCPContext, ComposerSkillsContext } from "./composer-menu";
 import { AgentLibrary } from "./agent-library";
@@ -148,6 +149,12 @@ export default function App() {
     [steer, server.attachmentsEnabled, active.sessionId]
   );
 
+  // Tool cards find their stored result (and when it came back) by call id.
+  const toolResultLookup = useCallback(
+    (toolCallId: string) => agent?.messages.find((m) => m.role === "tool" && m.toolCallId === toolCallId),
+    [agent]
+  );
+
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [mcpLibraryOpen, setMCPLibraryOpen] = useState(false);
 
@@ -225,6 +232,7 @@ export default function App() {
             <ComposerSkillsContext.Provider value={{ alwaysOn: skills.alwaysOn, optional: skills.optional, choices: skills.choices, error: skills.error, toggle: skills.toggle }}>
             <ComposerMCPContext.Provider value={{ servers: mcp.items, agentServers, choices: mcp.choices, error: mcp.error, toggle: mcp.toggle, canManage: server.mcpStoreEnabled, onManage: () => setMCPLibraryOpen(true) }}>
             <TrayContext.Provider value={activity.tray}>
+              <ToolResultLookup.Provider value={toolResultLookup}>
               <HistoryPager key={`${agentName}:${active.threadId}`} agent={agent} initialCursor={active.nextCursor ?? ""}>
                 <CopilotChat
                   agentId={agentName}
@@ -238,6 +246,7 @@ export default function App() {
                   messageView={AttachmentMessageView as any}
                 />
               </HistoryPager>
+              </ToolResultLookup.Provider>
             </TrayContext.Provider>
             </ComposerMCPContext.Provider>
             </ComposerSkillsContext.Provider>

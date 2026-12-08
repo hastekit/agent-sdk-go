@@ -51,6 +51,10 @@ type AgentConfig struct {
 	// Middlewares wrap model/tool calls, history loads/saves and prompt
 	// retrieval. Embed agents.NoopMiddleware and override selected methods.
 	Middlewares []agents.Middleware
+
+	// SelfSpawn lets the agent hand tasks to fresh copies of itself, through
+	// a tool it adds by itself — see agents.AgentOptions.SelfSpawn.
+	SelfSpawn *agents.SelfSpawnOptions
 }
 
 func (ac *AgentConfig) toAgentOptions() *agents.AgentOptions {
@@ -69,6 +73,7 @@ func (ac *AgentConfig) toAgentOptions() *agents.AgentOptions {
 		SkillClient:   ac.SkillClient,
 		ClientTools:   ac.ClientTools,
 		Middlewares:   ac.Middlewares,
+		SelfSpawn:     ac.SelfSpawn,
 	}
 }
 

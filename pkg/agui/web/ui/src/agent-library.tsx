@@ -18,6 +18,9 @@ interface Form {
   handoffs: Set<string>;
   sticky: boolean;
   subAgents: Set<string>;
+  // Offered a tool that hands a task to a fresh copy of itself: the agent
+  // listed among its own sub-agents.
+  spawnSelf: boolean;
   maxLoops: string;
   temperature: string;
   output: string;
@@ -29,7 +32,7 @@ function emptyForm(choices: AgentChoices | null): Form {
   return {
     name: "", description: "", model: choices?.models[0] ?? "", instruction: "",
     tools: new Set(), skills: new Set(), connectors: new Map(), handoffs: new Set(),
-    sticky: false, subAgents: new Set(), maxLoops: "", temperature: "", output: "",
+    sticky: false, subAgents: new Set(), spawnSelf: false, maxLoops: "", temperature: "", output: "",
   };
 }
 
@@ -44,7 +47,8 @@ function formFrom(config: AgentConfig): Form {
     connectors: new Map(Object.entries(config.mcp ?? {}).map(([name, filter]) => [name, (filter.include ?? []).join(", ")])),
     handoffs: new Set((config.handoffs ?? []).map((h) => h.name)),
     sticky: config.sticky_handoff === true,
-    subAgents: new Set((config.sub_agents ?? []).map((s) => s.name)),
+    subAgents: new Set((config.sub_agents ?? []).map((s) => s.name).filter((n) => n !== config.name)),
+    spawnSelf: (config.sub_agents ?? []).some((s) => s.name === config.name),
     maxLoops: config.max_loops ? String(config.max_loops) : "",
     temperature: config.parameters?.temperature !== undefined ? String(config.parameters.temperature) : "",
     output: config.output ? JSON.stringify(config.output, null, 2) : "",
@@ -75,8 +79,13 @@ function configFrom(form: Form, choices: AgentChoices, previous?: AgentConfig): 
   optional("sticky_handoff", form.handoffs.size > 0 && form.sticky ? true : undefined);
   // A sub-agent kept from before keeps the settings this form does not edit.
   const keptSubAgents = new Map((previous?.sub_agents ?? []).map((s) => [s.name, s]));
-  optional("sub_agents", [...form.subAgents].filter((target) => target !== name).sort()
-    .map((target) => keptSubAgents.get(target) ?? { name: target }));
+  // The agent itself, renamed or not, keeps what it had as its own sub-agent.
+  const keptSelf = (previous?.sub_agents ?? []).find((s) => s.name === previous?.name);
+  optional("sub_agents", [
+    ...[...form.subAgents].filter((target) => target !== name).sort()
+      .map((target) => keptSubAgents.get(target) ?? { name: target }),
+    ...(form.spawnSelf ? [{ ...keptSelf, name }] : []),
+  ]);
 
   const maxLoops = form.maxLoops.trim();
   if (maxLoops && (!Number.isInteger(Number(maxLoops)) || Number(maxLoops) < 1)) throw new Error("Max loops must be a whole number above zero.");
@@ -289,6 +298,10 @@ export function AgentLibrary({ current, onClose, onChanged, onChat }: {
 
         <ChoiceGroup title="Sub-agents" empty="There are no other agents to call." items={handoffTargets} picked={form.subAgents} onToggle={(n) => toggle("subAgents", n)} showOwner
           hint="Agents this one can call as tools. It keeps the conversation, sends them what they need, and gets their answers back." />
+        <label className="choice-label inline">
+          <input type="checkbox" checked={form.spawnSelf} onChange={(e) => setForm({ ...form, spawnSelf: e.target.checked })} />
+          <span>Can hand tasks to fresh copies of itself (copies cannot spawn copies)</span>
+        </label>
 
         <details className="agent-advanced">
           <summary>Advanced</summary>

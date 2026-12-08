@@ -817,3 +817,13 @@ body {
 .agent-opt.agent-manage { border-top: 1px solid var(--hk-line, #333); margin-top: 4px; padding-top: 10px; color: #91c9ff; }
 .routine-empty .primary-action { margin-top: 8px; padding: 10px 16px; border: 1px solid #3f6b99; border-radius: 8px; background: #2b4a6b; color: #eee; cursor: pointer; font: inherit; }
 .routine-empty .primary-action:hover { background: #355a82; }
+
+/* When a message was sent: in the message toolbar. */
+.message-time { font-size: 11px; color: var(--hk-faint); white-space: nowrap; font-variant-numeric: tabular-nums; padding: 0 4px; align-self: center; }
+/* Times show only on hover (or keyboard focus) of what they belong to. They
+   keep their space while hidden, so nothing shifts when they appear. */
+.message-time { visibility: hidden; }
+:is(.copilotKitMessage, .hk-tool):is(:hover, :focus-within) .message-time { visibility: visible; }
+
+/* When a tool call's result came back, beside its status. */
+.hk-tool .message-time { margin-left: 6px; }

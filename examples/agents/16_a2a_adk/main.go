@@ -87,7 +87,7 @@ func main() {
 		"Report": agents.NewAgent(&agents.AgentOptions{Name: "Report", Output: map[string]any{"type": "object"}}).WithLLM(demoModel{report: true}),
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/api/agui/", http.StripPrefix("/api/agui", agui.NewHandler(r)))
+	mux.Handle("/api/agui/", http.StripPrefix("/api/agui", agui.NewHandler(agents.StaticRegistry(r))))
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)

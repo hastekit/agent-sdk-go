@@ -5,24 +5,22 @@ import (
 	"fmt"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
-	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 )
 
 // injectProgressReporter re-establishes a tool call's progress sink inside an
 // activity. ToolCall.Progress does not survive the workflow→activity
 // serialization boundary, so the loop-side reporter is gone by the time the
-// tool runs here; we rebuild a broker-backed one. The stream channel is the
-// workflow execution id, which equals the run's StreamID (see
-// TemporalAgentV2.Execute) and is the same channel the LLM activity publishes
-// on. Progress is a best-effort side stream, so a duplicate update on activity
-// retry is acceptable — clients dedupe by call id + sequence.
-func injectProgressReporter(ctx context.Context, broker agents.StreamBroker, params *agents.ToolCall) {
-	if broker == nil || params == nil {
+// tool runs here; we rebuild a broker-backed one on the stream the call
+// carries — the run's, the same channel the LLM activity publishes on. A call
+// with no stream has nowhere to report to, as in a local run, and gets no
+// reporter. Progress is a best-effort side stream, so a duplicate update on
+// activity retry is acceptable — clients dedupe by call id + sequence.
+func injectProgressReporter(_ context.Context, broker agents.StreamBroker, params *agents.ToolCall) {
+	if broker == nil || params == nil || params.StreamID == "" {
 		return
 	}
-	streamID := activity.GetInfo(ctx).WorkflowExecution.ID
-	params.Progress = agents.NewStreamProgressReporter(broker, streamID, params.CallID, params.Name)
+	params.Progress = agents.NewStreamProgressReporter(broker, params.StreamID, params.CallID, params.Name)
 }
 
 type TemporalTool struct {
@@ -35,12 +33,17 @@ func NewTemporalTool(wrappedTool agents.Tool, broker agents.StreamBroker, middle
 	return &TemporalTool{
 		wrappedTool: wrappedTool,
 		broker:      broker,
-		middlewares: append([]agents.ToolCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(broker)}}, middlewares...),
+		middlewares: append([]agents.ToolCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(broker)}, agents.TimestampMiddleware{}}, middlewares...),
 	}
 }
 
 func (t *TemporalTool) Execute(ctx context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	injectProgressReporter(ctx, t.broker, params)
+	// A sub-agent call is long; its activity heartbeats so a dead worker
+	// fails the call instead of holding it to its timeout.
+	if agents.IsSubAgentTool(t.wrappedTool) {
+		defer heartbeatWhileRunning(ctx)()
+	}
 
 	resp, err := agents.ExecuteWithTrace(ctx, t.wrappedTool, params, func(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 		// The same projection the local executor shows a middleware, so a
@@ -59,7 +62,12 @@ type TemporalToolProxy struct {
 
 // NewTemporalToolProxy wraps a tool for the workflow, keeping whichever
 // capabilities the loop will ask it about — see TemporalBackgroundToolProxy.
+// A sub-agent's tool runs with SubAgentActivityOptions rather than the run's
+// tool options.
 func NewTemporalToolProxy(workflowCtx workflow.Context, prefix string, wrappedTool agents.Tool) agents.Tool {
+	if agents.IsSubAgentTool(wrappedTool) {
+		workflowCtx = SubAgentActivityOptions(workflowCtx)
+	}
 	proxy := &TemporalToolProxy{
 		workflowCtx: workflowCtx,
 		prefix:      prefix,

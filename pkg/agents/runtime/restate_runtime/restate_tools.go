@@ -18,14 +18,26 @@ func NewRestateTool(restateCtx restate.WorkflowContext, wrappedTool agents.Tool,
 	return &RestateTool{
 		restateCtx:  restateCtx,
 		wrappedTool: wrappedTool,
-		middlewares: append([]agents.ToolCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(broker)}}, middlewares...),
+		middlewares: append([]agents.ToolCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(broker)}, agents.TimestampMiddleware{}}, middlewares...),
 	}
 }
 
 func (t *RestateTool) Execute(ctx context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	return restate.Run(t.restateCtx, func(runCtx restate.RunContext) (*agents.ToolCallResponse, error) {
 		return t.execute(runCtx, params)
-	}, restate.WithName(params.Name+"_ToolCall"))
+	}, toolRunOptions(t.wrappedTool, params.Name)...)
+}
+
+// toolRunOptions are the options of a tool call's step. A sub-agent call's
+// step may be the sub-agent's whole run, and a retry would start that work
+// over, so it is tried once: a failure is the call's result, which the model
+// is told, rather than the sub-agent's work running twice.
+func toolRunOptions(tool agents.Tool, name string) []restate.RunOption {
+	options := []restate.RunOption{restate.WithName(name + "_ToolCall")}
+	if agents.IsSubAgentTool(tool) {
+		options = append(options, restate.WithMaxRetryAttempts(1))
+	}
+	return options
 }
 
 func (t *RestateTool) execute(ctx context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {

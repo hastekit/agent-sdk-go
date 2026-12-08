@@ -105,13 +105,6 @@ func (a *TemporalAgentV2) Execute(ctx workflow.Context, in *agents.AgentInput) (
 		StartToCloseTimeout: 30 * time.Second,
 	})
 
-	// Fall back to the workflow execution ID when the caller didn't set
-	// a StreamID. The proxy agent receives the broker via AgentOptions
-	// and publishes through it using in.StreamID.
-	if in.StreamID == "" {
-		in.StreamID = workflow.GetInfo(ctx).WorkflowExecution.ID
-	}
-
 	agent := a.newTemporalProxyAgent(ctx)
 
 	// The agent loop runs on a plain context.Context (workflow.Context can't

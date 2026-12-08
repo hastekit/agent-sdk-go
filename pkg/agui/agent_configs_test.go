@@ -195,7 +195,7 @@ func TestAgentChoicesListWhatAConfigMayPick(t *testing.T) {
 		return out
 	}
 	assert.Equal(t, []string{testutil.FixtureModel}, choices.Models)
-	assert.Equal(t, []string{testutil.FixtureOtherTool, testutil.FixtureBackgroundTool, testutil.FixturePickedTool}, names(choices.Tools))
+	assert.Equal(t, []string{testutil.FixtureOtherTool, testutil.FixtureBackgroundTool, testutil.FixturePickedTool, testutil.FixtureGatedTool}, names(choices.Tools))
 	assert.Equal(t, []string{testutil.FixturePickedSkill, testutil.FixtureOtherSkill}, names(choices.Skills))
 	assert.Equal(t, []string{testutil.FixtureOtherServer, "docs"}, names(choices.Connectors))
 	assert.Equal(t, []string{testutil.FixtureAgent}, names(choices.Agents), "a code agent is no handoff choice")

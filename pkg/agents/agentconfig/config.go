@@ -94,7 +94,11 @@ type Config struct {
 	// SubAgents are agents this one can call as tools. Unlike a handoff, the
 	// conversation stays with this agent: the model sends the sub-agent a
 	// message, and the sub-agent's answer comes back as the tool's result.
-	// Targets resolve as handoffs do.
+	// Targets resolve as handoffs do. An agent may list itself, to hand a
+	// self-contained task to a fresh copy of itself, as
+	// agents.AgentOptions.SelfSpawn does for an agent built in code: the copy
+	// starts afresh on each call unless ContextMode says otherwise, and only
+	// top-level runs are offered the tool, so a copy cannot spawn copies.
 	SubAgents []SubAgent `json:"sub_agents,omitempty"`
 }
 
@@ -105,27 +109,38 @@ type Handoff struct {
 }
 
 // SubAgent offers another agent to this one as a tool, named after it (see
-// ToolName). A call runs the sub-agent in the caller's namespace, in a
-// conversation of its own under SubAgentGroupID, so it can use the
-// namespace's skills and connectors and never shows among its chats. It does
-// not see the caller's conversation, attachments or sandbox: the model tells
-// it what it needs.
+// ToolName). A call runs the sub-agent in the caller's namespace, so it can
+// use the namespace's skills and connectors, on a hidden thread of its own
+// parented to the calling thread, so it never shows among its chats. The thread
+// shares the caller's session, so the sub-agent works on the caller's
+// attachments and sandbox; it does not see the caller's conversation: the
+// model tells it what it needs.
 type SubAgent struct {
 	// Name is the sub-agent's name.
 	Name string `json:"name"`
 	// Description tells the model when to call it. Empty uses the
 	// sub-agent's own description.
 	Description string `json:"description,omitempty"`
-	// ContextMode is tools.SubAgentContextModeIsolated, the default, which
+	// ContextMode is tools.SubAgentContextModeIsolated, the default (except
+	// for the agent itself, where it is tools.SubAgentContextModeNone), which
 	// keeps one conversation with the sub-agent per thread of the caller's,
 	// so it remembers earlier calls; or tools.SubAgentContextModeNone, which
 	// tells the model each conversation's thread ID and lets it pass one back
 	// to continue it, or none to start afresh.
 	ContextMode tools.SubAgentContextMode `json:"context_mode,omitempty"`
+	// Async makes calls not wait for the sub-agent: the tool answers at once
+	// and the sub-agent's answer arrives as a message of its own when it is
+	// done (see tools.NewAsyncAgentTool). A call to a sub-agent still working
+	// on the same thread is added to its current task. False, the default,
+	// waits, and the answer is the tool's result.
+	Async bool `json:"async,omitempty"`
 }
 
-// SubAgentGroupID is the history group sub-agents' conversations are kept in,
-// apart from the namespace's chats (history.DefaultGroupID).
+// SubAgentGroupID is the history group sub-agents' conversations were kept in.
+//
+// Deprecated: a sub-agent's thread joins its caller's group and is linked to
+// the calling thread by its parent thread ID, as for any tools.AgentTool;
+// nothing is filed here any more.
 const SubAgentGroupID = "sub-agent"
 
 // ToolName is the tool the model calls the sub-agent by: its name, with any
@@ -200,9 +215,6 @@ func Validate(c Config) error {
 	for _, s := range c.SubAgents {
 		if !validName(s.Name) {
 			return fmt.Errorf("%w: %s: sub-agent name %q", ErrInvalid, c.Name, s.Name)
-		}
-		if s.Name == c.Name {
-			return fmt.Errorf("%w: %s: an agent cannot be its own sub-agent", ErrInvalid, c.Name)
 		}
 		if s.ContextMode != "" && s.ContextMode != tools.SubAgentContextModeIsolated && s.ContextMode != tools.SubAgentContextModeNone {
 			return fmt.Errorf("%w: %s: sub-agent %q: context_mode must be %q or %q", ErrInvalid, c.Name, s.Name, tools.SubAgentContextModeIsolated, tools.SubAgentContextModeNone)

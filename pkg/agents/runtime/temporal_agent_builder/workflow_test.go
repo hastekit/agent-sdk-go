@@ -251,3 +251,99 @@ func TestSubAgentCallRunsInAnActivity(t *testing.T) {
 	assert.Contains(t, strings.Join(seen[1].Texts, "\n"), "look it up")
 	assert.Contains(t, strings.Join(seen[2].Texts, "\n"), "it is 42")
 }
+
+func asyncSubAgentSnapshot(t *testing.T, f *testutil.AgentFixture) *agentconfig.Snapshot {
+	t.Helper()
+	f.AddConfig(t)
+	_, err := f.Store.Put(context.Background(), testutil.FixtureNamespace, agentconfig.Config{
+		Name: "orchestrator", Model: testutil.FixtureModel,
+		SubAgents: []agentconfig.SubAgent{{Name: testutil.FixtureAgent, Async: true}},
+	})
+	require.NoError(t, err)
+	snapshot, err := f.Registry.Snapshot(context.Background(), testutil.FixtureNamespace, "orchestrator")
+	require.NoError(t, err)
+	return snapshot
+}
+
+// An Async sub-agent's call only starts a task, in the sub-agent activity;
+// the task gets a workflow of its own, which names the sub-agent so its wait
+// can find it in the snapshot.
+func TestAsyncSubAgentStartsItsOwnWorkflow(t *testing.T) {
+	broker := streambroker.NewMemoryStreamBroker()
+	f := testutil.NewAgentFixture(t, nil, broker,
+		testutil.Step{Tool: testutil.FixtureAgent, Arguments: `{"message":"look it up"}`},
+		testutil.Step{Text: "it is on it"},
+	)
+	env := builderEnv(t, f, broker)
+	snapshot := asyncSubAgentSnapshot(t, f)
+
+	var started *temporal_agent_builder.BackgroundTaskInput
+	env.OnWorkflow("AgentBuilder_BackgroundTaskWorkflow", mock.Anything, mock.Anything).Return(nil).Run(func(args mock.Arguments) {
+		started, _ = args.Get(1).(*temporal_agent_builder.BackgroundTaskInput)
+	})
+	env.ExecuteWorkflow(temporal_agent_builder.WorkflowName, snapshot, builderInput(testutil.FixtureNamespace))
+	require.NoError(t, env.GetWorkflowError())
+	var out agents.AgentOutput
+	require.NoError(t, env.GetWorkflowResult(&out))
+	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
+
+	seen := f.Provider.Seen()
+	require.Len(t, seen, 2, "the caller only: the run does not wait for the sub-agent")
+	assert.Contains(t, strings.Join(seen[1].Texts, "\n"), "Started "+testutil.FixtureAgent)
+	require.NotNil(t, started, "the task's workflow was started")
+	assert.True(t, started.SubAgent)
+	assert.Equal(t, testutil.FixtureAgent, started.Tool)
+	assert.Equal(t, "orchestrator", started.Agent)
+	assert.Equal(t, "thread-1", started.Ref.ThreadID)
+	assert.NotEmpty(t, started.Ref.Payload)
+}
+
+// The task's workflow runs the sub-agent in its wait activity, then — the
+// caller's thread being idle — starts the snapshot's agent with its answer.
+func TestBackgroundWorkflowRunsAnAsyncSubAgent(t *testing.T) {
+	broker := streambroker.NewMemoryStreamBroker()
+	f := testutil.NewAgentFixture(t, nil, broker, testutil.Step{Text: "it is 42"})
+	env := builderEnv(t, f, broker)
+	snapshot := asyncSubAgentSnapshot(t, f)
+
+	// The call as the run made it, for the task id and payload it answered with.
+	tool, err := f.Builder.SubAgentTool(snapshot, "orchestrator", testutil.FixtureAgent)
+	require.NoError(t, err)
+	call := &agents.ToolCall{
+		FunctionCallMessage: &responses.FunctionCallMessage{ID: "call-1", CallID: "call-1", Name: testutil.FixtureAgent, Arguments: `{"message":"look it up"}`},
+		AgentName:           "orchestrator", Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", SessionID: "session-1", GroupID: "routine-1",
+	}
+	started, err := tool.Execute(context.Background(), call)
+	require.NoError(t, err)
+	require.NotEmpty(t, started.TaskID)
+
+	var delivered *agents.AgentInput
+	env.OnWorkflow(temporal_agent_builder.WorkflowName, mock.Anything, mock.Anything, mock.Anything).Return(&agents.AgentOutput{}, nil).Run(func(args mock.Arguments) {
+		delivered, _ = args.Get(2).(*agents.AgentInput)
+	})
+	ref := agents.BackgroundTaskRef{
+		TaskID: started.TaskID, CallID: "call-1", ToolName: testutil.FixtureAgent, AgentName: "orchestrator",
+		Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", SessionID: "session-1", GroupID: "routine-1",
+		TaskStreamID: "task-stream", ThreadStreamID: "thread-stream", Payload: started.TaskPayload,
+	}
+	env.ExecuteWorkflow("AgentBuilder_BackgroundTaskWorkflow", &temporal_agent_builder.BackgroundTaskInput{
+		Snapshot: snapshot, Agent: "orchestrator", Tool: testutil.FixtureAgent, SubAgent: true, Ref: ref,
+	})
+	require.NoError(t, env.GetWorkflowError())
+
+	seen := f.Provider.Seen()
+	require.Len(t, seen, 1, "the sub-agent ran in the wait")
+	assert.Contains(t, strings.Join(seen[0].Texts, "\n"), "look it up")
+	require.NotNil(t, delivered, "an idle thread gets a new run")
+	message, err := json.Marshal(delivered.Message)
+	require.NoError(t, err)
+	assert.Contains(t, string(message), "it is 42")
+
+	lister := f.Builder.History().ConversationPersistenceAdapter.(history.ThreadLister)
+	threads, err := lister.ListThreads(context.Background(), testutil.FixtureNamespace, "routine-1")
+	require.NoError(t, err)
+	require.Len(t, threads, 1, "in the caller's group")
+	assert.Equal(t, "thread-1", threads[0].ParentThreadID)
+	assert.True(t, threads[0].Hidden)
+	assert.Equal(t, "session-1", threads[0].ConversationID, "in the caller's session")
+}

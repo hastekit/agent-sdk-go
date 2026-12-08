@@ -57,7 +57,7 @@ export interface AgentConfig {
   // Agents this one calls as tools, keeping the conversation. "Isolated", the
   // default, keeps one conversation with each per chat; "None" lets the model
   // pick which to continue.
-  sub_agents?: { name: string; description?: string; context_mode?: "Isolated" | "None" }[];
+  sub_agents?: { name: string; description?: string; context_mode?: "Isolated" | "None"; async?: boolean }[];
 }
 
 export interface AgentChoice {

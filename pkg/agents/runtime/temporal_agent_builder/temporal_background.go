@@ -20,34 +20,46 @@ const (
 	deliverTaskActivity     = WorkflowName + "_DeliverTaskActivity"
 )
 
-// BackgroundTaskInput starts a task's background workflow: which catalog tool
-// to ask about the task, and the snapshot a run started by its result enters,
-// as the run that started the task saw it.
+// BackgroundTaskInput starts a task's background workflow: which tool to ask
+// about the task — a catalog key, or a sub-agent's tool name when SubAgent —
+// and the snapshot a run started by its result enters, as the run that
+// started the task saw it.
 type BackgroundTaskInput struct {
 	Snapshot *agentconfig.Snapshot    `json:"snapshot"`
 	Agent    string                   `json:"agent"`
 	Tool     string                   `json:"tool"`
+	SubAgent bool                     `json:"sub_agent,omitempty"`
 	Ref      agents.BackgroundTaskRef `json:"ref"`
 }
 
-// AwaitTaskInput is the wait activity's input: the catalog key of the tool
-// that started the task, the agent it ran for, and the task.
+// AwaitTaskInput is the wait activity's input: the tool that started the task
+// — a catalog key, or, when SubAgent, the tool name of a sub-agent of Agent's
+// in Snapshot — the agent it ran for, and the task.
 type AwaitTaskInput struct {
-	Agent string                   `json:"agent"`
-	Tool  string                   `json:"tool"`
-	Ref   agents.BackgroundTaskRef `json:"ref"`
+	Agent    string                   `json:"agent"`
+	Tool     string                   `json:"tool"`
+	SubAgent bool                     `json:"sub_agent,omitempty"`
+	Snapshot *agentconfig.Snapshot    `json:"snapshot,omitempty"`
+	Ref      agents.BackgroundTaskRef `json:"ref"`
 }
 
-// AwaitTask waits for the task on the catalog's tool, the way a static agent's
-// wait activity does, with the Builder's tool-call middlewares around it.
+// AwaitTask waits for the task on the tool that started it, the way a static
+// agent's wait activity does, with the Builder's tool-call middlewares around
+// it. An async sub-agent's wait is the sub-agent's run.
 func (a *AgentBuilder) AwaitTask(ctx context.Context, in *AwaitTaskInput) (agents.BackgroundResult, error) {
-	tool, err := a.builder.Tool(in.Tool)
+	var tool agents.Tool
+	var err error
+	if in.SubAgent {
+		tool, err = a.builder.SubAgentTool(in.Snapshot, in.Agent, in.Tool)
+	} else {
+		tool, err = a.builder.Tool(in.Tool)
+	}
 	if err != nil {
 		return agents.BackgroundResult{}, configError(err)
 	}
 	background, ok := tool.(agents.BackgroundTool)
 	if !ok {
-		return agents.BackgroundResult{}, configError(fmt.Errorf("%w: catalog tool %q starts no background tasks", agentconfig.ErrInvalid, in.Tool))
+		return agents.BackgroundResult{}, configError(fmt.Errorf("%w: tool %q starts no background tasks", agentconfig.ErrInvalid, in.Tool))
 	}
 	wrapped := agents.WrapBackgroundTool(in.Agent, background, agents.ToolCallMiddlewaresOf(a.builder.Middlewares())...)
 	return temporal_runtime.NewTemporalBackgroundTask(wrapped, a.broker).AwaitTask(ctx, in.Ref)
@@ -67,7 +79,11 @@ func (a *AgentBuilder) BackgroundTask(ctx workflow.Context, in *BackgroundTaskIn
 
 	awaitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: temporal_runtime.DefaultAwaitTaskTimeout})
 	var result agents.BackgroundResult
-	awaitErr := workflow.ExecuteActivity(awaitCtx, awaitTaskActivity, &AwaitTaskInput{Agent: in.Agent, Tool: in.Tool, Ref: in.Ref}).Get(awaitCtx, &result)
+	await := &AwaitTaskInput{Agent: in.Agent, Tool: in.Tool, Ref: in.Ref}
+	if in.SubAgent {
+		await.SubAgent, await.Snapshot = true, in.Snapshot
+	}
+	awaitErr := workflow.ExecuteActivity(awaitCtx, awaitTaskActivity, await).Get(awaitCtx, &result)
 
 	shortCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second})
 
@@ -93,8 +109,11 @@ func (a *AgentBuilder) BackgroundTask(ctx workflow.Context, in *BackgroundTaskIn
 
 	// The thread was idle and this workflow now holds its claim: run the
 	// snapshot's agent so it can react, as a child that outlives this one.
+	// Keyed by this run, not the thread's stream (see
+	// temporal_runtime.TemporalRuntime.Run): the delivered message's id, which
+	// the decision activity journaled, so a replay starts the same child.
 	runCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{
-		WorkflowID:        in.Ref.ThreadStreamID,
+		WorkflowID:        WorkflowName + "-delivery-" + decision.Message.ID,
 		ParentClosePolicy: enums.PARENT_CLOSE_POLICY_ABANDON,
 	})
 	run := workflow.ExecuteChildWorkflow(runCtx, WorkflowName, in.Snapshot, &agents.AgentInput{
@@ -122,9 +141,14 @@ type backgroundRunner struct {
 var _ agents.BackgroundRunner = (*backgroundRunner)(nil)
 
 func (r *backgroundRunner) StartTask(_ context.Context, tool agents.BackgroundTool, ref agents.BackgroundTaskRef) error {
-	proxy, ok := tool.(*backgroundToolProxy)
-	if !ok {
-		return fmt.Errorf("background tool for task %s is not a config-built agent's catalog tool, so no activity can wait for it", ref.TaskID)
+	input := &BackgroundTaskInput{Snapshot: r.snapshot, Ref: ref}
+	switch proxy := tool.(type) {
+	case *backgroundToolProxy:
+		input.Agent, input.Tool = proxy.agent, proxy.key
+	case *asyncSubAgentProxy:
+		input.Agent, input.Tool, input.SubAgent = proxy.agent, proxy.name(), true
+	default:
+		return fmt.Errorf("background tool for task %s is not a config-built agent's catalog tool or sub-agent, so no activity can wait for it", ref.TaskID)
 	}
 	ctx := workflow.WithChildOptions(r.ctx, workflow.ChildWorkflowOptions{
 		WorkflowID: backgroundWorkflowID(ref),
@@ -134,12 +158,7 @@ func (r *backgroundRunner) StartTask(_ context.Context, tool agents.BackgroundTo
 		// The same task started twice is one task.
 		WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY,
 	})
-	child := workflow.ExecuteChildWorkflow(ctx, backgroundWorkflowName, &BackgroundTaskInput{
-		Snapshot: r.snapshot,
-		Agent:    proxy.agent,
-		Tool:     proxy.key,
-		Ref:      ref,
-	})
+	child := workflow.ExecuteChildWorkflow(ctx, backgroundWorkflowName, input)
 	// Wait for the child to have started, not finished: a parent that
 	// completes first never starts it.
 	return child.GetChildWorkflowExecution().Get(ctx, nil)

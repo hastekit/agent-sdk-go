@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentconfig"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/runtime/restate_runtime"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	restate "github.com/restatedev/sdk-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,4 +78,51 @@ func TestRuntimeIsAnAgentConfigRuntime(t *testing.T) {
 	_, err = agent.Run(context.Background(), &agents.AgentInput{Namespace: testutil.FixtureNamespace})
 	require.Error(t, err, "the run went to the Restate ingress, which is not there")
 	assert.Empty(t, f.Provider.Seen(), "nothing ran in process")
+}
+
+// An Async sub-agent is a background tool in the workflow, named for the
+// background service by its tool name; the service finds it again in the
+// snapshot, and its wait runs the sub-agent.
+func TestAsyncSubAgentIsWaitedOnByTheBackgroundService(t *testing.T) {
+	broker := streambroker.NewMemoryStreamBroker()
+	f := testutil.NewAgentFixture(t, nil, broker, testutil.Step{Text: "it is 42"})
+	f.AddConfig(t)
+	ctx := context.Background()
+	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{
+		Name: "orchestrator", Model: testutil.FixtureModel,
+		SubAgents: []agentconfig.SubAgent{{Name: testutil.FixtureAgent, Async: true}},
+	})
+	require.NoError(t, err)
+	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, "orchestrator")
+	require.NoError(t, err)
+
+	var proxy *backgroundTool
+	for _, tool := range New(f.Builder, broker).subAgentTools(nil, snapshot, "orchestrator", nil) {
+		if p, ok := tool.(*backgroundTool); ok {
+			proxy = p
+		}
+	}
+	require.NotNil(t, proxy, "the sub-agent is a background tool in the workflow")
+	assert.True(t, proxy.subAgent)
+	assert.Equal(t, testutil.FixtureAgent, proxy.key)
+	assert.Equal(t, "orchestrator", proxy.agent)
+
+	// The call as the step makes it, then the service's wait.
+	real, err := f.Builder.SubAgentTool(snapshot, "orchestrator", testutil.FixtureAgent)
+	require.NoError(t, err)
+	call := &agents.ToolCall{
+		FunctionCallMessage: &responses.FunctionCallMessage{ID: "call-1", CallID: "call-1", Name: testutil.FixtureAgent, Arguments: `{"message":"look it up"}`},
+		AgentName:           "orchestrator", Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", SessionID: "session-1",
+	}
+	started, err := real.Execute(ctx, call)
+	require.NoError(t, err)
+	waiting, err := NewBackground(f.Builder, broker).tool(&BackgroundInput{Snapshot: snapshot, Agent: "orchestrator", Tool: testutil.FixtureAgent, SubAgent: true})
+	require.NoError(t, err)
+	result, err := waiting.AwaitTask(ctx, agents.BackgroundTaskRef{
+		TaskID: started.TaskID, CallID: "call-1", ToolName: testutil.FixtureAgent, AgentName: "orchestrator",
+		Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", SessionID: "session-1", Payload: started.TaskPayload,
+	}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, result.Output)
+	assert.Contains(t, *result.Output.Output.OfString, "it is 42")
 }

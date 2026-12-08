@@ -100,6 +100,19 @@ type AgentOptions struct {
 	// in-process one and a durable agent gets none — see BackgroundRunner.
 	BackgroundRunner BackgroundRunner
 
+	// SelfSpawn, when set, gives the agent a tool that hands a self-contained
+	// task to a fresh copy of itself: the same agent, on a hidden thread of its
+	// own parented to the calling one, sharing its session (attachments and
+	// sandbox) but not its conversation. The zero value is a usable default.
+	//
+	// The tool is offered only in top-level runs (see BaseTool.TopLevelOnly),
+	// so a copy cannot spawn copies, and neither can the agent while it runs
+	// as another agent's sub-agent.
+	//
+	// NewAgent adds the tool to Tools as well as to the agent, as durable
+	// runtimes register the agent from these options.
+	SelfSpawn *SelfSpawnOptions
+
 	// SingleTurn ends the run as soon as the model has responded, before any
 	// tool is executed. The returned AgentOutput carries exactly what the model
 	// emitted — assistant text and/or tool calls — with status completed.
@@ -167,7 +180,7 @@ func NewAgent(opts *AgentOptions) *Agent {
 	modelMiddlewares := ModelCallMiddlewaresOf(opts.Middlewares)
 	if opts.DurableStep == nil {
 		// Durable adapters install stop middleware inside the provider step.
-		modelMiddlewares = append([]ModelCallMiddleware{StopMiddleware{Watcher: StopWatcherFrom(streamBroker)}}, modelMiddlewares...)
+		modelMiddlewares = append([]ModelCallMiddleware{StopMiddleware{Watcher: StopWatcherFrom(streamBroker)}, TimestampMiddleware{}}, modelMiddlewares...)
 	}
 
 	conversationHistory := opts.History
@@ -203,6 +216,15 @@ func NewAgent(opts *AgentOptions) *Agent {
 		options:              opts,
 	}
 
+	if opts.SelfSpawn != nil {
+		// Replacing any an earlier NewAgent on these options added, which
+		// would spawn that agent rather than this one.
+		base := slices.DeleteFunc(slices.Clone(opts.Tools), spawnsSelf)
+		tool := newSelfSpawnTool(agent, *opts.SelfSpawn)
+		agent.tools = append(slices.Clone(base), tool)
+		opts.Tools = append(base, tool)
+	}
+
 	// A runtime that can keep a wait alive past the call that started it says
 	// so by supplying a BackgroundRunner. Otherwise only a process that owns
 	// the whole run can hold one, in a goroutine. An agent left with neither
@@ -231,6 +253,12 @@ func (e *Agent) WithLLM(wrappedLLM LLM) *Agent {
 	// the wrong model.
 	if _, ok := clone.background.(*backgroundSupervisor); ok {
 		clone.background = newBackgroundSupervisor(&clone)
+	}
+
+	// Likewise the self-spawn tool: the copy spawns copies of itself, not of
+	// the agent it was copied from.
+	if e.options != nil && e.options.SelfSpawn != nil {
+		clone.tools = append(slices.DeleteFunc(slices.Clone(e.tools), spawnsSelf), newSelfSpawnTool(&clone, *e.options.SelfSpawn))
 	}
 	return &clone
 }
@@ -354,6 +382,12 @@ func (e *Agent) ToolExecutor() ToolExecutor {
 type AgentInput struct {
 	// GroupID groups new conversations within a namespace (for example a routine or project). Empty selects "default".
 	GroupID string `json:"group_id,omitempty"`
+	// ParentThreadID records the thread that started a new conversation. Empty
+	// marks a user-started conversation; restored threads keep their own.
+	ParentThreadID string `json:"parent_thread_id,omitempty"`
+	// Hidden marks a new conversation as internal (a sub-agent's, say) so listing
+	// UIs can skip it. Restored threads keep their own.
+	Hidden bool `json:"hidden,omitempty"`
 	// Skills disables user-owned skills by name for this execution, including resumes.
 	Skills SkillSelection `json:"skills,omitempty"`
 	MCP    MCPSelection   `json:"mcp,omitempty"`
@@ -432,7 +466,7 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 		defer e.streamBroker.StartHeartbeat(ctx, in.StreamID)()
 	}
 
-	run, err := history.NewRun(ctx, e.history, in.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithRunContext(in.RunContext), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.SessionID), history.WithAgentName(in.owner.Name))
+	run, err := history.NewRun(ctx, e.history, in.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunContext(in.RunContext), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.SessionID), history.WithAgentName(in.owner.Name))
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: ""}, err
 	}
@@ -563,6 +597,17 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 	tools, err = e.prepareClientTools(ctx, in, tools)
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: run.GetRunID()}, err
+	}
+
+	// A sub-agent's run is not offered the tools only a top-level run may
+	// call, such as the one that spawns a copy of this agent. The parent
+	// thread is the stored one on a restored thread, so a sub-agent's thread
+	// resumed by whoever sends it a message is still one.
+	if run.GetParentThreadID() != "" {
+		tools = slices.DeleteFunc(tools, func(tool Tool) bool {
+			descriptor := tool.GetToolDescriptor()
+			return descriptor != nil && descriptor.TopLevelOnly
+		})
 	}
 
 	// Create tool schemas for input payload
@@ -847,8 +892,16 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			// AlreadyMeasured: TrackUsage above counted this reply against the
 			// context window as part of the call's reported total, so
 			// estimating it here would count it twice.
-			run.AddMessages(ctx, messages.NewWithID(messageIDs.Next(), e.Name, inputMsgs),
-				history.AlreadyMeasured())
+			reply := messages.NewWithID(messageIDs.Next(), e.Name, inputMsgs)
+			// When the model call returned, as stamped inside its step. It is
+			// a display nicety: a reply without a readable one is still the
+			// model's answer, and joins the run at the run clock's time.
+			if at, ok, stampErr := resp.CreatedAt(); stampErr != nil {
+				slog.WarnContext(ctx, "unreadable created_at on a model reply", slog.Any("error", stampErr))
+			} else if ok {
+				reply.CreatedAt = at
+			}
+			run.AddMessages(ctx, reply, history.AlreadyMeasured())
 			finalOutput = append(finalOutput, inputMsgs...)
 
 			// Extract tool calls
@@ -1010,6 +1063,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							Namespace:           in.Namespace,
 							SessionID:           in.SessionID,
 							ThreadID:            in.ThreadID,
+							GroupID:             run.GetGroupID(), // the calling thread's group, which threads this call starts join
 							StreamID:            in.StreamID,
 							RunContext:          in.RunContext,
 							State:               maps.Clone(run.State),
@@ -1110,8 +1164,15 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 					{OfFunctionCallOutput: toolResult.FunctionCallOutputMessage},
 				}
 
-				run.AddMessages(ctx, messages.NewWithID(
-					messageIDs.Next(), in.Message.SenderID, toolResultMsg))
+				resultBundle := messages.NewWithID(messageIDs.Next(), in.Message.SenderID, toolResultMsg)
+				// When the tool call returned, as stamped inside its step; like
+				// a reply's, an unreadable one does not cost the result.
+				if at, ok, stampErr := toolResult.CreatedAt(); stampErr != nil {
+					slog.WarnContext(ctx, "unreadable created_at on a tool result", slog.Any("error", stampErr))
+				} else if ok {
+					resultBundle.CreatedAt = at
+				}
+				run.AddMessages(ctx, resultBundle)
 				finalOutput = append(finalOutput, toolResultMsg...)
 			}
 

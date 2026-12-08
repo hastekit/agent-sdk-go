@@ -14,6 +14,7 @@ type ToolCall struct {
 	Namespace    string         `json:"namespace"`
 	SessionID    string         `json:"session_id"`
 	ThreadID     string         `json:"thread_id"`
+	GroupID      string         `json:"group_id,omitempty"` // the calling thread's group (a routine's, say), which threads started from this call join
 	StreamID     string         `json:"stream_id,omitempty"`
 	RunContext   map[string]any `json:"run_context"`
 
@@ -51,6 +52,23 @@ type ToolCall struct {
 	Progress ProgressReporter `json:"-"`
 }
 
+// SubAgentTool is a tool whose calls hand work to another agent — a
+// sub-agent. A call can take as long as an agent's run, and repeating it would
+// start that work over, so durable runtimes give every call of one a step of
+// its own: as long as a run may take, alive only while its worker is, and
+// never retried. SubAgent only marks the tool.
+type SubAgentTool interface {
+	Tool
+	SubAgent()
+}
+
+// IsSubAgentTool reports whether tool's calls go to a sub-agent — see
+// SubAgentTool.
+func IsSubAgentTool(tool Tool) bool {
+	_, ok := tool.(SubAgentTool)
+	return ok
+}
+
 type ToolCallResponse struct {
 	*responses.FunctionCallOutputMessage
 	StateUpdates map[string]string     `json:"state_updates,omitempty"`
@@ -74,6 +92,11 @@ type ToolCallResponse struct {
 	// anything the wait needs — the call's arguments, a cursor, a handle — has
 	// to travel, and a field in memory does not.
 	TaskPayload json.RawMessage `json:"task_payload,omitempty"`
+
+	// Metadata is what the runtime knows about the call besides its result,
+	// such as when it was produced (ToolCallCreatedAtMetadataKey). It is not shown to the
+	// model.
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 type Tool interface {
@@ -105,6 +128,12 @@ type BaseTool struct {
 	ToolUnion        responses.ToolUnion
 	RequiresApproval bool
 	Deferred         bool
+
+	// TopLevelOnly offers the tool only in runs that are not a sub-agent's:
+	// runs on a thread with no parent thread. The tool AgentOptions.SelfSpawn
+	// adds sets it, so the copy it spawns is not offered the tool again and
+	// copies cannot nest without end.
+	TopLevelOnly bool `json:"top_level_only,omitempty"`
 
 	// Annotations are the tool's self-reported behavioural hints (read-only,
 	// destructive, ...). Nil when the tool declared none. They ride along with

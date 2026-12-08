@@ -205,8 +205,8 @@ func TestBuilderRunsBackgroundToolsLocally(t *testing.T) {
 
 // A config calls another as a tool: the model is offered the sub-agent by
 // name, the sub-agent answers in the caller's namespace — with its own picks —
-// in a conversation kept apart from the namespace's chats, and the answer
-// comes back as the tool's result. Isolated, the default, keeps one such
+// on a hidden thread of its own in the caller's session, and the answer comes
+// back as the tool's result. Isolated, the default, keeps one such
 // conversation per thread of the caller's.
 func TestSubAgentsAreToolsThatRunInTheCallersNamespace(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, nil,
@@ -249,21 +249,83 @@ func TestSubAgentsAreToolsThatRunInTheCallersNamespace(t *testing.T) {
 	assert.NotContains(t, strings.Join(seen[1].Texts, "\n"), "what is it?", "the sub-agent does not see the caller's conversation")
 
 	lister := f.Builder.History().ConversationPersistenceAdapter.(history.ThreadLister)
-	chats, err := lister.ListThreads(ctx, testutil.FixtureNamespace, history.DefaultGroupID)
+	threads, err := lister.ListThreads(ctx, testutil.FixtureNamespace, history.DefaultGroupID)
 	require.NoError(t, err)
+	var chats, subs []history.ThreadInfo
+	for _, thread := range threads {
+		if thread.Hidden {
+			subs = append(subs, thread)
+		} else {
+			chats = append(chats, thread)
+		}
+	}
 	require.Len(t, chats, 1)
 	assert.Equal(t, "main-thread", chats[0].ThreadID)
 	assert.Equal(t, "orchestrator", chats[0].AgentName)
-	subs, err := lister.ListThreads(ctx, testutil.FixtureNamespace, agentconfig.SubAgentGroupID)
-	require.NoError(t, err)
-	require.Len(t, subs, 1, "one conversation with the sub-agent for the caller's thread")
+	require.Len(t, subs, 1, "one hidden sub-agent thread for the caller's thread, in the caller's group")
 	assert.Equal(t, testutil.FixtureAgent, subs[0].AgentName)
+	assert.NotEqual(t, "main-thread", subs[0].ThreadID, "a thread of its own")
+	assert.Equal(t, "main-thread", subs[0].ParentThreadID, "linked to the caller by its parent thread")
+	assert.Equal(t, chats[0].ConversationID, subs[0].ConversationID,
+		"in the caller's session, so it shares the caller's attachments and sandbox")
+}
+
+// An Async sub-agent's call answers at once; the sub-agent works on its own
+// hidden thread in the caller's session, and its answer starts a run of the
+// caller when it is done.
+func TestAsyncSubAgentsAnswerLater(t *testing.T) {
+	f := testutil.NewAgentFixture(t, nil, nil,
+		testutil.Step{Tool: testutil.FixtureAgent, Arguments: `{"message":"look it up"}`},
+		// The caller's reply and the sub-agent's answer race for these two.
+		testutil.Step{Text: "first"},
+		testutil.Step{Text: "second"},
+		testutil.Step{Text: "the answer arrived"},
+	)
+	f.AddConfig(t)
+	ctx := context.Background()
+	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{
+		Name: "orchestrator", Model: testutil.FixtureModel,
+		SubAgents: []agentconfig.SubAgent{{Name: testutil.FixtureAgent, Async: true}},
+	})
+	require.NoError(t, err)
+	agent, err := f.Agent(ctx, testutil.FixtureNamespace, "orchestrator")
+	require.NoError(t, err)
+
+	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, ThreadID: "main-thread", Message: userTurn("what is it?")})
+	require.NoError(t, err)
+	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
+	agent.WaitForBackgroundTasks()
+
+	seen := f.Provider.Seen()
+	require.Len(t, seen, 4, "the caller, its reply, the sub-agent, and the run its answer starts")
+	assert.Contains(t, strings.Join(seen[1].Texts, "\n")+strings.Join(seen[2].Texts, "\n"), "Started "+testutil.FixtureAgent,
+		"the call answers at once")
+	answer := "first"
+	if strings.Contains(strings.Join(seen[2].Texts, "\n"), "look it up") {
+		answer = "second"
+	}
+	assert.Contains(t, strings.Join(seen[3].Texts, "\n"), answer, "the sub-agent's answer reaches the caller")
+
+	lister := f.Builder.History().ConversationPersistenceAdapter.(history.ThreadLister)
+	threads, err := lister.ListThreads(ctx, testutil.FixtureNamespace, history.DefaultGroupID)
+	require.NoError(t, err)
+	var caller, sub *history.ThreadInfo
+	for i := range threads {
+		if threads[i].Hidden {
+			sub = &threads[i]
+		} else {
+			caller = &threads[i]
+		}
+	}
+	require.NotNil(t, caller)
+	require.NotNil(t, sub, "the sub-agent works on a hidden thread of its own")
+	assert.Equal(t, "main-thread", sub.ParentThreadID)
+	assert.Equal(t, caller.ConversationID, sub.ConversationID, "in the caller's session")
 }
 
 func TestSubAgentsAreValidated(t *testing.T) {
 	model := testutil.FixtureModel
 	for name, cfg := range map[string]agentconfig.Config{
-		"itself":                  {Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "a"}}},
 		"twice":                   {Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "b"}, {Name: "b"}}},
 		"an unknown context mode": {Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "b", ContextMode: "Shared"}}},
 		"a picked tool's name":    {Name: "a", Model: model, Tools: []string{"lookup"}, SubAgents: []agentconfig.SubAgent{{Name: "lookup"}}},
@@ -274,5 +336,7 @@ func TestSubAgentsAreValidated(t *testing.T) {
 		})
 	}
 	require.NoError(t, agentconfig.Validate(agentconfig.Config{Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "b", ContextMode: "None"}}}))
+	require.NoError(t, agentconfig.Validate(agentconfig.Config{Name: "a", Model: model, SubAgents: []agentconfig.SubAgent{{Name: "a"}}}),
+		"an agent may spawn copies of itself")
 	assert.Equal(t, "research_assistant", agentconfig.SubAgent{Name: "research assistant"}.ToolName())
 }

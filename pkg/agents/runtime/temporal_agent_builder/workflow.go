@@ -136,9 +136,6 @@ func (a *AgentBuilder) Execute(ctx workflow.Context, snapshot *agentconfig.Snaps
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: 30 * time.Second,
 	})
-	if in.StreamID == "" {
-		in.StreamID = workflow.GetInfo(ctx).WorkflowExecution.ID
-	}
 
 	agent, err := a.buildAgent(ctx, snapshot, snapshot.Root, map[string]*agents.Agent{})
 	if err != nil {

@@ -14,8 +14,13 @@ const (
 )
 
 // ThreadInfo summarizes a stored thread for listing UIs.
+//
+// ParentThreadID is empty for user-started threads and the spawning thread for
+// agent-started ones. Hidden marks internal threads that listing UIs may skip.
 type ThreadInfo struct {
-	GroupID string `json:"group_id,omitempty"`
+	GroupID        string `json:"group_id,omitempty"`
+	ParentThreadID string `json:"parent_thread_id"`
+	Hidden         bool   `json:"hidden"`
 	// AgentName is the agent the thread belongs to: the one its first run
 	// entered at (see WithAgentName). For a thread saved before runs recorded
 	// it, it is the routine's agent, or the agent that wrote the first reply.
@@ -52,6 +57,8 @@ func (p *InMemoryConversationPersistence) ListThreads(ctx context.Context, names
 
 		info := ThreadInfo{
 			GroupID:        t.GroupID,
+			ParentThreadID: t.ParentThreadID,
+			Hidden:         t.Hidden,
 			ThreadID:       t.ThreadID,
 			ConversationID: t.ConversationID,
 			Namespace:      t.Namespace,
