@@ -610,6 +610,12 @@ See [A2A setup and protocol examples](pkg/agui/A2A.md). The adapter supports tex
 and JSON data; task state is isolated per agent and resolved namespace and is
 in memory by default. Configure shared A2A persistence/queues for multiple replicas.
 
+An agent can also call an agent that runs elsewhere over A2A, as a sub-agent:
+`agents.NewRemoteAgentTool` gives it a tool that sends the remote agent a message
+and returns its answer. See
+[Calling a remote agent as a sub-agent](pkg/agui/A2A.md#calling-a-remote-agent-as-a-sub-agent)
+and [`examples/agents/17_a2a_remote_sub_agent`](examples/agents/17_a2a_remote_sub_agent).
+
 The embedded UI lists registered agents, shows a sidebar of prior conversations (select one to resume it on the same thread), streams assistant text, reasoning, and tool calls live, and renders CopilotKit's `useInterrupt` approval cards inline when a run pauses for human-in-the-loop tool approval.
 
 The messages endpoint is paginated:

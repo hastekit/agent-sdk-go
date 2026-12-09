@@ -39,8 +39,13 @@ type toolProxy struct {
 }
 
 // newToolProxy wraps agent's catalog tool key for the workflow, keeping the
-// background capability when the tool has it — see backgroundToolProxy.
+// background capability when the tool has it — see backgroundToolProxy. A
+// catalog tool that is a sub-agent's, such as an agents.RemoteAgentTool, runs
+// with temporal_runtime.SubAgentActivityOptions, as any sub-agent's call.
 func newToolProxy(ctx workflow.Context, agent, key string, tool agents.Tool) agents.Tool {
+	if agents.IsSubAgentTool(tool) {
+		ctx = temporal_runtime.SubAgentActivityOptions(ctx)
+	}
 	proxy := &toolProxy{ctx: ctx, agent: agent, key: key, tool: tool}
 	if _, ok := tool.(agents.BackgroundTool); ok {
 		return &backgroundToolProxy{toolProxy: proxy}
