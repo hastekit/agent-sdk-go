@@ -222,3 +222,118 @@ func deferredToolNames(tools []responses.ToolUnion) []string {
 	}
 	return names
 }
+
+func deferredToolWithParams(name, description string, properties map[string]any) agents.Tool {
+	tool := deferredTool(name, description)
+	tool.GetToolDescriptor().ToolUnion.OfFunction.Parameters = map[string]any{"type": "object", "properties": properties}
+	return tool
+}
+
+func activated(resp *agents.ToolCallResponse) []string {
+	if s := resp.StateUpdates["activated_deferred_tools"]; s != "" {
+		return strings.Split(s, ",")
+	}
+	return nil
+}
+
+// A catalogue of the kind an agent with a few connectors ends up deferring.
+func bm25Catalogue() []agents.Tool {
+	return []agents.Tool{
+		deferredTool("send_email", "Send an email message to one or more recipients"),
+		deferredTool("slack_post_message", "Post a message to a Slack channel"),
+		deferredTool("list_calendar_events", "List events on the user's calendar between two dates"),
+		deferredTool("create_calendar_event", "Create an event on the user's calendar"),
+		deferredToolWithParams("get_weather", "Current conditions for a location", map[string]any{
+			"city":     map[string]any{"type": "string", "description": "City name"},
+			"timezone": map[string]any{"type": "string", "description": "IANA timezone for the returned times"},
+		}),
+		deferredTool("search_jira_issues", "Search Jira issues with JQL"),
+		deferredTool("createJiraIssue", "Open a new ticket in a Jira project"),
+		deferredTool("delete_user", "Delete a user account"),
+	}
+}
+
+func TestToolSearch_BM25RanksTheMostSpecificTool(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{"post a message to a slack channel", "slack_post_message"},
+		{"show calendar events between two dates", "list_calendar_events"},
+		{"schedule a calendar event", "create_calendar_event"},
+		{"open a jira ticket", "createJiraIssue"},
+		{"find jira issues", "search_jira_issues"},
+		{"email someone", "send_email"},
+	} {
+		got := activated(runToolSearch(t, bm25Catalogue(), `{"query":"`+tc.query+`","max_results":1}`))
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("query %q activated %v, want %s first", tc.query, got, tc.want)
+		}
+	}
+}
+
+// Parameters are searched too: nothing but its "timezone" parameter ties
+// get_weather to this query.
+func TestToolSearch_MatchesParameters(t *testing.T) {
+	got := activated(runToolSearch(t, bm25Catalogue(), `{"query":"timezone"}`))
+	if !slices.Equal(got, []string{"get_weather"}) {
+		t.Fatalf("activated %v, want [get_weather]", got)
+	}
+}
+
+// A query that is exactly a tool's name always gets that tool, first.
+func TestToolSearch_ExactNameComesFirst(t *testing.T) {
+	got := activated(runToolSearch(t, bm25Catalogue(), `{"query":"create_calendar_event","max_results":2}`))
+	if len(got) == 0 || got[0] != "create_calendar_event" {
+		t.Fatalf("activated %v, want create_calendar_event first", got)
+	}
+}
+
+// A word fragment BM25 cannot match whole still finds the tool.
+func TestToolSearch_FragmentFallsBackToSubstring(t *testing.T) {
+	got := activated(runToolSearch(t, bm25Catalogue(), `{"query":"calend","max_results":5}`))
+	if !slices.Contains(got, "list_calendar_events") || !slices.Contains(got, "create_calendar_event") {
+		t.Fatalf("activated %v, want both calendar tools", got)
+	}
+}
+
+func TestToolSearch_SelectToleratesSpaces(t *testing.T) {
+	got := activated(runToolSearch(t, bm25Catalogue(), `{"query":"select:send_email, delete_user"}`))
+	if !slices.Equal(got, []string{"send_email", "delete_user"}) {
+		t.Fatalf("activated %v, want [send_email delete_user]", got)
+	}
+}
+
+// search:<query> and bare keywords are the same search.
+func TestToolSearch_SearchPrefixMatchesBareKeywords(t *testing.T) {
+	for _, q := range []string{"search:post a message to a slack channel", " search: post a message to a slack channel", "post a message to a slack channel"} {
+		got := activated(runToolSearch(t, bm25Catalogue(), `{"query":"`+q+`","max_results":1}`))
+		if !slices.Equal(got, []string{"slack_post_message"}) {
+			t.Errorf("query %q activated %v, want [slack_post_message]", q, got)
+		}
+	}
+}
+
+// select: activates only real names, in the order asked, and says which
+// names it did not know rather than dropping them silently.
+func TestToolSearch_SelectReportsUnknownNames(t *testing.T) {
+	resp := runToolSearch(t, bm25Catalogue(), `{"query":"select:delete_user,slack,send_email,delete_user"}`)
+	if got := activated(resp); !slices.Equal(got, []string{"delete_user", "send_email"}) {
+		t.Fatalf("activated %v, want [delete_user send_email]", got)
+	}
+	out := *resp.FunctionCallOutputMessage.Output.OfString
+	if !strings.Contains(out, "No deferred tool is named: slack") || !strings.Contains(out, "search:") {
+		t.Fatalf("output should name the unknown tool and point at search:, got %q", out)
+	}
+}
+
+// The schema the model sees documents both modes.
+func TestToolSearch_SchemaDocumentsBothModes(t *testing.T) {
+	fn := agents.NewToolSearchTool(nil).GetToolDescriptor().ToolUnion.OfFunction
+	query := fn.Parameters["properties"].(map[string]any)["query"].(map[string]string)["description"]
+	for _, s := range []string{*fn.Description, query} {
+		if !strings.Contains(s, "select:<name>") || !strings.Contains(s, "search:<keywords>") {
+			t.Fatalf("description does not document both modes: %q", s)
+		}
+	}
+}

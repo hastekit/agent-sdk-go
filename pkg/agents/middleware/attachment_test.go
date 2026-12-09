@@ -790,7 +790,8 @@ func TestAttachmentMiddlewareImagesDisabledUsesTextReferencesWithoutOpeningFiles
 				require.Nil(t, part.OfInputFile)
 				require.Contains(t, part.OfInputText.Text, `"file_id":"attachment://missing-file"`)
 				require.Contains(t, part.OfInputText.Text, "File contents are not included")
-				require.Contains(t, part.OfInputText.Text, "Pass file_id to attachment tools")
+				require.Contains(t, part.OfInputText.Text, "not available to read in this run")
+				require.NotContains(t, part.OfInputText.Text, "mount_path", "no mount path is configured")
 			}
 		}
 		require.Equal(t, "call", sent.Input.OfInputMessageList[2].OfFunctionCallOutput.CallID)
@@ -871,6 +872,7 @@ func TestAttachmentModelReferenceAndConfiguredMountPath(t *testing.T) {
 			require.NotContains(t, text, `"mount_path":`)
 		} else {
 			require.Contains(t, text, `"mount_path":"/mnt/user-data/uploads/pixel.png"`)
+			require.Contains(t, text, "Read the file with shell commands at mount_path")
 		}
 		ref, err := attachments.ParseRef(attachments.FileID(image))
 		require.NoError(t, err)

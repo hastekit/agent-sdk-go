@@ -585,7 +585,15 @@ func (h *AttachmentMiddleware) prepareAttachmentReferences(ctx context.Context, 
 		if err != nil {
 			return "", err
 		}
-		text := "Attached file: " + string(metadata) + "\nPass file_id to attachment tools. Use mount_path for shell commands only when provided, quoting the path. File contents are not included."
+		// Attachments are read from the sandbox mount. Only point the model
+		// there when the store gives the file a model-visible path; without
+		// one, name no tool the agent may not have.
+		text := "Attached file: " + string(metadata) + "\nFile contents are not included. "
+		if descriptor.MountPath != "" {
+			text += "Read the file with shell commands at mount_path, quoting the path, and read only the parts you need."
+		} else {
+			text += "It is not available to read in this run; refer to it by file_id."
+		}
 		texts[id] = text
 		return text, nil
 	}

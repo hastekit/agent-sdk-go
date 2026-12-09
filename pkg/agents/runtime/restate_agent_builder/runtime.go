@@ -74,6 +74,7 @@ func (s *snapshotRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 			ClientTools:       in.ClientTools,
 			StreamID:          in.StreamID,
 			ProviderConfigKey: gateway.ProviderConfigKeyFromContext(ctx),
+			TraceContext:      restate_runtime.InjectTraceContext(ctx),
 		},
 	}
 	return ingress.Workflow[*Input, *agents.AgentOutput](s.runtime.client, ServiceName, agents.ExecutionID(in), "Run").Request(ctx, input)

@@ -81,6 +81,13 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 			if bundle.BackgroundTaskID != "" {
 				continue
 			}
+			// A summary stands in for turns the model no longer sees. It
+			// reaches this view only from adapters without a transcript
+			// reader, and like a task result it is addressed to the model,
+			// so it is not shown as something the user said.
+			if history.IsSummaryMessage(bundle) {
+				continue
+			}
 			bundleStart := len(out)
 			for _, msg := range bundle.Messages {
 				switch {

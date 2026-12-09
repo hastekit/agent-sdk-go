@@ -42,6 +42,10 @@ type WorkflowInput struct {
 	// is carried here across the durable boundary and re-established on the
 	// context inside the workflow.
 	ProviderConfigKey string
+
+	// TraceContext is the caller's span, which the workflow makes the parent
+	// of the run's spans (see TraceContext).
+	TraceContext TraceContext `json:"trace_context,omitempty"`
 }
 
 // RestateRuntime executes agents via Restate workflows for durability.
@@ -86,6 +90,7 @@ func (r *RestateRuntime) Run(ctx context.Context, agent *agents.Agent, in *agent
 		ClientTools:       in.ClientTools,
 		StreamID:          streamID,
 		ProviderConfigKey: gateway.ProviderConfigKeyFromContext(ctx),
+		TraceContext:      InjectTraceContext(ctx),
 	}
 
 	// The workflow is keyed by the run, not the stream. The stream id is the

@@ -298,9 +298,13 @@ With it configured, model-facing metadata looks like:
 {"file_id":"attachment://cc2c80ea-e99f-41bb-9b5f-de9f6441b9de","mount_path":"/mnt/user-data/uploads/report_2.json","original_filename":"report.json","mime_type":"application/json","size_bytes":38472}
 ```
 
-Pass `file_id` unchanged to attachment tools. Use `mount_path` for commands such
-as `head -- '/mnt/user-data/uploads/report_2.json'`. No file bytes are loaded
-unless inline mode is enabled or a tool reads them. Tools resolve IDs with:
+Attachments are meant to be read inside a sandbox: mount the session directory
+at `MountPath` and the model reads files with shell commands such as
+`head -- '/mnt/user-data/uploads/report_2.json'`. The model is told to do that
+only when a `mount_path` is present; without one it is told the file is not
+readable in the run, and no tool is named. No file bytes are loaded unless
+inline mode is enabled or a tool reads them. A host tool that takes a
+`file_id` resolves it with:
 
 ```go
 ref, err := attachments.ParseRef(fileID) // canonical URI or bare UUID

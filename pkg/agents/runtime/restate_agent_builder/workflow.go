@@ -58,6 +58,9 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 	if err := input.Snapshot.Check(input.Namespace); err != nil {
 		return nil, restate.TerminalError(err)
 	}
+	// The run's spans sit under the caller's span (see
+	// restate_runtime.TraceContext).
+	ctx = restate_runtime.WithTraceContext(ctx, input.TraceContext)
 	// The run streams on the StreamID the caller set; one started without it
 	// does not stream (see restate_runtime.AgentWorkflow.Run).
 	streamID := input.StreamID

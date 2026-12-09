@@ -361,3 +361,21 @@ func TestHistoryToMessagesCarriesMessageTimes(t *testing.T) {
 	require.Contains(t, out[4].Metadata, "createdAt", "a stored message says it has no time")
 	assert.Nil(t, out[4].Metadata["createdAt"])
 }
+
+// A summary row reaches this view from adapters without a transcript reader.
+// It is addressed to the model, so it is not shown as a user turn.
+func TestHistoryToMessagesHidesSummaries(t *testing.T) {
+	summary := messages.New("", []responses.InputMessageUnion{{OfInputMessage: &responses.InputMessage{
+		Role:    constants.RoleUser,
+		Content: responses.InputContent{{OfInputText: &responses.InputTextContent{Text: history.SummaryMessagePrefix + "earlier turns\n</conversation_summary>"}}},
+	}}})
+	rows := []history.ConversationMessage{{
+		RunID: "turn-2", ThreadID: "thread-1",
+		Messages: []history.Message{summary, messages.New("user", []responses.InputMessageUnion{responses.UserMessage("next question")})},
+	}}
+
+	got := HistoryToMessages(rows)
+	if len(got) != 1 || got[0].Content != "next question" {
+		t.Fatalf("HistoryToMessages = %+v, want only the user's question", got)
+	}
+}

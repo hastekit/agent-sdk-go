@@ -3,6 +3,7 @@ package sdk
 import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/middleware"
 )
 
 type ProviderConfig = gateway.ProviderConfig
@@ -64,7 +65,10 @@ func WithoutMiddleware() LLMOption {
 	return func(o *llmOptions) { o.middleware, o.middlewareSet = nil, true }
 }
 
-// newInternalGateway builds a gateway with the middleware chain
+// newInternalGateway builds a gateway with the middleware chain, plus the
+// built-in tracing middleware as its innermost entry so every attempt (each
+// retry, each fallback target) gets its own GenAI span with token usage. A
+// chain that already places middleware.Tracing itself is left as given.
 func newInternalGateway(configs []ProviderConfig, middlewares []Middleware) *gateway.InternalLLMGateway {
 	gw := gateway.NewLLMGateway(gateway.NewInMemoryConfigStore(configs))
 
@@ -72,9 +76,21 @@ func newInternalGateway(configs []ProviderConfig, middlewares []Middleware) *gat
 	// tracing entry into the caller's own slice.
 	chain := make([]gateway.Middleware, 0, len(middlewares)+1)
 	chain = append(chain, middlewares...)
+	if !hasTracing(chain) {
+		chain = append(chain, middleware.NewTracing())
+	}
 	gw.UseMiddleware(chain...)
 
 	return gateway.NewInternalLLMGateway(gw)
+}
+
+func hasTracing(chain []gateway.Middleware) bool {
+	for _, m := range chain {
+		if _, ok := m.(*middleware.Tracing); ok {
+			return true
+		}
+	}
+	return false
 }
 
 type LLMClient struct {

@@ -313,9 +313,8 @@ func (a *A2A) input(ec *a2asrv.ExecutorContext) (*AgentInput, error) {
 	headers := map[string]string{}
 	if ec.ServiceParams != nil {
 		for key, values := range ec.ServiceParams.List() {
-			key = http.CanonicalHeaderKey(key)
-			if len(values) > 0 && (strings.HasPrefix(key, "X-") || key == "Authorization") {
-				headers[strings.ReplaceAll(key, "-", "_")] = values[0]
+			if name, ok := RunContextHeaderName(key); ok && len(values) > 0 {
+				headers[name] = values[0]
 			}
 		}
 	}

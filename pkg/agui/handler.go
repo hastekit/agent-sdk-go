@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -715,10 +716,20 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		return
 	}
 
-	sessionID, err := attachmentSessionID(r.Context(), agent, requestNamespace(r), input.ThreadID)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "unable to resolve conversation")
-		return
+	// The thread ID is the session of a new thread; one with history keeps
+	// its own, which the run settles from the history it loads. Attachments
+	// are validated against the session before the run, so only a turn that
+	// carries some looks it up here. Bookkeeping before the run exists stays
+	// out of the trace: see untraced.
+	sessionID := input.ThreadID
+	if hasAttachments(input.Messages) {
+		resolved, err := attachmentSessionID(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "agui: resolving the thread's session", slog.String("thread_id", input.ThreadID), slog.Any("error", err))
+			writeJSONError(w, http.StatusInternalServerError, "unable to resolve conversation")
+			return
+		}
+		sessionID = resolved
 	}
 	if err := validateMessageAttachments(r.Context(), requestNamespace(r), sessionID, input.Messages, o.attachmentStore); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid or inaccessible message attachments")
@@ -754,7 +765,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 
 	// A client returning its tools' results: see answeringToolOutputs.
 	if !o.fullHistory && onlyToolOutputs(sdkMessages) {
-		kept, err := answeringToolOutputs(r.Context(), agent, requestNamespace(r), input.ThreadID, streamID, sdkMessages)
+		kept, err := answeringToolOutputs(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID, streamID, sdkMessages)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "unable to check the thread's paused tools: "+err.Error())
 			return
@@ -788,7 +799,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 	// This request starts the run, so the thread is settled: tool messages
 	// answering the client tools it is paused on become the resolutions that
 	// resume them. See resolveClientTools.
-	resolved, err := resolveClientTools(r.Context(), agent, requestNamespace(r), input.ThreadID, turn.Messages)
+	resolved, err := resolveClientTools(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID, turn.Messages)
 	if err != nil {
 		// Give back the claim, or the thread would look busy with no run on it.
 		_ = agent.StreamBroker().Close(context.WithoutCancel(r.Context()), streamID)
@@ -913,8 +924,8 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 func collectHeaders(headers http.Header) map[string]string {
 	out := make(map[string]string, len(headers))
 	for k, v := range headers {
-		if strings.HasPrefix(k, "X-") || k == "Authorization" {
-			out[strings.ReplaceAll(k, "-", "_")] = v[0]
+		if name, ok := agents.RunContextHeaderName(k); ok && len(v) > 0 {
+			out[name] = v[0]
 		}
 	}
 	return out

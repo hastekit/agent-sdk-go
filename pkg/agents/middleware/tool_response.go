@@ -113,7 +113,14 @@ func (m *ToolResponseMiddleware) WrapToolCall(next agents.ToolCallFunc) agents.T
 			}
 			info.FileID, info.MountPath, info.Filename = fileID, descriptor.MountPath, descriptor.Filename
 			info.MediaType, info.Size = descriptor.MediaType, descriptor.Size
-			info.Instructions = "Full tool response saved to file. Use file_id with attachment tools, or mount_path with shell tools when provided. Read only the sections needed."
+			// The saved file is read from the sandbox mount. Without a
+			// model-visible path the model cannot reach it, so say so rather
+			// than point at a tool the agent may not have.
+			if descriptor.MountPath != "" {
+				info.Instructions = "Full tool response saved to file. Read it with shell commands at mount_path, quoting the path, and read only the sections needed."
+			} else {
+				info.Instructions = "Full tool response saved to file, which is not readable in this run. Work from the summary, or request fewer results, use pagination or filtering, or read the source in smaller sections."
+			}
 		}
 
 		// Use text metadata so attachment hydration cannot reinsert an offloaded payload.

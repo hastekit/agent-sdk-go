@@ -30,6 +30,10 @@ func (w *AgentWorkflow) Run(restateCtx restate.WorkflowContext, input *WorkflowI
 		return &agents.AgentOutput{Status: agentstate.RunStatusError}, fmt.Errorf("agent not found: %s", input.AgentName)
 	}
 
+	// Every span the run opens, in the handler or in a step, sits under the
+	// caller's invoke_agent span rather than starting a trace of its own.
+	restateCtx = WithTraceContext(restateCtx, input.TraceContext)
+
 	// The run streams on the StreamID the caller set. A run started without
 	// one does not stream, as a local run without one does not; the workflow
 	// key is the run's execution, not a channel.

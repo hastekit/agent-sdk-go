@@ -2,8 +2,10 @@ package middleware
 
 import (
 	"context"
+	"go.opentelemetry.io/otel/codes"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
@@ -158,5 +160,54 @@ func TestTracingMiddleware_Streaming(t *testing.T) {
 	}
 	if got := spanAttr(spans[0], "hastekit.request_type"); got != "Responses (Stream)" {
 		t.Fatalf("request_type = %q, want %q", got, "Responses (Stream)")
+	}
+}
+
+// A consumer that cancels and stops reading must not strand the forwarding
+// goroutine on a send: the span ends, the wrapped channel closes, and the
+// provider's channel keeps being drained.
+func TestTracingMiddleware_StreamAbandonedOnCancel(t *testing.T) {
+	exporter := withRecordingTracer(t)
+
+	provided := make(chan *responses.ResponseChunk)
+	next := func(context.Context, llm.ProviderName, string, *llm.Request) (*llm.StreamingResponse, error) {
+		return &llm.StreamingResponse{ResponsesStreamData: provided}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	resp, err := NewTracing().HandleStreamingRequest(next)(ctx, "openai", "key", &llm.Request{
+		OfResponsesInput: &responses.Request{Model: "gpt-4o"},
+	})
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+
+	provided <- &responses.ResponseChunk{}
+	<-resp.ResponsesStreamData // read one chunk, then walk away
+	cancel()
+
+	// The provider can still send without blocking; nobody reads wrapped.
+	sent := make(chan struct{})
+	go func() {
+		provided <- &responses.ResponseChunk{}
+		provided <- &responses.ResponseChunk{}
+		close(provided)
+		close(sent)
+	}()
+	select {
+	case <-sent:
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider blocked: the abandoned stream is not being drained")
+	}
+
+	deadline := time.After(2 * time.Second)
+	for len(exporter.GetSpans()) == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("span never ended after the stream was abandoned")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if code := exporter.GetSpans()[0].Status.Code; code != codes.Error {
+		t.Fatalf("span status = %v, want Error for an abandoned stream", code)
 	}
 }

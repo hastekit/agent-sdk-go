@@ -9,8 +9,11 @@ import (
 
 // A per-run credential reaches an MCP server one of two ways. withHeaders
 // templates a value out of the run context, which is enough when the run
-// already carries the token. A CredentialProvider is for when it does not —
-// when the token has to be fetched from a store, minted, or refreshed, and
+// already carries the token. The AG-UI and A2A handlers never put the
+// caller's own Authorization or other credential headers into the run
+// context (see agents.RunContextHeaderName), so for a user's token use a
+// CredentialProvider. A provider is also the answer whenever the token has to
+// be fetched from a store, minted, or refreshed, and
 // when it expires partway through a run that is waiting on a person.
 //
 // The difference that matters is *when*. A templated header is fixed the

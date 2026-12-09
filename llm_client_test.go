@@ -1,13 +1,20 @@
 package sdk
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/embeddings"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func testConfigs() []ProviderConfig {
@@ -133,4 +140,69 @@ func TestModelIDParsing(t *testing.T) {
 			assert.Equal(t, tc.model, model)
 		})
 	}
+}
+
+// --- tracing ---------------------------------------------------------------
+
+var (
+	gatewayExporterOnce sync.Once
+	gatewayExporter     *tracetest.InMemoryExporter
+)
+
+func recordingGatewaySpans(t *testing.T) *tracetest.InMemoryExporter {
+	t.Helper()
+	gatewayExporterOnce.Do(func() {
+		gatewayExporter = tracetest.NewInMemoryExporter()
+		otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(gatewayExporter)))
+	})
+	gatewayExporter.Reset()
+	return gatewayExporter
+}
+
+// unreachableConfigs points OpenAI at a closed local port, so a call fails
+// fast without leaving the machine but still passes through the chain.
+func unreachableConfigs(t *testing.T) []ProviderConfig {
+	t.Helper()
+	server := httptest.NewServer(http.NotFoundHandler())
+	url := server.URL
+	server.Close()
+	return []ProviderConfig{{
+		ProviderName: ProviderOpenAI,
+		BaseURL:      url,
+		ApiKeys:      []*APIKeyConfig{{Name: "default", APIKey: "openai-key"}},
+	}}
+}
+
+func embedOnce(t *testing.T, model llm.Provider) {
+	t.Helper()
+	text := "hello"
+	_, err := model.NewEmbedding(t.Context(), &embeddings.Request{Input: embeddings.InputUnion{OfString: &text}})
+	require.Error(t, err, "the provider is unreachable")
+}
+
+func TestModelCallsAreTracedByDefault(t *testing.T) {
+	cases := map[string][]LLMOption{
+		"no chain":           nil,
+		"custom chain":       {WithMiddleware(marker{})},
+		"without middleware": {WithoutMiddleware()},
+	}
+	for name, opts := range cases {
+		t.Run(name, func(t *testing.T) {
+			exporter := recordingGatewaySpans(t)
+			client := NewLLMClient(unreachableConfigs(t), opts...)
+
+			embedOnce(t, client.Model("OpenAI/text-embedding-3-small"))
+
+			assert.Len(t, exporter.GetSpans(), 1, "every model call should emit one gateway span")
+		})
+	}
+}
+
+func TestExplicitTracingIsNotInstalledTwice(t *testing.T) {
+	exporter := recordingGatewaySpans(t)
+	client := NewLLMClient(unreachableConfigs(t), WithMiddleware(middleware.NewTracing(), marker{}))
+
+	embedOnce(t, client.Model("OpenAI/text-embedding-3-small"))
+
+	assert.Len(t, exporter.GetSpans(), 1)
 }

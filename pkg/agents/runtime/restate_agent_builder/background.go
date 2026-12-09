@@ -29,6 +29,9 @@ type BackgroundInput struct {
 	// ProviderConfigKey travels with the task as it travels with a run:
 	// Restate has no context propagator.
 	ProviderConfigKey string `json:"provider_config_key,omitempty"`
+
+	// TraceContext is the span of the run that started the task.
+	TraceContext restate_runtime.TraceContext `json:"trace_context,omitempty"`
 }
 
 // Background waits for config-built agents' background tasks and delivers
@@ -55,6 +58,7 @@ func (b *Background) Await(ctx restate.Context, in *BackgroundInput) (restate.Vo
 	if in == nil || in.Snapshot == nil {
 		return restate.Void{}, restate.TerminalError(fmt.Errorf("%w: no background task input", agentconfig.ErrInvalid))
 	}
+	ctx = restate_runtime.WithTraceContext(ctx, in.TraceContext)
 	tool, err := b.tool(in)
 	if err != nil {
 		return restate.Void{}, restate.TerminalError(err)
@@ -81,6 +85,7 @@ func (b *Background) Await(ctx restate.Context, in *BackgroundInput) (restate.Vo
 			ClientTools:       in.Ref.ClientTools,
 			StreamID:          in.Ref.ThreadStreamID,
 			ProviderConfigKey: in.ProviderConfigKey,
+			TraceContext:      in.TraceContext,
 		},
 	})
 	return restate.Void{}, nil
@@ -156,6 +161,7 @@ func (r *backgroundRunner) StartTask(_ context.Context, tool agents.BackgroundTo
 		SubAgent:          proxy.subAgent,
 		Ref:               ref,
 		ProviderConfigKey: r.providerConfigKey,
+		TraceContext:      restate_runtime.TraceContextFrom(r.ctx),
 	})
 	return nil
 }

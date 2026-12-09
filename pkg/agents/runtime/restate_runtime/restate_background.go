@@ -32,6 +32,10 @@ type BackgroundTaskInput struct {
 	// with a run: Restate has no context propagator, so a run started by this
 	// task's result would otherwise reach the gateway without a credential.
 	ProviderConfigKey string `json:"provider_config_key,omitempty"`
+
+	// TraceContext is the span of the run that started the task, so the wait
+	// and the run its result starts stay in that run's trace.
+	TraceContext TraceContext `json:"trace_context,omitempty"`
 }
 
 // RestateBackgroundRunner hands a task's wait to a service invocation of its
@@ -66,6 +70,7 @@ func (r *RestateBackgroundRunner) StartTask(_ context.Context, tool agents.Backg
 		ToolKey:           proxy.key,
 		Ref:               ref,
 		ProviderConfigKey: r.providerConfigKey,
+		TraceContext:      TraceContextFrom(r.restateCtx),
 	})
 	return nil
 }
@@ -93,6 +98,7 @@ func NewBackgroundTaskService(agentConfigs map[string]*agents.AgentOptions, brok
 
 // Await waits for one task, then puts its outcome in front of the agent.
 func (s *BackgroundTaskService) Await(ctx restate.Context, in *BackgroundTaskInput) (restate.Void, error) {
+	ctx = WithTraceContext(ctx, in.TraceContext)
 	tool, err := s.backgroundTool(in)
 	if err != nil {
 		return restate.Void{}, err
@@ -122,6 +128,7 @@ func (s *BackgroundTaskService) Await(ctx restate.Context, in *BackgroundTaskInp
 		ClientTools:       in.Ref.ClientTools,
 		StreamID:          in.Ref.ThreadStreamID,
 		ProviderConfigKey: in.ProviderConfigKey,
+		TraceContext:      in.TraceContext,
 	})
 
 	return restate.Void{}, nil

@@ -179,13 +179,46 @@ func historyContentParts(content responses.InputContent) []ContentPart {
 	return parts
 }
 
+// hasAttachments reports whether any message carries a part other than text:
+// the only turns whose validation needs the thread's session.
+func hasAttachments(msgs []Message) bool {
+	for _, m := range msgs {
+		for _, p := range m.ContentParts {
+			if p.Type != "text" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // New AG-UI conversations use their initial thread ID as the session ID, allowing
 // uploads before the first run. Existing threads (including forks) use history.
+//
+// Only a turn with attachments asks: the run settles its own session from the
+// history it loads anyway (see agents.Agent.ExecuteLocal), so a text turn passes
+// the thread ID as the new-thread default and reads nothing here.
 func attachmentSessionID(ctx context.Context, agent *agents.Agent, namespace, threadID string) (string, error) {
 	manager := agent.History()
 	if manager == nil || manager.ConversationPersistenceAdapter == nil {
 		return threadID, nil
 	}
+	// The latest turn carries the thread's conversation. Adapters with native
+	// paging read just that row.
+	page, err := history.LoadTranscriptPage(ctx, manager.ConversationPersistenceAdapter, namespace, threadID, history.TranscriptPageOptions{Limit: 1})
+	if err != nil {
+		return "", err
+	}
+	if page.Latest != nil && page.Latest.ConversationID != "" {
+		return page.Latest.ConversationID, nil
+	}
+	if n := len(page.Rows); n > 0 && page.Rows[n-1].ConversationID != "" {
+		return page.Rows[n-1].ConversationID, nil
+	}
+	if page.Latest == nil && len(page.Rows) == 0 {
+		return threadID, nil // a new thread
+	}
+	// A latest row stored without one (older history): look further back.
 	rows, err := manager.ConversationPersistenceAdapter.LoadMessages(ctx, namespace, threadID, "")
 	if err != nil {
 		return "", err

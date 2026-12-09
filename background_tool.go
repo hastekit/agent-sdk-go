@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
-	"strings"
 
 	sonic "github.com/bytedance/sonic"
 	"github.com/google/uuid"
@@ -84,7 +83,7 @@ func NewBackgroundTool[T any, S any](work BackgroundToolFunc[T, S], opts ...Tool
 
 	bt := &BackgroundFunctionTool[T, S]{
 		FunctionTool: &FunctionTool[T, S]{
-			name: strings.SplitN(runtime.FuncForPC(fnVal.Pointer()).Name(), ".", 2)[1],
+			name: defaultToolName(runtime.FuncForPC(fnVal.Pointer()).Name()),
 		},
 		work:    work,
 		started: defaultStartedMessage,
