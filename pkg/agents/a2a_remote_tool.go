@@ -19,6 +19,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // RemoteAgentTool lets a model hand a message to an agent that runs somewhere
@@ -125,55 +126,81 @@ const remoteAgentThreadIDLimit = 128
 // refused the request, or did not answer in time. The error names the agent
 // and never its address or what it replied, since the model reads it.
 func (t *RemoteAgentTool) Execute(ctx context.Context, params *ToolCall) (*ToolCallResponse, error) {
-	var args agentToolArgument
-	if err := sonic.Unmarshal([]byte(params.Arguments), &args); err != nil {
+	args, err := remoteAgentArguments(params)
+	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(args.Message) == "" {
-		return nil, errors.New("message is required")
-	}
-	if len(args.ThreadID) > remoteAgentThreadIDLimit {
-		return nil, errors.New("thread_id is not one this tool gave")
-	}
 	conv := t.conversation(params, args)
+	if conv.open.background {
+		// A task an async tool for the same remote agent left working is
+		// that tool's to follow: this call starts its own.
+		conv.open = remoteOpenTask{}
+	}
 
-	ctx, span := tracer.Start(ctx, genai.OpInvokeAgent+" "+t.remote.Name())
+	ctx, span := t.startSpan(ctx, conv)
 	defer span.End()
-	span.SetAttributes(
-		attribute.String(genai.AttrOperationName, genai.OpInvokeAgent),
-		attribute.String(genai.AttrAgentName, t.remote.Name()),
-		attribute.String(genai.AttrConversationID, conv.contextID),
-		attribute.String("server.address", t.remote.host),
-	)
 
 	started := time.Now()
 	outcome, err := t.remote.ask(ctx, params, conv, args.Message)
 	if err != nil {
-		detail := clipRemoteText(err.Error(), remoteAgentErrorLimit)
-		span.RecordError(errors.New(detail))
-		span.SetStatus(codes.Error, detail)
-		slog.WarnContext(ctx, "remote agent call failed",
-			slog.String("remote_agent", t.remote.Name()),
-			slog.String("address", t.remote.origin),
-			slog.String("task_id", string(outcome.taskID)),
-			slog.Duration("after", time.Since(started)),
-			slog.String("error", detail))
-		// The caller's own context ending is the run stopping, which the loop
-		// reports itself.
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		var reported remoteAgentError
-		if errors.As(err, &reported) {
-			return nil, reported
-		}
-		return nil, remoteAgentError(fmt.Sprintf("remote agent %s is unavailable", t.remote.Name()))
+		return nil, t.failed(ctx, span, outcome, started, err)
 	}
 	span.SetAttributes(attribute.String("a2a.task.state", string(outcome.state)))
 
 	response := ToolCallResult(params, t.result(outcome, conv))
 	response.StateUpdates = conv.updates(outcome)
 	return response, nil
+}
+
+// remoteAgentArguments reads the model's arguments for a call.
+func remoteAgentArguments(params *ToolCall) (agentToolArgument, error) {
+	var args agentToolArgument
+	if err := sonic.Unmarshal([]byte(params.Arguments), &args); err != nil {
+		return args, err
+	}
+	if strings.TrimSpace(args.Message) == "" {
+		return args, errors.New("message is required")
+	}
+	if len(args.ThreadID) > remoteAgentThreadIDLimit {
+		return args, errors.New("thread_id is not one this tool gave")
+	}
+	return args, nil
+}
+
+// startSpan opens the span of a call to the remote agent in conv.
+func (t *RemoteAgentTool) startSpan(ctx context.Context, conv remoteConversation) (context.Context, trace.Span) {
+	ctx, span := tracer.Start(ctx, genai.OpInvokeAgent+" "+t.remote.Name())
+	span.SetAttributes(
+		attribute.String(genai.AttrOperationName, genai.OpInvokeAgent),
+		attribute.String(genai.AttrAgentName, t.remote.Name()),
+		attribute.String(genai.AttrConversationID, conv.contextID),
+		attribute.String("server.address", t.remote.host),
+	)
+	return ctx, span
+}
+
+// failed records why a call got nothing of the remote agent's to report, and
+// returns the error the model reads.
+func (t *RemoteAgentTool) failed(ctx context.Context, span trace.Span, outcome remoteOutcome, started time.Time, err error) error {
+	detail := clipRemoteText(err.Error(), remoteAgentErrorLimit)
+	span.RecordError(errors.New(detail))
+	span.SetStatus(codes.Error, detail)
+	slog.WarnContext(ctx, "remote agent call failed",
+		slog.String("remote_agent", t.remote.Name()),
+		slog.String("address", t.remote.origin),
+		slog.String("task_id", string(outcome.taskID)),
+		slog.Duration("after", time.Since(started)),
+		slog.String("error", detail))
+	// The caller's own context ending is the run stopping, which the loop
+	// reports itself.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var reported remoteAgentError
+	if errors.As(err, &reported) {
+		return reported
+	}
+	return remoteAgentError(fmt.Sprintf("remote agent %s is unavailable", t.remote.Name()))
 }
 
 // remoteAgentError is a failure worded for the model: it says what happened
@@ -197,14 +224,26 @@ type remoteConversation struct {
 	open remoteOpenTask
 	// contextKey and taskKey are the run-state keys of contextID and open.
 	contextKey, taskKey string
+	// waitKey is the run-state key under which the wait for a task left
+	// working in the background records how it ended, and waited is what the
+	// key holds (see remoteWaitEnd).
+	waitKey, waited string
 }
 
 // remoteOpenTask is a remote task a call left unfinished: waiting for an
-// answer, which the next call's message is, or for an authorization, which the
-// next call can only look for.
+// answer, which the next call's message is; for an authorization, which the
+// next call can only look for; or, from an async call, working in the
+// background.
 type remoteOpenTask struct {
 	id   a2a.TaskID
 	auth bool
+	// background says an async call left the task working, with a wait going
+	// for it that delivers what it comes to.
+	background bool
+	// unwatched says the wait for the task gave it up while it may have been
+	// working still. It is never kept: the next call looks, and leaves the
+	// task as it finds it.
+	unwatched bool
 }
 
 func (o remoteOpenTask) String() string {
@@ -213,16 +252,18 @@ func (o remoteOpenTask) String() string {
 		return ""
 	case o.auth:
 		return "auth:" + string(o.id)
+	case o.background:
+		return "task:" + string(o.id)
 	}
 	return "input:" + string(o.id)
 }
 
 func parseRemoteOpenTask(s string) remoteOpenTask {
 	kind, id, ok := strings.Cut(s, ":")
-	if !ok || id == "" || (kind != "auth" && kind != "input") {
+	if !ok || id == "" || (kind != "auth" && kind != "input" && kind != "task") {
 		return remoteOpenTask{}
 	}
-	return remoteOpenTask{id: a2a.TaskID(id), auth: kind == "auth"}
+	return remoteOpenTask{id: a2a.TaskID(id), auth: kind == "auth", background: kind == "task"}
 }
 
 // conversation finds the conversation a call belongs to.
@@ -248,6 +289,8 @@ func (t *RemoteAgentTool) conversation(params *ToolCall, args agentToolArgument)
 		conv.contextKey += "/" + conv.threadID
 		conv.taskKey += "/" + conv.threadID
 	}
+	conv.waitKey = remoteWaitKey(name, conv.threadID)
+	conv.waited = params.State[conv.waitKey]
 	conv.derivedContextID = uuid.NewSHA1(uuid.NameSpaceURL,
 		[]byte("hastekit:a2a-remote:"+name+"\x00"+params.Namespace+"\x00"+scope)).String()
 	conv.contextID = conv.derivedContextID
@@ -262,16 +305,27 @@ func (t *RemoteAgentTool) conversation(params *ToolCall, args agentToolArgument)
 // remote agent answered in, when it is not the one derived, and the task left
 // unfinished, or none.
 func (c remoteConversation) updates(outcome remoteOutcome) map[string]string {
+	return c.leaving(outcome, openAfter(outcome))
+}
+
+// openAfter is the task an outcome leaves unfinished, if it does: one that
+// waits on the caller's side.
+func openAfter(outcome remoteOutcome) remoteOpenTask {
+	switch outcome.state {
+	case a2a.TaskStateInputRequired:
+		return remoteOpenTask{id: outcome.taskID}
+	case a2a.TaskStateAuthRequired:
+		return remoteOpenTask{id: outcome.taskID, auth: true}
+	}
+	return remoteOpenTask{}
+}
+
+// leaving are the run-state changes of a call that answered in outcome's
+// context and left open unfinished.
+func (c remoteConversation) leaving(outcome remoteOutcome, open remoteOpenTask) map[string]string {
 	updates := map[string]string{}
 	if outcome.contextID != "" && outcome.contextID != c.contextID {
 		updates[c.contextKey] = outcome.contextID
-	}
-	var open remoteOpenTask
-	switch outcome.state {
-	case a2a.TaskStateInputRequired:
-		open = remoteOpenTask{id: outcome.taskID}
-	case a2a.TaskStateAuthRequired:
-		open = remoteOpenTask{id: outcome.taskID, auth: true}
 	}
 	if open != c.open {
 		updates[c.taskKey] = open.String()
@@ -291,13 +345,36 @@ type remoteOutcome struct {
 	text      string
 	taskID    a2a.TaskID
 	contextID string
-	// earlier says the outcome is of the task an earlier call left waiting for
-	// authorization, and this call's message was not sent.
-	earlier bool
+	// earlier says the outcome is of a task an earlier call left unfinished,
+	// and this call's message was not sent: the task was waiting for an
+	// authorization, or, with left, working with nobody waiting for it.
+	earlier, left bool
+	// mark tells one status of a task from the next in the same state; see
+	// statusMark.
+	mark string
 }
 
 // result words an outcome for the model.
 func (t *RemoteAgentTool) result(outcome remoteOutcome, conv remoteConversation) string {
+	return remoteWords{remote: t.remote}.result(outcome, conv)
+}
+
+// unsent says which earlier task an outcome is of, and that the call's
+// message was not sent to it.
+func (t *RemoteAgentTool) unsent(outcome remoteOutcome) string {
+	return remoteWords{remote: t.remote}.unsent(outcome)
+}
+
+// remoteWords words a remote agent's outcomes: for a model that called it as
+// a tool, or, as the proxy's, for the user who reads them as the agent's
+// answer.
+type remoteWords struct {
+	remote *RemoteAgent
+	proxy  bool
+}
+
+// result words an outcome.
+func (t remoteWords) result(outcome remoteOutcome, conv remoteConversation) string {
 	name := t.remote.Name()
 	text := clipRemoteText(strings.TrimSpace(outcome.text), t.remote.opts.MaxAnswerBytes)
 	said := func(lead, otherwise string) string {
@@ -315,12 +392,24 @@ func (t *RemoteAgentTool) result(outcome remoteOutcome, conv remoteConversation)
 			result = name + " finished without an answer."
 		}
 	case a2a.TaskStateInputRequired:
+		if t.proxy {
+			// The question is the agent's answer, and the user's next message
+			// the reply to it.
+			if result = text; result == "" {
+				result = name + " needs more before it can go on, and did not say what."
+			}
+			break
+		}
 		result = said(name+" needs more before it can go on. It asks:", name+" needs more before it can go on, and did not say what.") +
 			"\n\nCall this tool again with the answer to continue."
 	case a2a.TaskStateAuthRequired:
+		next := "call this tool again"
+		if t.proxy {
+			next = "send a message"
+		}
 		result = said(name+" is waiting for an authorization that has to be given outside this conversation. It says:",
 			name+" is waiting for an authorization that has to be given outside this conversation.") +
-			"\n\nIts task is on hold until then. Once it is given, call this tool again to get the answer."
+			"\n\nIts task is on hold until then. Once it is given, " + next + " to get the answer."
 	case a2a.TaskStateFailed:
 		result = said(name+" could not complete the task. It says:", name+" could not complete the task.")
 	case a2a.TaskStateRejected:
@@ -331,12 +420,26 @@ func (t *RemoteAgentTool) result(outcome remoteOutcome, conv remoteConversation)
 		result = said(name+" has not finished the task. It says:", name+" has not finished the task.")
 	}
 	if outcome.earlier {
-		result = "This is about the task " + name + " was waiting to be authorized for; the message of this call was not sent.\n\n" + result
+		result = t.unsent(outcome) + "\n\n" + result
 	}
 	if conv.threadID != "" {
 		result += "\n---\nThread ID: " + conv.threadID
 	}
 	return result
+}
+
+// unsent says which earlier task an outcome is of, and that the message was
+// not sent to it.
+func (t remoteWords) unsent(outcome remoteOutcome) string {
+	about := " was waiting to be authorized for"
+	if outcome.left {
+		about = " was given earlier"
+	}
+	which := "the message of this call"
+	if t.proxy {
+		which = "your last message"
+	}
+	return "This is about the task " + t.remote.Name() + about + "; " + which + " was not sent."
 }
 
 // clipRemoteText cuts text to limit bytes, on a character boundary, and says
@@ -355,34 +458,11 @@ func clipRemoteText(text string, limit int) string {
 // ask sends message to the remote agent in conv and waits for the outcome,
 // for at most the agent's Timeout. The outcome carries the task's ID as soon
 // as it is known, whatever the error.
-func (r *RemoteAgent) ask(ctx context.Context, call *ToolCall, conv remoteConversation, message string) (remoteOutcome, error) {
-	var headers map[string]string
-	if r.opts.Headers != nil {
-		var err error
-		if headers, err = r.opts.Headers(ctx, call); err != nil {
-			return remoteOutcome{}, fmt.Errorf("headers: %w", err)
-		}
-	}
-
-	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
+func (r *RemoteAgent) ask(parent context.Context, call *ToolCall, conv remoteConversation, message string) (remoteOutcome, error) {
+	ctx, cancel, conn, err := r.reach(parent, call, r.opts.Timeout, "Asking "+r.opts.Name)
 	defer cancel()
-	// A run that began as an A2A request carries that request's tenant in its
-	// context, and the client would pass it on. Whoever called this agent
-	// does not get to say which of the remote agent's tenants is asked.
-	ctx = a2a.AttachTenant(ctx, "")
-
-	call.ReportProgress(ctx, ToolProgress{Message: "Asking " + r.opts.Name})
-	conn, err := r.connect(ctx, headers)
 	if err != nil {
 		return remoteOutcome{}, r.timedOut(parent, ctx, err)
-	}
-	if len(headers) > 0 {
-		params := a2aclient.ServiceParams{}
-		for name, value := range headers {
-			params.Append(name, value)
-		}
-		ctx = a2aclient.AttachServiceParams(ctx, params)
 	}
 
 	exchange := &remoteExchange{remote: r, conn: conn, call: call}
@@ -421,6 +501,41 @@ func (r *RemoteAgent) ask(ctx context.Context, call *ToolCall, conv remoteConver
 	return outcome, r.timedOut(parent, ctx, err)
 }
 
+// reach readies an exchange for call: the headers the host adds, the time the
+// exchange has, and the agent's client. The context it returns is the one to
+// make the exchange's requests with, and is there whatever the error.
+func (r *RemoteAgent) reach(parent context.Context, call *ToolCall, timeout time.Duration, announce string) (context.Context, context.CancelFunc, remoteAgentConn, error) {
+	var headers map[string]string
+	if r.opts.Headers != nil {
+		var err error
+		if headers, err = r.opts.Headers(parent, call); err != nil {
+			return parent, func() {}, remoteAgentConn{}, fmt.Errorf("headers: %w", err)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	// A run that began as an A2A request carries that request's tenant in its
+	// context, and the client would pass it on. Whoever called this agent
+	// does not get to say which of the remote agent's tenants is asked.
+	ctx = a2a.AttachTenant(ctx, "")
+
+	if announce != "" {
+		call.ReportProgress(ctx, ToolProgress{Message: announce})
+	}
+	conn, err := r.connect(ctx, headers)
+	if err != nil {
+		return ctx, cancel, remoteAgentConn{}, err
+	}
+	if len(headers) > 0 {
+		params := a2aclient.ServiceParams{}
+		for name, value := range headers {
+			params.Append(name, value)
+		}
+		ctx = a2aclient.AttachServiceParams(ctx, params)
+	}
+	return ctx, cancel, conn, nil
+}
+
 // timedOut words err as running out of the remote agent's Timeout, when that
 // is what it is: the call's context is over and the caller's is not.
 func (r *RemoteAgent) timedOut(parent, ctx context.Context, err error) error {
@@ -450,6 +565,10 @@ type remoteExchange struct {
 	remote *RemoteAgent
 	conn   remoteAgentConn
 	call   *ToolCall
+	// messageID is the ID the message is sent with; empty, a fresh one.
+	messageID string
+	// answered, when set, is told the answer as it grows over a stream.
+	answered func(answer string)
 }
 
 // run takes the exchange to an outcome: a task that is finished or that waits
@@ -502,20 +621,13 @@ func (e *remoteExchange) run(ctx context.Context, conv remoteConversation, messa
 func (e *remoteExchange) send(ctx context.Context, contextID string, taskID a2a.TaskID, text string) (remoteOutcome, error) {
 	message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(text))
 	message.ContextID, message.TaskID = contextID, taskID
+	if e.messageID != "" {
+		message.ID = e.messageID
+	}
 	request := &a2a.SendMessageRequest{Message: message}
 
 	if !e.conn.streaming {
-		result, err := e.conn.client.SendMessage(ctx, request)
-		if err != nil {
-			return remoteOutcome{}, err
-		}
-		switch reply := result.(type) {
-		case *a2a.Message:
-			return remoteOutcome{text: partsText(reply.Parts), contextID: reply.ContextID}, nil
-		case *a2a.Task:
-			return taskOutcome(reply), nil
-		}
-		return remoteOutcome{}, fmt.Errorf("unexpected reply %T", result)
+		return e.sendOnce(ctx, request)
 	}
 
 	var outcome remoteOutcome
@@ -549,6 +661,9 @@ func (e *remoteExchange) send(ctx context.Context, contextID string, taskID a2a.
 		case *a2a.TaskArtifactUpdateEvent:
 			outcome.taskID, outcome.contextID = event.TaskID, event.ContextID
 			artifacts.set(event.Artifact, event.Append)
+			if e.answered != nil {
+				e.answered(artifacts.text())
+			}
 		}
 		if waitsOnCaller(outcome.state) {
 			// The stream may stay open while the task waits; the wait is the
@@ -560,6 +675,22 @@ func (e *remoteExchange) send(ctx context.Context, contextID string, taskID a2a.
 		return outcome, errors.New("the stream ended without a reply")
 	}
 	return reply(), nil
+}
+
+// sendOnce sends request and reads the remote agent's one response: a message,
+// or a task as it stands when the remote agent answers.
+func (e *remoteExchange) sendOnce(ctx context.Context, request *a2a.SendMessageRequest) (remoteOutcome, error) {
+	result, err := e.conn.client.SendMessage(ctx, request)
+	if err != nil {
+		return remoteOutcome{}, err
+	}
+	switch reply := result.(type) {
+	case *a2a.Message:
+		return remoteOutcome{text: partsText(reply.Parts), contextID: reply.ContextID}, nil
+	case *a2a.Task:
+		return taskOutcome(reply), nil
+	}
+	return remoteOutcome{}, fmt.Errorf("unexpected reply %T", result)
 }
 
 // replyText is what a task in state has to say: its answer when it completed
@@ -609,13 +740,27 @@ func (e *remoteExchange) settle(ctx context.Context, outcome remoteOutcome) (rem
 // taskOutcome reads a task as an outcome: its answer is its artifacts' text
 // when it completed, and otherwise what its status says.
 func taskOutcome(task *a2a.Task) remoteOutcome {
-	outcome := remoteOutcome{state: task.Status.State, taskID: task.ID, contextID: task.ContextID}
+	outcome := remoteOutcome{state: task.Status.State, taskID: task.ID, contextID: task.ContextID, mark: statusMark(task.Status)}
 	var artifacts remoteArtifacts
 	for _, artifact := range task.Artifacts {
 		artifacts.set(artifact, false)
 	}
 	outcome.text = replyText(outcome.state, artifacts.text(), statusText(task.Status))
 	return outcome
+}
+
+// statusMark is what tells a status from another of the same state: when the
+// remote agent recorded it, and the message it carries. Empty when the remote
+// agent gives neither.
+func statusMark(status a2a.TaskStatus) string {
+	var mark string
+	if status.Timestamp != nil {
+		mark = status.Timestamp.UTC().Format(time.RFC3339Nano)
+	}
+	if status.Message != nil && status.Message.ID != "" {
+		mark += "/" + status.Message.ID
+	}
+	return mark
 }
 
 func statusText(status a2a.TaskStatus) string {

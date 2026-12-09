@@ -75,3 +75,42 @@ func TestProcessIncoming_IgnoresAnUnknownTask(t *testing.T) {
 
 	assert.True(t, cm.RunState.HasBackgroundTasks())
 }
+
+// A result may carry what its wait found for the run's state: the wait is not
+// in the run and can write none of it itself.
+func TestProcessIncoming_AppliesTheStateATaskResultCarries(t *testing.T) {
+	cm := runManagerWithTasks("task-1")
+	cm.State = map[string]string{"kept": "as it was"}
+
+	bundle := messages.New("", notice("[Background task task-1 has finished.]"))
+	bundle.BackgroundTaskID = "task-1"
+	bundle.StateUpdates = map[string]string{"remote_agent_wait/support": "done:t1"}
+	cm.ProcessIncomingMessages(context.Background(), bundle, false)
+
+	assert.Equal(t, map[string]string{"kept": "as it was", "remote_agent_wait/support": "done:t1"}, cm.State)
+	assert.False(t, cm.RunState.HasBackgroundTasks())
+	for _, kept := range cm.newMessages {
+		assert.Empty(t, kept.StateUpdates, "the bundle is kept without them")
+	}
+}
+
+// State is the tools' own, so a bundle writes to it only as the result of a
+// task the thread is waiting on: a turn from outside that claims one changes
+// nothing, and neither does a result delivered a second time.
+func TestProcessIncoming_DropsStateFromABundleThatIsNoAwaitedResult(t *testing.T) {
+	for name, taskID := range map[string]string{"no task": "", "a task not waited on": "task-9"} {
+		t.Run(name, func(t *testing.T) {
+			cm := runManagerWithTasks("task-1")
+
+			bundle := messages.New("user-1", notice("hello"))
+			bundle.BackgroundTaskID = taskID
+			bundle.StateUpdates = map[string]string{"activated_deferred_tools": "everything"}
+			cm.ProcessIncomingMessages(context.Background(), bundle, false)
+
+			assert.Empty(t, cm.State)
+			for _, kept := range cm.newMessages {
+				assert.Empty(t, kept.StateUpdates)
+			}
+		})
+	}
+}

@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
@@ -28,6 +30,13 @@ type A2A struct {
 	authorizer       A2AAuthorizer
 	InvokeHandler    http.Handler
 	AgentCardHandler http.Handler
+
+	// runs holds the run each task has going in this process, as an *a2aRun
+	// by a2a.TaskID: where a message sent to the task while it works goes.
+	runs sync.Map
+	// held holds, as []history.Message by a2a.TaskID, the messages a task
+	// took that wait for the answer to what it asked (see hold).
+	held sync.Map
 }
 
 type A2AOption func(*A2A)
@@ -69,6 +78,11 @@ func (a *Agent) A2A(card *a2a.AgentCard, opts ...A2AOption) *A2A {
 	}
 	adapter.handlerOptions = append(adapter.handlerOptions, a2asrv.WithCallInterceptors(a2aNamespaceIdentity{namespace: adapter.namespace}))
 	handler := a2asrv.NewHandler(adapter, adapter.handlerOptions...)
+	if intercepted, ok := handler.(*a2asrv.InterceptedHandler); ok {
+		// Steering goes where requests end, behind the interceptors and the
+		// checks of the handler: nothing reaches a run that they turn away.
+		intercepted.Handler = newA2ASteering(intercepted.Handler, adapter)
+	}
 	adapter.InvokeHandler = a2asrv.NewJSONRPCHandler(handler)
 	adapter.AgentCardHandler = a2asrv.NewStaticAgentCardHandler(card)
 	return adapter
@@ -107,6 +121,11 @@ func (a *A2A) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2
 		if ec.StoredTask == nil && !yield(a2a.NewSubmittedTask(ec, ec.Message), nil) {
 			return
 		}
+		// What the task took before it stopped to ask is read with the answer.
+		a.withHeld(input, ec.TaskID)
+		// Messages sent to the task that no run took: each run's leftovers,
+		// which the next takes as its turn.
+		var pending []history.Message
 		for {
 			if !yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateWorking, nil), nil) {
 				return
@@ -115,6 +134,10 @@ func (a *A2A) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2
 				slog.ErrorContext(ctx, "A2A execution failed", "agent", a.agent.Name, "task_id", ec.TaskID, "error", err)
 				yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateFailed, a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart("Agent execution failed."))), nil)
 			}
+			// From here to the run's end, a message sent to the task joins
+			// the run instead of being refused.
+			run := a.steerable(ec.TaskID, input.StreamID)
+			defer run.release()
 			handle, err := a.agent.Execute(ctx, input)
 			if err != nil {
 				fail(err)
@@ -159,6 +182,7 @@ func (a *A2A) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2
 		finished:
 			output, err := handle.Wait(ctx)
 			stopWatch()
+			pending = append(pending, run.release()...)
 			if err != nil {
 				if ctx.Err() == nil {
 					fail(err)
@@ -210,6 +234,24 @@ func (a *A2A) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2
 					return
 				}
 				message.Parts = append(message.Parts, a2a.NewTextPart(instructions))
+			}
+			if state != a2a.TaskStateAuthRequired && len(pending) > 0 {
+				// A message reached the task as its run was ending. Its sender
+				// was told the task has it.
+				switch {
+				case run.wasStopped() || ctx.Err() != nil:
+					// The task was cancelled: nothing follows.
+					pending = nil
+				case state == a2a.TaskStateInputRequired:
+					// The task asks for something first, and the message was
+					// not written as the answer: it waits for that.
+					a.hold(ec.TaskID, pending)
+					pending = nil
+				default:
+					// The task is not over: the message is its next turn.
+					input, pending = a.followUp(input, ec.TaskID, pending), nil
+					continue
+				}
 			}
 			if !yield(a2a.NewStatusUpdateEvent(ec, state, message), nil) || state != a2a.TaskStateAuthRequired {
 				return
@@ -276,7 +318,16 @@ func a2aPause(interrupts []responses.Interrupt) (a2a.TaskState, []*a2a.Part) {
 
 func (a *A2A) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
 	return func(yield func(a2a.Event, error) bool) {
-		if err := a.agent.Stop(ctx, a.streamID(ec)); err != nil {
+		// The run going for the task now, which is not the one its first
+		// message started once the task has been resumed or steered.
+		stream := a.streamID(ec)
+		if run, ok := a.runs.Load(ec.TaskID); ok {
+			if current := run.(*a2aRun).stop(); current != "" {
+				stream = current
+			}
+		}
+		a.held.Delete(ec.TaskID)
+		if err := a.agent.Stop(ctx, stream); err != nil {
 			yield(nil, err)
 			return
 		}
@@ -285,11 +336,32 @@ func (a *A2A) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2[
 }
 
 func (a *A2A) input(ec *a2asrv.ExecutorContext) (*AgentInput, error) {
-	if ec.Message == nil || ec.Message.Role != a2a.MessageRoleUser || len(ec.Message.Parts) == 0 {
+	input, err := a2aUserInput(ec.Message)
+	if err != nil {
+		return nil, err
+	}
+	in := &AgentInput{Namespace: a.namespace, ThreadID: a.threadID(ec.ContextID), StreamID: a.streamID(ec), Message: messages.NewWithID(ec.Message.ID, "a2a", input), RunContext: map[string]any{"A2A": map[string]any{"task_id": ec.TaskID, "context_id": ec.ContextID, "metadata": ec.Metadata}}}
+
+	headers := map[string]string{}
+	if ec.ServiceParams != nil {
+		for key, values := range ec.ServiceParams.List() {
+			if name, ok := RunContextHeaderName(key); ok && len(values) > 0 {
+				headers[name] = values[0]
+			}
+		}
+	}
+	in.RunContext["Header"] = headers
+
+	return in, nil
+}
+
+// a2aUserInput is a user's A2A message as the agent's input.
+func a2aUserInput(message *a2a.Message) ([]responses.InputMessageUnion, error) {
+	if message == nil || message.Role != a2a.MessageRoleUser || len(message.Parts) == 0 {
 		return nil, fmt.Errorf("a nonempty user message is required")
 	}
 	var input []responses.InputMessageUnion
-	for _, part := range ec.Message.Parts {
+	for _, part := range message.Parts {
 		if part == nil {
 			return nil, fmt.Errorf("message contains a null part")
 		}
@@ -308,19 +380,7 @@ func (a *A2A) input(ec *a2asrv.ExecutorContext) (*AgentInput, error) {
 		}
 		input = append(input, responses.InputMessageUnion{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: &text}}})
 	}
-	in := &AgentInput{Namespace: a.namespace, ThreadID: a.threadID(ec.ContextID), StreamID: a.streamID(ec), Message: messages.NewWithID(ec.Message.ID, "a2a", input), RunContext: map[string]any{"A2A": map[string]any{"task_id": ec.TaskID, "context_id": ec.ContextID, "metadata": ec.Metadata}}}
-
-	headers := map[string]string{}
-	if ec.ServiceParams != nil {
-		for key, values := range ec.ServiceParams.List() {
-			if name, ok := RunContextHeaderName(key); ok && len(values) > 0 {
-				headers[name] = values[0]
-			}
-		}
-	}
-	in.RunContext["Header"] = headers
-
-	return in, nil
+	return input, nil
 }
 
 var _ a2asrv.AgentExecutor = (*A2A)(nil)
