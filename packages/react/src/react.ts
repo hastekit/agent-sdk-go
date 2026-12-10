@@ -39,6 +39,7 @@ function useController(controller: ChatController) {
     steer: controller.steer,
     stop: controller.stop,
     resume: controller.resume,
+    connect: controller.connect,
     reconnect: controller.reconnect,
     disconnect: controller.disconnect,
     clearError: controller.clearError,

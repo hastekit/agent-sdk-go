@@ -305,6 +305,88 @@ test("run-feed starts rejoin with publication wait and refresh sidebar", async (
   cleanup();
 });
 
+// Feed-driven controller for a thread whose history holds one turn.
+function feedController(feedEvent, stream) {
+  const notice = deferred();
+  let watching = 0;
+  let loads = 0;
+  const controller = new ChatController({
+    agent: "a",
+    transport: transport({
+      loadMessages: async () => {
+        loads++;
+        return page([{ id: "h1", role: "user", content: "hello" }]);
+      },
+      watchRuns: async (_agent, _cursor, signal) => {
+        if (++watching === 1) return notice.promise;
+        await new Promise((resolve) =>
+          signal.addEventListener("abort", resolve, { once: true }),
+        );
+        return { events: [], cursor: "1", supported: false };
+      },
+      stream,
+    }),
+  });
+  const announce = () =>
+    notice.resolve({
+      supported: true,
+      cursor: "1",
+      events: [{ event: feedEvent, threadId: "thread", streamId: "stream" }],
+    });
+  return { controller, announce, loads: () => loads };
+}
+
+// A run announced for the open thread (e.g. a spawned agent reporting back)
+// streams onto the transcript without clearing it for a history reload.
+test("run-feed joins the open thread in place", async () => {
+  const { controller, announce, loads } = feedController(
+    "RUN_STARTED",
+    async function* (_agent, _thread, _input, options) {
+      if (!options.waitForRun) return;
+      yield { type: "RUN_STARTED", runId: "report" };
+      yield { type: "TEXT_MESSAGE_START", messageId: "r1", role: "assistant" };
+      yield { type: "TEXT_MESSAGE_CONTENT", messageId: "r1", delta: "done" };
+      yield { type: "TEXT_MESSAGE_END", messageId: "r1" };
+      yield { type: "RUN_FINISHED", runId: "report" };
+    },
+  );
+  const cleanup = controller.mount();
+  await controller.selectThread("thread");
+  await until(() => controller.getSnapshot().connection === "idle");
+  let cleared = false;
+  const unsubscribe = controller.subscribe(() => {
+    const s = controller.getSnapshot();
+    if (s.loadingMessages || s.messages.length === 0) cleared = true;
+  });
+  announce();
+  await until(() =>
+    controller.getSnapshot().messages.some((m) => m.id === "r1"),
+  );
+  await until(() => controller.getSnapshot().connection === "idle");
+  assert.equal(cleared, false);
+  assert.equal(loads(), 1);
+  assert.deepEqual(
+    controller.getSnapshot().messages.map((m) => m.id),
+    ["h1", "r1"],
+  );
+  unsubscribe();
+  cleanup();
+});
+
+// A finished run with nothing left to replay is restored from history instead.
+test("run-feed reloads history when an announced run left no replay", async () => {
+  const { controller, announce, loads } = feedController(
+    "RUN_FINISHED",
+    async function* () {},
+  );
+  const cleanup = controller.mount();
+  await controller.selectThread("thread");
+  await until(() => controller.getSnapshot().connection === "idle");
+  announce();
+  await until(() => loads() === 2);
+  cleanup();
+});
+
 // An expired failure stream must not erase the error restored from persisted history.
 test("failed history remains visible after an idle rejoin", async () => {
   const controller = new ChatController({
