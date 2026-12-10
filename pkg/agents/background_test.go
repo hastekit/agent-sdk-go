@@ -11,6 +11,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/runtime/local_runtime"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
@@ -462,6 +463,68 @@ func TestBackgroundTask_UnsupportedUnderADurableRuntime(t *testing.T) {
 	_, err = handle.Result()
 	require.Error(t, err)
 	assert.ErrorIs(t, err, agents.ErrBackgroundUnsupported)
+}
+
+// The local runtime runs the whole agent in this process, so it waits on the
+// task in memory like an agent without a runtime.
+func TestBackgroundTask_SupportedUnderTheLocalRuntime(t *testing.T) {
+	llm := &scriptedLLM{script: []*responses.Response{
+		toolCallResponse("call_1", "index", "{}"),
+		textResponse("indexing started"),
+		textResponse("all done"),
+	}}
+	tool := newBackgroundTool("index", "task-1")
+	broker := streambroker.NewMemoryStreamBroker()
+
+	agent := agents.NewAgent(&agents.AgentOptions{
+		Name:         "main",
+		Tools:        []agents.Tool{tool},
+		StreamBroker: broker,
+		Runtime:      local_runtime.NewLocalRuntime(broker),
+	}).WithLLM(llm)
+
+	out := runAgent(t, agent, &agents.AgentInput{
+		Namespace: "test", ThreadID: "thread-bg-local", Message: userMessage("index the docs"),
+	})
+	requireStatus(t, out, agentstate.RunStatusCompleted)
+
+	close(tool.release)
+	agent.WaitForBackgroundTasks()
+	require.Len(t, tool.awaited(), 1)
+	assert.Equal(t, "task-1", tool.awaited()[0].TaskID)
+	assert.Equal(t, 3, llm.callCount(), "the result woke the agent")
+}
+
+// A runtime that doesn't say it runs in process is treated as durable.
+func TestBackgroundTask_UnsupportedUnderAnOpaqueRuntime(t *testing.T) {
+	llm := &scriptedLLM{script: []*responses.Response{
+		toolCallResponse("call_1", "index", "{}"),
+	}}
+	tool := newBackgroundTool("index", "task-1")
+	broker := streambroker.NewMemoryStreamBroker()
+
+	agent := agents.NewAgent(&agents.AgentOptions{
+		Name:         "main",
+		Tools:        []agents.Tool{tool},
+		StreamBroker: broker,
+		Runtime:      opaqueRuntime{local_runtime.NewLocalRuntime(broker)},
+	}).WithLLM(llm)
+
+	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
+		Namespace: "test", ThreadID: "thread-bg-opaque", Message: userMessage("go"),
+	})
+	require.NoError(t, err)
+	_, err = handle.Result()
+	assert.ErrorIs(t, err, agents.ErrBackgroundUnsupported)
+}
+
+// opaqueRuntime hides the local runtime's RunsInProcess.
+type opaqueRuntime struct{ r *local_runtime.LocalRuntime }
+
+func (o opaqueRuntime) RegisterAgent(opts *agents.AgentOptions) error { return o.r.RegisterAgent(opts) }
+func (o opaqueRuntime) StreamBroker() agents.StreamBroker             { return o.r.StreamBroker() }
+func (o opaqueRuntime) Run(ctx context.Context, a *agents.Agent, in *agents.AgentInput) (*agents.AgentOutput, error) {
+	return o.r.Run(ctx, a, in)
 }
 
 type passthroughStep struct{}
