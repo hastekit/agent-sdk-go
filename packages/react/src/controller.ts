@@ -605,15 +605,16 @@ export class ChatController {
     await this.consume({ ...this.input([]), resume: entries });
   };
 
-  // Attach once to the selected conversation's current stream.
-  connect = async (): Promise<void> => {
+  // Attach once to the selected conversation's current stream, keeping its
+  // transcript. waitForRun follows a run announced before its stream is published.
+  connect = async (options: { waitForRun?: boolean } = {}): Promise<void> => {
     if (
       !this.snapshot.threadId ||
       this.snapshot.loadingMessages ||
       this.streamAbort
     )
       return;
-    await this.consume();
+    await this.consume(undefined, options.waitForRun);
   };
 
   // Disconnecting changes browser observation only and never cancels the server run.
@@ -622,6 +623,21 @@ export class ChatController {
     this.streamAbort = undefined;
     this.update({ connection: "idle", isRunning: false, isStopping: false });
   };
+
+  // Follow a run the feed announced for the open conversation in place, so its
+  // transcript stays on screen. A run that left nothing to replay reloads history.
+  private async followAnnounced(started: boolean): Promise<void> {
+    if (this.streamAbort || this.snapshot.loadingMessages) return;
+    const generation = this.generation;
+    const before = this.snapshot.lastEvent;
+    await this.connect({ waitForRun: started });
+    if (
+      generation === this.generation &&
+      !this.streamAbort &&
+      this.snapshot.lastEvent === before
+    )
+      await this.reconnect();
+  }
 
   // Rebuild the transcript from persisted history and a fresh replay when requested.
   reconnect = async (): Promise<void> => {
@@ -951,13 +967,10 @@ export class ChatController {
                 continue;
               if (event.event === "RUN_STARTED") active.add(event.threadId);
               else active.delete(event.threadId);
-              if (
-                event.threadId === this.snapshot.threadId &&
-                !this.streamAbort &&
-                !this.snapshot.loadingMessages
-              ) {
-                void this.selectThread(event.threadId).catch(() => {});
-              }
+              if (event.threadId === this.snapshot.threadId)
+                void this.followAnnounced(event.event === "RUN_STARTED").catch(
+                  () => {},
+                );
             }
             this.update({ activeThreadIds: [...active] });
             void this.refreshThreads().catch(() => {});

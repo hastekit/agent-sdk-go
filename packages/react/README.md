@@ -178,6 +178,7 @@ are accessed during rendering; network work starts in effects or user actions.
 | `resume(entries)`                       | Answer every open interrupt with AG-UI 1.0 `resume` entries       |
 | `stop()`                                | POST cancellation to the server and keep reading its final events |
 | `disconnect()`                          | Detach browser observation without stopping server work           |
+| `connect({ waitForRun? })`              | Join the current run in place, keeping the transcript on screen   |
 | `reconnect()`                           | Reload persisted history and replay the current run               |
 | `uploadAttachment(file)`                | Upload to the selected session; returns file metadata             |
 | `clearError()`                          | Dismiss the current error                                         |
@@ -238,7 +239,11 @@ never silently pretends the server run was cancelled.
 
 Both current-run events and the optional `/runs` long-poll feed refresh sidebar
 rows. Disable `watchRuns` for backends without that endpoint; HTTP 501 also
-terminates the feed. The server resolves authentication and namespace; the client
+terminates the feed. A run the feed announces for the open conversation (another
+tab, a routine, a spawned agent reporting back) is joined in place; history is
+reloaded only when that run left nothing to replay. An application running its
+own feed joins with `connect({ waitForRun: true })`, not `reconnect()`, which
+clears the transcript while history loads. The server resolves authentication and namespace; the client
 does not accept a namespace override. `groupId` filters the sidebar, while the
 SDK currently creates ordinary new runs in its default group.
 
