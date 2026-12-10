@@ -241,3 +241,39 @@ func TestNoMessageCachePointWhenTheTurnIsOnlyADocument(t *testing.T) {
 	require.Len(t, out.ToolConfig.Tools, 2)
 	assert.NotNil(t, out.ToolConfig.Tools[1].CachePoint, "the tool list still caches")
 }
+
+func TestCachePointClosesTheSystemPrompt(t *testing.T) {
+	out := NativeRequestToConverseRequest(&responses.Request{
+		Model:        "anthropic.claude-test",
+		Input:        responses.InputUnion{OfString: utils.Ptr("hi")},
+		Instructions: utils.Ptr("You are a scheduler."),
+		Parameters: responses.Parameters{
+			ExtraFields: map[string]any{"cache_strategy": "default", "cache_ttl": "1h"},
+		},
+	})
+	payload, err := sonic.Marshal(out)
+	require.NoError(t, err)
+	assert.Contains(t, string(payload),
+		`"system":[{"text":"You are a scheduler."},{"cachePoint":{"type":"default","ttl":"1h"}}]`)
+}
+
+func TestNoSystemCachePointWithoutCaching(t *testing.T) {
+	out := NativeRequestToConverseRequest(&responses.Request{
+		Model:        "anthropic.claude-test",
+		Input:        responses.InputUnion{OfString: utils.Ptr("hi")},
+		Instructions: utils.Ptr("You are a scheduler."),
+	})
+	require.Len(t, out.System, 1)
+	assert.Nil(t, out.System[0].CachePoint)
+}
+
+func TestNoSystemCachePointWithoutASystemPrompt(t *testing.T) {
+	out := NativeRequestToConverseRequest(&responses.Request{
+		Model: "anthropic.claude-test",
+		Input: responses.InputUnion{OfString: utils.Ptr("hi")},
+		Parameters: responses.Parameters{
+			ExtraFields: map[string]any{"cache_strategy": "default"},
+		},
+	})
+	assert.Empty(t, out.System)
+}
