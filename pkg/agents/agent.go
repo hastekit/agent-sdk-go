@@ -1014,7 +1014,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 						toolResults[i] = toolResponse(toolCall, "Failed to transfer to agent. Target agent not found")
 					}
 				} else {
-					// Regular tool — queue for parallel execution
+					// Regular tool: queued for the executor, which runs read-only batches in parallel
 					tool := findTool(tools, toolCall.Name)
 					if tool == nil && run.RunState.Interrupts[toolCall.CallID].Mode == responses.InterruptModeClientTool {
 						// A client tool the run paused on, resumed by a request that

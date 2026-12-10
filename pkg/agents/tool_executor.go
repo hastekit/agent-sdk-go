@@ -3,7 +3,7 @@ package agents
 import (
 	"context"
 	"errors"
-	"maps"
+	"sync"
 	"time"
 )
 
@@ -35,9 +35,10 @@ type ToolExecutionResult struct {
 	Cancelled bool
 }
 
-// ToolExecutor executes tool calls sequentially in input order.
-// Implementations must return results in the same order and merge each successful
-// response's StateUpdates into the next call's State snapshot.
+// ToolExecutor executes tool calls in input order. Consecutive read-only calls
+// may run at the same time; every other call runs alone (see
+// RunToolCallBatches). Implementations must return results in the same order
+// and merge each successful response's StateUpdates into later calls' State.
 type ToolExecutor interface {
 	ExecuteAll(ctx context.Context, executions []ExecutableToolCall) []ToolExecutionResult
 }
@@ -69,7 +70,7 @@ type BrokerAwareToolExecutor interface {
 	WithStreamBroker(broker StreamBroker) ToolExecutor
 }
 
-// DefaultToolExecutor executes tool calls sequentially.
+// DefaultToolExecutor executes tool calls in process, read-only batches in parallel.
 type DefaultToolExecutor struct {
 	// StopWatcher is how this executor learns the run was stopped.
 	// NewAgent fills it in from the broker; set it directly to override.
@@ -116,35 +117,38 @@ func (e *DefaultToolExecutor) WithStreamBroker(broker StreamBroker) ToolExecutor
 	return &bound
 }
 
-// ExecuteAll runs calls sequentially, with stop middleware outside user middleware.
+// ExecuteAll runs calls in the batches RunToolCallBatches makes: a batch of
+// read-only calls at the same time, every other call alone. The stop
+// middleware runs outside user middleware.
 func (e *DefaultToolExecutor) ExecuteAll(ctx context.Context, executions []ExecutableToolCall) []ToolExecutionResult {
-	results := make([]ToolExecutionResult, len(executions))
 	middlewares := append([]ToolCallMiddleware{StopMiddleware{Watcher: e.StopWatcher, CancelGracePeriod: e.CancelGracePeriod}, TimestampMiddleware{}}, e.Middlewares...)
-	updates := map[string]string{}
-	stopped := false
-	for i, ex := range executions {
-		if stopped {
-			results[i] = ToolExecutionResult{Err: ErrToolCancelled, Cancelled: true}
-			continue
-		}
-		if ex.ToolCall != nil {
-			call := *ex.ToolCall
-			call.State = maps.Clone(call.State)
-			if call.State == nil {
-				call.State = map[string]string{}
-			}
-			maps.Copy(call.State, updates)
-			ex.ToolCall = &call
-		}
-
+	runOne := func(ex ExecutableToolCall) ToolExecutionResult {
 		resp, err := ExecuteWithTrace(ctx, ex.Tool, ex.ToolCall, func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
 			return ExecuteToolWithMiddleware(ctx, middlewares, ex, ex.Tool.Execute)
 		})
-		if err == nil && resp != nil {
-			maps.Copy(updates, resp.StateUpdates)
-		}
-		results[i] = ToolExecutionResult{Response: resp, Err: err, Cancelled: errors.Is(err, ErrToolCancelled)}
-		stopped = results[i].Cancelled
+		return ToolExecutionResult{Response: resp, Err: err, Cancelled: errors.Is(err, ErrToolCancelled)}
 	}
-	return results
+	return RunToolCallBatches(executions, func(batch []ExecutableToolCall) []ToolExecutionResult {
+		results := make([]ToolExecutionResult, len(batch))
+		if len(batch) == 1 {
+			results[0] = runOne(batch[0])
+			return results
+		}
+		// A panic is raised again here, where a sequential call would have raised it.
+		panics := make([]any, len(batch))
+		var wg sync.WaitGroup
+		for i, ex := range batch {
+			wg.Go(func() {
+				defer func() { panics[i] = recover() }()
+				results[i] = runOne(ex)
+			})
+		}
+		wg.Wait()
+		for _, p := range panics {
+			if p != nil {
+				panic(p)
+			}
+		}
+		return results
+	})
 }
