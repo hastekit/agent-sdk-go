@@ -222,3 +222,42 @@ test("snapshot reconciles synthetic calls and outputs by call identity", () => {
     ["old", "persisted-call", "persisted-result", "answer"],
   );
 });
+
+// Background tasks outlive the run that started them and leave as their
+// results are taken in, usually by a later run.
+test("background tasks are tracked across runs", () => {
+  const reducer = fixture();
+  const started = (taskId) => ({
+    type: "CUSTOM",
+    name: "hastekit.background_task_started",
+    value: { taskId, toolCallId: `call-${taskId}`, toolName: "spawn_self" },
+  });
+  reducer.apply({ type: "RUN_STARTED", runId: "one" });
+  reducer.apply(started("a"));
+  reducer.apply(started("b"));
+  reducer.apply(started("a"));
+  reducer.apply({ type: "RUN_FINISHED", runId: "one" });
+  let snapshot = reducer.apply({ type: "RUN_STARTED", runId: "two" });
+  assert.deepEqual(
+    snapshot.backgroundTasks.map((t) => [t.taskId, t.toolCallId, t.toolName]),
+    [
+      ["a", "call-a", "spawn_self"],
+      ["b", "call-b", "spawn_self"],
+    ],
+  );
+  snapshot = reducer.apply({
+    type: "CUSTOM",
+    name: "hastekit.background_task_completed",
+    value: { taskId: "a" },
+  });
+  assert.deepEqual(
+    snapshot.backgroundTasks.map((t) => t.taskId),
+    ["b"],
+  );
+  const unchanged = reducer.apply({
+    type: "CUSTOM",
+    name: "hastekit.background_task_completed",
+    value: { taskId: "unknown" },
+  });
+  assert.equal(unchanged.backgroundTasks, snapshot.backgroundTasks);
+});

@@ -1,4 +1,8 @@
-import { EventReducer, prependMessages } from "./reducer.js";
+import {
+  backgroundTasksFrom,
+  EventReducer,
+  prependMessages,
+} from "./reducer.js";
 import { delay, StreamUnavailableError } from "./stream.js";
 import type {
   ChatEvent,
@@ -51,6 +55,7 @@ export class ChatController {
     isStopping: false,
     isCompacting: false,
     run: null,
+    backgroundTasks: [],
     state: {},
     activeThreadIds: [],
     error: null,
@@ -342,6 +347,7 @@ export class ChatController {
       queuedMessageIds: [],
       state: {},
       run: null,
+      backgroundTasks: [],
       loadingMessages: false,
       loadingOlder: false,
       hasOlderMessages: false,
@@ -366,6 +372,7 @@ export class ChatController {
       queuedMessageIds: [],
       state: {},
       run: null,
+      backgroundTasks: [],
       loadingMessages: true,
       loadingOlder: false,
       hasOlderMessages: false,
@@ -388,6 +395,7 @@ export class ChatController {
       this.update({
         messages: page.messages,
         run: page.run,
+        backgroundTasks: backgroundTasksFrom(page.run),
         error:
           page.run?.status === "error"
             ? new Error(page.run.error || "Agent run failed")
@@ -741,6 +749,7 @@ export class ChatController {
             // Whether the run took a queued turn in can no longer be told.
             queuedMessageIds: [],
             run: page.run,
+            backgroundTasks: backgroundTasksFrom(page.run),
             error:
               page.run?.status === "error"
                 ? new Error(page.run.error || "Agent run failed")

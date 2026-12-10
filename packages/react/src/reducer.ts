@@ -1,12 +1,40 @@
 import jsonPatch from "fast-json-patch";
 import type { Operation } from "fast-json-patch";
 import type {
+  BackgroundTask,
   ChatEvent,
   ChatSnapshot,
   Interrupt,
   Message,
+  RunState,
   ToolCall,
 } from "./types.js";
+
+// Read one background task from a history row or a stream event, which name
+// the starting call callId and toolCallId respectively.
+function backgroundTask(value: unknown): BackgroundTask | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const str = (key: string) =>
+    typeof raw[key] === "string" && raw[key] ? (raw[key] as string) : undefined;
+  const taskId = str("taskId");
+  if (!taskId) return null;
+  return {
+    taskId,
+    toolCallId: str("toolCallId") ?? str("callId"),
+    toolName: str("toolName"),
+    streamId: str("streamId"),
+    startedAt: str("startedAt"),
+  };
+}
+
+// The background tasks a history page says the conversation still waits on.
+export function backgroundTasksFrom(run: RunState | null): BackgroundTask[] {
+  return (run?.backgroundTasks ?? []).flatMap((raw) => {
+    const task = backgroundTask(raw);
+    return task ? [task] : [];
+  });
+}
 
 // Merge history by identity while keeping the live version of overlapping messages.
 export function prependMessages(
@@ -379,6 +407,29 @@ export class EventReducer {
         return { isCompacting: true };
       if (event.name === "hastekit.summarization_completed")
         return { isCompacting: false };
+      // A task is listed from its start until its result is taken in, which is
+      // usually by a later run than the one that started it.
+      if (
+        event.name === "hastekit.background_task_started" ||
+        event.name === "hastekit.background_task_completed"
+      ) {
+        const task = backgroundTask(event.value);
+        if (!task) return {};
+        const tasks = snapshot.backgroundTasks;
+        const known = tasks.find((t) => t.taskId === task.taskId);
+        if (event.name === "hastekit.background_task_completed")
+          return known
+            ? { backgroundTasks: tasks.filter((t) => t !== known) }
+            : {};
+        if (!known) return { backgroundTasks: [...tasks, task] };
+        const merged = {
+          ...task,
+          startedAt: task.startedAt ?? known.startedAt,
+        };
+        return {
+          backgroundTasks: tasks.map((t) => (t === known ? merged : t)),
+        };
+      }
     }
 
     // Unknown events remain available through lastEvent and the application callback.
