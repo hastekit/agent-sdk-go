@@ -227,12 +227,13 @@ func NewAgent(opts *AgentOptions) *Agent {
 
 	// A runtime that can keep a wait alive past the call that started it says
 	// so by supplying a BackgroundRunner. Otherwise only a process that owns
-	// the whole run can hold one, in a goroutine. An agent left with neither
-	// fails a tool that tries, rather than losing the task quietly.
+	// the whole run can hold one, in a goroutine: no runtime, or one that runs
+	// in process. An agent left with neither fails a tool that tries, rather
+	// than losing the task quietly.
 	switch {
 	case opts.BackgroundRunner != nil:
 		agent.background = opts.BackgroundRunner
-	case opts.DurableStep == nil && opts.Runtime == nil:
+	case opts.DurableStep == nil && (opts.Runtime == nil || runsInProcess(opts.Runtime)):
 		agent.background = newBackgroundSupervisor(agent)
 	}
 
