@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	restate "github.com/restatedev/sdk-go"
@@ -62,43 +61,65 @@ func NewRestateToolExecutor(restateCtx restate.WorkflowContext) *RestateToolExec
 	return &RestateToolExecutor{restateCtx: restateCtx}
 }
 
+// runStarter is a tool whose call is one step, which can be started without
+// waiting for it.
+type runStarter interface {
+	startRun(params *agents.ToolCall) restate.RunAsyncFuture[*agents.ToolCallResponse]
+}
+
 func (e *RestateToolExecutor) ExecuteAll(ctx context.Context, executions []agents.ExecutableToolCall) []agents.ToolExecutionResult {
-	results := make([]agents.ToolExecutionResult, len(executions))
+	return agents.RunToolCallBatches(executions, func(batch []agents.ExecutableToolCall) []agents.ToolExecutionResult {
+		futures := e.startTogether(batch)
 
-	updates := map[string]string{}
-	stopped := false
-	for i, exec := range executions {
-		if stopped {
-			results[i] = agents.ToolExecutionResult{Err: agents.ErrToolCancelled, Cancelled: true}
-			continue
-		}
-
-		if exec.ToolCall != nil {
-			call := *exec.ToolCall
-			call.State = maps.Clone(call.State)
-			if call.State == nil {
-				call.State = map[string]string{}
+		results := make([]agents.ToolExecutionResult, len(batch))
+		for i, exec := range batch {
+			run := exec.Tool.Execute
+			if future := futures[i]; future != nil {
+				run = func(context.Context, *agents.ToolCall) (*agents.ToolCallResponse, error) {
+					return future.Result()
+				}
 			}
-			maps.Copy(call.State, updates)
-			exec.ToolCall = &call
+			resp, err := agents.ExecuteToolWithMiddleware(ctx, nil, exec, run)
+			if wasAborted(err) {
+				err = fmt.Errorf("%w: %w", agents.ErrToolCallAborted, err)
+			}
+			results[i] = agents.ToolExecutionResult{
+				Response:  resp,
+				Err:       err,
+				Cancelled: wasCancelled(err),
+			}
 		}
+		return results
+	})
+}
 
-		resp, err := agents.ExecuteToolWithMiddleware(ctx, nil, exec, exec.Tool.Execute)
-		if wasAborted(err) {
-			err = fmt.Errorf("%w: %w", agents.ErrToolCallAborted, err)
+// startTogether starts the steps of a batch with more than one, and waits
+// until all have finished. A call with no future runs when it is reached.
+func (e *RestateToolExecutor) startTogether(batch []agents.ExecutableToolCall) []restate.RunAsyncFuture[*agents.ToolCallResponse] {
+	futures := make([]restate.RunAsyncFuture[*agents.ToolCallResponse], len(batch))
+	starters := 0
+	for _, exec := range batch {
+		if _, ok := exec.Tool.(runStarter); ok {
+			starters++
 		}
-		if err == nil && resp != nil {
-			maps.Copy(updates, resp.StateUpdates)
-		}
-		results[i] = agents.ToolExecutionResult{
-			Response:  resp,
-			Err:       err,
-			Cancelled: wasCancelled(err),
-		}
-		stopped = results[i].Cancelled
 	}
-
-	return results
+	if starters < 2 {
+		return futures
+	}
+	started := make([]restate.Future, 0, starters)
+	for i, exec := range batch {
+		if starter, ok := exec.Tool.(runStarter); ok {
+			futures[i] = starter.startRun(exec.ToolCall)
+			started = append(started, futures[i])
+		}
+	}
+	// Result may only be read from the handler; Wait drives every step at once.
+	for _, err := range restate.Wait(e.restateCtx, started...) {
+		if err != nil {
+			break
+		}
+	}
+	return futures
 }
 
 // wasAborted reports whether a run step failed because a middleware ended the run.

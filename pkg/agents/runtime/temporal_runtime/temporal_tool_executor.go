@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"go.temporal.io/sdk/temporal"
@@ -71,41 +70,59 @@ func NewTemporalToolExecutor(workflowCtx workflow.Context) *TemporalToolExecutor
 	return &TemporalToolExecutor{workflowCtx: workflowCtx}
 }
 
+// ParallelToolCallsChange is the workflow.GetVersion change id under which
+// a batch of read-only calls starts its activities together. A run recorded
+// before it replays them one after another, as it ran.
+const ParallelToolCallsChange = "parallel-read-only-tool-calls"
+
+// activityStarter is a tool proxy whose call is one activity, which can be
+// started without waiting for it.
+type activityStarter interface {
+	startActivity(params *agents.ToolCall) workflow.Future
+}
+
 func (e *TemporalToolExecutor) ExecuteAll(ctx context.Context, executions []agents.ExecutableToolCall) []agents.ToolExecutionResult {
-	results := make([]agents.ToolExecutionResult, len(executions))
-
-	updates := map[string]string{}
-	stopped := false
-	for i, exec := range executions {
-		if stopped {
-			results[i] = agents.ToolExecutionResult{Err: agents.ErrToolCancelled, Cancelled: true}
-			continue
-		}
-
-		if exec.ToolCall != nil {
-			call := *exec.ToolCall
-			call.State = maps.Clone(call.State)
-			if call.State == nil {
-				call.State = map[string]string{}
+	return agents.RunToolCallBatches(executions, func(batch []agents.ExecutableToolCall) []agents.ToolExecutionResult {
+		// A read-only batch starts all its activities, then waits for them in order.
+		futures := make([]workflow.Future, len(batch))
+		if e.startsTogether(batch) {
+			for i, exec := range batch {
+				if starter, ok := exec.Tool.(activityStarter); ok {
+					futures[i] = starter.startActivity(exec.ToolCall)
+				}
 			}
-			maps.Copy(call.State, updates)
-			exec.ToolCall = &call
 		}
 
-		resp, err := agents.ExecuteToolWithMiddleware(ctx, nil, exec, exec.Tool.Execute)
-		if WasAborted(err) {
-			err = fmt.Errorf("%w: %w", agents.ErrToolCallAborted, err)
+		results := make([]agents.ToolExecutionResult, len(batch))
+		for i, exec := range batch {
+			run := exec.Tool.Execute
+			if future := futures[i]; future != nil {
+				run = func(context.Context, *agents.ToolCall) (*agents.ToolCallResponse, error) {
+					return awaitToolActivity(e.workflowCtx, future)
+				}
+			}
+			resp, err := agents.ExecuteToolWithMiddleware(ctx, nil, exec, run)
+			if WasAborted(err) {
+				err = fmt.Errorf("%w: %w", agents.ErrToolCallAborted, err)
+			}
+			results[i] = agents.ToolExecutionResult{
+				Response:  resp,
+				Err:       err,
+				Cancelled: wasCancelled(err),
+			}
 		}
-		if err == nil && resp != nil {
-			maps.Copy(updates, resp.StateUpdates)
+		return results
+	})
+}
+
+// startsTogether reports whether the batch has more than one activity to
+// start, and the run was not recorded before ParallelToolCallsChange.
+func (e *TemporalToolExecutor) startsTogether(batch []agents.ExecutableToolCall) bool {
+	starters := 0
+	for _, exec := range batch {
+		if _, ok := exec.Tool.(activityStarter); ok {
+			starters++
 		}
-		results[i] = agents.ToolExecutionResult{
-			Response:  resp,
-			Err:       err,
-			Cancelled: wasCancelled(err),
-		}
-		stopped = results[i].Cancelled
 	}
-
-	return results
+	return starters > 1 && workflow.GetVersion(e.workflowCtx, ParallelToolCallsChange, workflow.DefaultVersion, 1) == 1
 }

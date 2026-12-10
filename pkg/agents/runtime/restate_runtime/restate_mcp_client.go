@@ -62,6 +62,13 @@ func (c *RestateMCPClient) CallTool(_ context.Context, tool *agents.BaseTool, ca
 	}, restate.WithName("MCPToolCall"))
 }
 
+// startCall starts CallTool's step without waiting for it.
+func (c *RestateMCPClient) startCall(tool *agents.BaseTool, call *agents.ToolCall) restate.RunAsyncFuture[*agents.ToolCallResponse] {
+	return restate.RunAsync(c.ctx, func(ctx restate.RunContext) (*agents.ToolCallResponse, error) {
+		return c.executeTool(ctx, tool, call)
+	}, restate.WithName("MCPToolCall"))
+}
+
 // executeTool runs tracing, middleware, and the MCP request inside the step body.
 func (c *RestateMCPClient) executeTool(ctx context.Context, tool *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	result, err := agents.ExecuteWithTrace(ctx, nil, call, func(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -79,6 +86,10 @@ type restateMCPClientTool struct {
 
 func (t *restateMCPClientTool) Execute(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	return t.client.CallTool(ctx, t.BaseTool, call)
+}
+
+func (t *restateMCPClientTool) startRun(call *agents.ToolCall) restate.RunAsyncFuture[*agents.ToolCallResponse] {
+	return t.client.startCall(t.BaseTool, call)
 }
 
 var _ agents.MCPClient = (*RestateMCPClient)(nil)

@@ -80,12 +80,23 @@ func NewTemporalToolProxy(workflowCtx workflow.Context, prefix string, wrappedTo
 }
 
 func (t *TemporalToolProxy) Execute(ctx context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
+	return awaitToolActivity(t.workflowCtx, t.startActivity(params))
+}
+
+// startActivity starts the call's activity without waiting for it.
+func (t *TemporalToolProxy) startActivity(params *agents.ToolCall) workflow.Future {
+	return workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_ExecuteToolActivity", params)
+}
+
+// Unwrap implements agents.ToolWrapper.
+func (t *TemporalToolProxy) Unwrap() agents.Tool { return t.wrappedTool }
+
+// awaitToolActivity waits for a tool call's activity and returns its response.
+func awaitToolActivity(ctx workflow.Context, future workflow.Future) (*agents.ToolCallResponse, error) {
 	var output *agents.ToolCallResponse
-	err := workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_ExecuteToolActivity", params).Get(t.workflowCtx, &output)
-	if err != nil {
+	if err := future.Get(ctx, &output); err != nil {
 		return nil, err
 	}
-
 	return output, nil
 }
 

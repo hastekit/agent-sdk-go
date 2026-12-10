@@ -28,6 +28,16 @@ func (t *RestateTool) Execute(ctx context.Context, params *agents.ToolCall) (*ag
 	}, toolRunOptions(t.wrappedTool, params.Name)...)
 }
 
+// startRun starts the call's step without waiting for it.
+func (t *RestateTool) startRun(params *agents.ToolCall) restate.RunAsyncFuture[*agents.ToolCallResponse] {
+	return restate.RunAsync(t.restateCtx, func(runCtx restate.RunContext) (*agents.ToolCallResponse, error) {
+		return t.execute(runCtx, params)
+	}, toolRunOptions(t.wrappedTool, params.Name)...)
+}
+
+// Unwrap implements agents.ToolWrapper.
+func (t *RestateTool) Unwrap() agents.Tool { return t.wrappedTool }
+
 // toolRunOptions are the options of a tool call's step. A sub-agent call's
 // step may be the sub-agent's whole run, and a retry would start that work
 // over, so it is tried once: a failure is the call's result, which the model
