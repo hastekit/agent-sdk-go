@@ -301,17 +301,20 @@ var _ BackgroundRunner = (*backgroundSupervisor)(nil)
 
 // StartTask holds the wait in a goroutine. The tool already carries its
 // execution middleware; the supervisor only owns task lifecycle and delivery.
-func (s *backgroundSupervisor) StartTask(_ context.Context, tool BackgroundTool, ref BackgroundTaskRef) error {
+func (s *backgroundSupervisor) StartTask(ctx context.Context, tool BackgroundTool, ref BackgroundTaskRef) error {
 	if s == nil || s.agent == nil {
 		return nil
 	}
-	s.startTask(tool, ref)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.startTask(context.WithoutCancel(ctx), tool, ref)
 	return nil
 }
 
 // startTask begins waiting on a task, unless it is already being waited on — a
 // tool that answers with the same task id twice gets one wait, not two.
-func (s *backgroundSupervisor) startTask(tool BackgroundTool, ref BackgroundTaskRef) {
+func (s *backgroundSupervisor) startTask(ctx context.Context, tool BackgroundTool, ref BackgroundTaskRef) {
 	agent := s.agent
 	if tool == nil || ref.TaskID == "" {
 		return
@@ -334,10 +337,10 @@ func (s *backgroundSupervisor) startTask(tool BackgroundTool, ref BackgroundTask
 			s.mu.Unlock()
 		}()
 
-		// Not the run's context: the run that started this task is expected to
-		// end long before the task does, and its cancellation says nothing
-		// about whether the work is still worth waiting for.
-		ctx := context.Background()
+		// The run's values (account, tracing) without its cancellation: the run
+		// that started this task is expected to end long before the task does,
+		// and its cancellation says nothing about whether the work is still
+		// worth waiting for. The wait and the run it wakes need those values.
 
 		// Background execution owns its own liveness after the initiating run ends.
 		stopHeartbeat := agent.streamBroker.StartHeartbeat(ctx, ref.TaskStreamID)
