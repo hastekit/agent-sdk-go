@@ -21,8 +21,10 @@ type ConverseRequest struct {
 	AdditionalModelRequestFields map[string]any    `json:"additionalModelRequestFields,omitempty"`
 }
 
+// SystemContent is one system block: text, or a cache point after the text before it.
 type SystemContent struct {
-	Text string `json:"text"`
+	Text       string           `json:"text,omitempty"`
+	CachePoint *CachePointBlock `json:"cachePoint,omitempty"`
 }
 
 type InferenceConfig struct {
@@ -200,7 +202,8 @@ func NativeRequestToConverseRequest(in *responses.Request) *ConverseRequest {
 }
 
 // injectCachePoints adds Bedrock-native cachePoint blocks at the standard
-// breakpoints: the last user message's content, and the end of the tool list.
+// breakpoints: the end of the tool list, the end of the system prompt, and the
+// last user message's content. That is 3 of the 4 breakpoints Anthropic allows.
 // Mirrors the Strands SDK default behavior for Anthropic models on Bedrock —
 // the Converse translator converts these into the model's native caching
 // directives.
@@ -238,6 +241,11 @@ func injectCachePoints(req *ConverseRequest, ttl string) {
 		req.ToolConfig.Tools = append(req.ToolConfig.Tools, Tool{
 			CachePoint: point(),
 		})
+	}
+
+	// The prefix is tools, then system, so this one also covers the tools.
+	if len(req.System) > 0 {
+		req.System = append(req.System, SystemContent{CachePoint: point()})
 	}
 }
 
