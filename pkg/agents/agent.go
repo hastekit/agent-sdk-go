@@ -405,12 +405,16 @@ type AgentInput struct {
 	ThreadID      string          `json:"thread_id"`
 	PreviousRunID string          `json:"previous_run_id"`
 	Message       history.Message `json:"messages"`
-	RunContext    map[string]any  `json:"run_context"`
+
+	// Carries ForwardedProps and State
+	RunContext map[string]any `json:"run_context"`
+
 	// Context is what the turn tells the model about where it was sent from.
 	// The agent renders it as a <context> block on the turn's user message,
 	// except a background result's notice, and the run's tool calls carry it.
 	// Sub-agents and the runs a background result wakes get the same.
 	Context []ContextItem `json:"context,omitempty"`
+
 	// Principal is who the run acts for. See Principal.
 	Principal Principal `json:"principal,omitzero"`
 
@@ -587,6 +591,7 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 
 	return e.ExecuteWithRun(ctx, in, run)
 }
+
 func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history.ConversationRunManager) (*AgentOutput, error) {
 	publish := e.publisher(in.StreamID)
 
@@ -605,9 +610,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: run.GetRunID()}, err
 	}
 
-	// Connect to MCP servers, and list the tools. A server that could not be
-	// listed is reported to the model through the prompt's Dependencies below
-	// rather than ending the run.
+	// Prepare MCP tools
 	connectorStatus, mcpTools, err := e.PrepareMCPTools(ctx, in)
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: run.GetRunID()}, err
