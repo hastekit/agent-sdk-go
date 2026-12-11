@@ -31,9 +31,9 @@ func TestRoutinesTargetANamespacesOwnAgents(t *testing.T) {
 		Name: "daily summary", Agent: testutil.FixtureAgent, Instruction: "summarise yesterday",
 		Schedule: routines.Schedule{Cron: "0 9 * * *", Timezone: "UTC"},
 	}
-	routine, err := service.Create(ctx, testutil.FixtureNamespace, definition)
+	routine, err := service.Create(ctx, testutil.FixtureNamespace, nil, definition)
 	require.NoError(t, err)
-	_, err = service.Create(ctx, "tenant-b", definition)
+	_, err = service.Create(ctx, "tenant-b", nil, definition)
 	require.ErrorIs(t, err, routines.ErrInvalid, "another namespace cannot target the agent")
 
 	names, err := executor.AgentNames(ctx, testutil.FixtureNamespace)

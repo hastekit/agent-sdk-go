@@ -1,9 +1,11 @@
 package agui
 
 import (
-	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 	"net/http"
 	"net/url"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 )
 
 // mountMCPCredentials shares the chat namespace with the connector listing and OAuth routes.
@@ -16,6 +18,8 @@ func (o options) mountMCPCredentials(mux *http.ServeMux) {
 	options := append([]mcpclient.HandlerOption(nil), o.mcpOptions...)
 	options = append(options, mcpclient.WithNamespaceResolver(func(r *http.Request) (string, error) {
 		return requestNamespace(r), nil
+	}), mcpclient.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return requestPrincipal(r), nil
 	}))
 	handler := o.withNamespace(http.StripPrefix("/mcp", mcpclient.NewHandler(o.mcpClient, options...)))
 	mux.Handle("GET /mcp", withTrailingSlash(handler))

@@ -125,6 +125,7 @@ existing schemas remain cached until their TTL expires or they are invalidated.
 ```go
 handler := mcpclient.NewHandler(client, // the agents' whole client
     mcpclient.WithNamespaceResolver(authenticatedNamespace),
+    mcpclient.WithPrincipalResolver(authenticatedPrincipal), // as agent runs name it
     mcpclient.WithOAuth(oauthProvider), // optional; share with the client
 )
 mux.Handle("/mcp/", http.StripPrefix("/mcp", handler))

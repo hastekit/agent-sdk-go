@@ -15,6 +15,7 @@ type HandlerOption func(*handlerOptions)
 
 type handlerOptions struct {
 	namespace func(*http.Request) (string, error)
+	principal func(*http.Request) (agents.Principal, error)
 	oauth     *OAuthCredentialProvider
 }
 
@@ -22,6 +23,14 @@ type handlerOptions struct {
 // Never derive this identity from an untrusted query parameter or request body.
 func WithNamespaceResolver(resolve func(*http.Request) (string, error)) HandlerOption {
 	return func(options *handlerOptions) { options.namespace = resolve }
+}
+
+// WithPrincipalResolver names who a request acts for, as the agent runs that
+// use these connectors name it, so a Store or CredentialProvider sees the same
+// scope when a user connects as when a run connects. An error refuses the
+// request.
+func WithPrincipalResolver(resolve func(*http.Request) (agents.Principal, error)) HandlerOption {
+	return func(options *handlerOptions) { options.principal = resolve }
 }
 
 // WithOAuth enables authorization routes using the same provider as the MCP client.
@@ -76,7 +85,7 @@ func NewHandler(client *Client, options ...HandlerOption) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.list)
 	if settings.oauth != nil {
-		oauth := &oauthHandler{provider: settings.oauth, client: h.client, namespace: h.namespace}
+		oauth := &oauthHandler{provider: settings.oauth, client: h.client, scope: h.scope}
 		mux.HandleFunc("GET /{server}/connect", oauth.connect)
 		mux.HandleFunc("GET /{server}/callback", oauth.callback)
 		mux.HandleFunc("POST /{server}/callback", oauth.complete)
@@ -89,21 +98,36 @@ type configHandler struct {
 	options handlerOptions
 }
 
-func (h *configHandler) namespace(r *http.Request) (string, error) {
+// scope is who the request acts for and its namespace, which must not be empty.
+func (h *configHandler) scope(r *http.Request) (agents.Scope, error) {
 	if h.options.namespace == nil {
-		return "", errors.New("MCP handler requires an authenticated namespace resolver")
+		return agents.Scope{}, errors.New("MCP handler requires an authenticated namespace resolver")
 	}
-	return h.options.namespace(r)
+	namespace, err := h.options.namespace(r)
+	if err != nil {
+		return agents.Scope{}, err
+	}
+	if strings.TrimSpace(namespace) == "" {
+		return agents.Scope{}, errors.New("MCP handler resolved an empty namespace")
+	}
+	scope := agents.Scope{Namespace: namespace}
+	if h.options.principal != nil {
+		if scope.Principal, err = h.options.principal(r); err != nil {
+			return agents.Scope{}, err
+		}
+	}
+	return scope, nil
 }
 
 func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	namespace, err := h.namespace(r)
-	if err != nil || strings.TrimSpace(namespace) == "" {
+	scope, err := h.scope(r)
+	if err != nil {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return
 	}
-	resolved, err := h.client.listServerConfigs(r.Context(), agents.Scope{Namespace: namespace})
+	namespace := scope.Namespace
+	resolved, err := h.client.listServerConfigs(r.Context(), scope)
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)
 		return

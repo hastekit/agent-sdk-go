@@ -87,7 +87,7 @@ func TestRoutineConversationHistoryAcrossAgents(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	service := routines.NewService(store, &routines.AgentExecutor{Registry: reg})
-	routine, err := service.Create(ctx, "tenant", routines.Definition{Name: "Report", Agent: "NewAgent", Instruction: "Summarize", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
+	routine, err := service.Create(ctx, "tenant", nil, routines.Definition{Name: "Report", Agent: "NewAgent", Instruction: "Summarize", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
 	require.NoError(t, err)
 	save := func(ns, run, previous, thread, routineID, agent string) {
 		t.Helper()

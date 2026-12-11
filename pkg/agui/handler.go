@@ -209,6 +209,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 		h := routines.NewHTTPHandler(o.routineService, routines.HTTPConfig{
 			Scheduler:         o.routineScheduler,
 			NamespaceResolver: o.namespaceResolver,
+			PrincipalResolver: o.principalResolver,
 		})
 		mux.Handle("/routines", h)
 		mux.Handle("/routines/", h)

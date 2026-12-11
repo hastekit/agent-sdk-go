@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,4 +60,26 @@ func TestPrincipalResolverErrorRejectsTheRequest(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest("POST", "/custom", strings.NewReader(helloRun)))
 	require.Equal(t, http.StatusForbidden, w.Code)
 	require.False(t, started)
+}
+
+// principalScopeStore records the scope it lists connectors for.
+type principalScopeStore struct{ scopes chan agents.Scope }
+
+func (s principalScopeStore) ListServerConfigs(_ context.Context, scope agents.Scope) ([]mcpclient.ServerConfig, error) {
+	s.scopes <- scope
+	return nil, nil
+}
+
+// The connector routes list for the same principal a chat run acts for.
+func TestConnectorRoutesSeeTheRequestsPrincipal(t *testing.T) {
+	store := principalScopeStore{scopes: make(chan agents.Scope, 1)}
+	h := NewHandler(registry{}, WithMCPClient(mcpclient.NewClient(store)),
+		WithNamespaceResolver(func(*http.Request) (string, error) { return "acme-ada", nil }),
+		WithPrincipalResolver(func(*http.Request) (agents.Principal, error) {
+			return agents.Principal{"tenant": "acme", "user": "ada@acme.io"}, nil
+		}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/mcp/", nil))
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Equal(t, agents.Scope{Principal: agents.Principal{"tenant": "acme", "user": "ada@acme.io"}, Namespace: "acme-ada"}, <-store.scopes)
 }

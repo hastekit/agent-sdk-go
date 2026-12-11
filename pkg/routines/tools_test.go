@@ -166,7 +166,7 @@ func TestIndividualRoutineManagementTools(t *testing.T) {
 	ctx := context.Background()
 	svc := NewService(testStore(t), &fakeExecutor{})
 	factory := Tools(svc)
-	r, err := svc.Create(ctx, "tenant", definition())
+	r, err := svc.Create(ctx, "tenant", nil, definition())
 	if err != nil {
 		t.Fatal(err)
 	}

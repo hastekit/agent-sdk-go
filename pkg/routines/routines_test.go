@@ -65,7 +65,7 @@ func due(t *testing.T, s Store) Routine {
 	at := time.Now().Add(time.Hour)
 	d := definition()
 	d.Schedule = Schedule{At: &at}
-	r, err := NewService(s, &fakeExecutor{}).Create(context.Background(), "tenant", d)
+	r, err := NewService(s, &fakeExecutor{}).Create(context.Background(), "tenant", nil, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestScheduleValidationAndTimezone(t *testing.T) {
 	}
 	d = definition()
 	d.Agent = "missing"
-	if _, err := svc.Create(context.Background(), "tenant", d); !errors.Is(err, ErrInvalid) {
+	if _, err := svc.Create(context.Background(), "tenant", nil, d); !errors.Is(err, ErrInvalid) {
 		t.Fatal("unknown agent accepted")
 	}
 }
@@ -358,7 +358,7 @@ func TestLocalRecoveryAndTimeout(t *testing.T) {
 }
 func TestCronCatchUpAndExhaustedRecovery(t *testing.T) {
 	store := testStore(t)
-	r, err := NewService(store, &fakeExecutor{}).Create(context.Background(), "tenant", definition())
+	r, err := NewService(store, &fakeExecutor{}).Create(context.Background(), "tenant", nil, definition())
 	if err != nil {
 		t.Fatal(err)
 	}

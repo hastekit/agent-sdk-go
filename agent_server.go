@@ -15,10 +15,31 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/workflow"
 )
 
-type HTTPHandler struct{ registry *AgentRegistry }
+type HTTPHandler struct {
+	registry  *AgentRegistry
+	principal func(*http.Request) (agents.Principal, error)
+}
 
-func NewHTTPHandler(registry *AgentRegistry) *HTTPHandler {
-	return &HTTPHandler{registry: registry}
+// HTTPHandlerOption configures NewHTTPHandler.
+type HTTPHandlerOption func(*HTTPHandler)
+
+// WithHTTPPrincipalResolver names who a request's run acts for, from the
+// request's authentication. An error refuses the request.
+func WithHTTPPrincipalResolver(resolve func(*http.Request) (agents.Principal, error)) HTTPHandlerOption {
+	return func(h *HTTPHandler) { h.principal = resolve }
+}
+
+// NewHTTPHandler runs ?agent=name with the AgentInput in the request body. A
+// principal in the body is ignored: without WithHTTPPrincipalResolver, runs
+// act for nobody.
+func NewHTTPHandler(registry *AgentRegistry, options ...HTTPHandlerOption) *HTTPHandler {
+	h := &HTTPHandler{registry: registry}
+	for _, option := range options {
+		if option != nil {
+			option(h)
+		}
+	}
+	return h
 }
 
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -38,6 +59,16 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := utils.DecodeJSON(r.Body, &payload); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
+	}
+	// Who a run acts for comes from the request's authentication, never its body.
+	payload.Principal = nil
+	if h.principal != nil {
+		who, err := h.principal(r)
+		if err != nil {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		payload.Principal = who
 	}
 
 	flusher, ok := w.(http.Flusher)

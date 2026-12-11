@@ -63,9 +63,12 @@ handler := web.Handler(registry,
 )
 ```
 
-Use the same authenticated namespace for agent runs and HTTP requests. For the
-standalone handler, use `NewHandler(client, WithNamespaceResolver(...),
-WithOAuth(provider))` and mount it with `http.StripPrefix`.
+Use the same authenticated namespace and principal for agent runs and HTTP
+requests (`agui.WithPrincipalResolver`), so a store or credential provider sees
+the same scope when the user connects as when a run connects. Tokens are stored
+by namespace. For the standalone handler, use `NewHandler(client,
+WithNamespaceResolver(...), WithPrincipalResolver(...), WithOAuth(provider))`
+and mount it with `http.StripPrefix`.
 
 Visit `/api/agui/mcp/gmail/connect`. The handler resolves Gmail's OAuth config,
 creates expiring browser-bound state and an S256 PKCE challenge, then redirects

@@ -25,7 +25,7 @@ func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
 			return ctx.Err()
 		}
 	}})
-	routine, err := service.Create(ctx, "tenant", definition())
+	routine, err := service.Create(ctx, "tenant", nil, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestManualRunRecoversAfterRestart(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}})
-	routine, err := service.Create(ctx, "tenant", definition())
+	routine, err := service.Create(ctx, "tenant", nil, definition())
 	if err != nil {
 		t.Fatal(err)
 	}

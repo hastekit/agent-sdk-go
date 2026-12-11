@@ -72,7 +72,7 @@ func (t *createRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 		return nil, fmt.Errorf("routine is required")
 	}
 
-	value, err := t.service.Create(ctx, call.Namespace, *args.Routine)
+	value, err := t.service.Create(ctx, call.Namespace, call.Principal, *args.Routine)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (t *updateRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 		return nil, fmt.Errorf("routine is required")
 	}
 
-	value, err := t.service.Update(ctx, call.Namespace, args.ID, *args.Routine)
+	value, err := t.service.Update(ctx, call.Namespace, args.ID, call.Principal, *args.Routine)
 	if err != nil {
 		return nil, err
 	}

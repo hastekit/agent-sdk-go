@@ -28,8 +28,10 @@ type AgentLister interface {
 type AgentExecutor struct {
 	Registry        agents.Registry
 	ContextResolver func(context.Context, Routine) (map[string]any, error)
-	// PrincipalResolver names who a routine's runs act for. Nil leaves them
-	// without a principal.
+	// PrincipalResolver names who a routine's runs act for, given the routine
+	// and the principal who defined it (Routine.Principal). Use it to check that
+	// they still exist and may still act, or to refresh their facts; an error
+	// fails the occurrence. Nil runs it for Routine.Principal as recorded.
 	PrincipalResolver func(context.Context, Routine) (agents.Principal, error)
 }
 
@@ -67,7 +69,7 @@ func (e *AgentExecutor) Execute(ctx context.Context, r Routine, run Run) error {
 			return err
 		}
 	}
-	var who agents.Principal
+	who := r.Principal.Clone()
 	if e.PrincipalResolver != nil {
 		var err error
 		who, err = e.PrincipalResolver(ctx, r)

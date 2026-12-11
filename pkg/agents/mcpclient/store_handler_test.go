@@ -3,6 +3,7 @@ package mcpclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -140,4 +141,40 @@ func TestOAuthHandlerReadsStoreBeforeDiscovery(t *testing.T) {
 	require.Contains(t, response.Header().Get("Location"), "client_id=replacement")
 	require.NoError(t, store.Delete(t.Context(), "alice", "mail"))
 	require.Equal(t, http.StatusNotFound, connect().Code)
+}
+
+// The connector routes read the store for the same scope a run would: the
+// requester's principal and namespace. A principal that cannot be resolved
+// refuses the request.
+func TestHandlerReadsItsStoreForTheRequestersScope(t *testing.T) {
+	provider := authorizationProvider(t)
+	store := &scopeConfigStore{}
+	who := agents.Principal{"tenant": "acme", "user": "alice"}
+	handler := NewHandler(NewClient(store), WithOAuth(provider),
+		WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }),
+		WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+			if r.Header.Get("X-User") == "" {
+				return nil, errors.New("no session")
+			}
+			return who, nil
+		}))
+	serve := func(path, user string) int {
+		req := httptest.NewRequest("GET", path, nil)
+		if user != "" {
+			req.Header.Set("X-User", user)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response.Code
+	}
+
+	require.Equal(t, http.StatusOK, serve("/", "alice"))
+	require.Equal(t, http.StatusNotFound, serve("/mail/connect", "alice"), "the store lists no mail server")
+	want := agents.Scope{Principal: who, Namespace: "alice"}
+	require.Equal(t, []agents.Scope{want, want}, store.scopes)
+
+	store.scopes = nil
+	require.Equal(t, http.StatusForbidden, serve("/", ""))
+	require.Equal(t, http.StatusForbidden, serve("/mail/connect", ""))
+	require.Empty(t, store.scopes, "a refused request reads nothing")
 }

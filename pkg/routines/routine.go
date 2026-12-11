@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/robfig/cron/v3"
 )
 
@@ -68,12 +69,15 @@ type Definition struct {
 // Routine contains configuration only. Execution state belongs to a Scheduler.
 type Routine struct {
 	Definition
-	ID        string    `json:"id"`
-	Namespace string    `json:"namespace"`
-	Version   uint64    `json:"version"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        string `json:"id"`
+	Namespace string `json:"namespace"`
+	// Principal is who last defined what the routine does; its runs act for
+	// them unless AgentExecutor.PrincipalResolver says otherwise.
+	Principal principal.Principal `json:"principal,omitempty"`
+	Version   uint64              `json:"version"`
+	Enabled   bool                `json:"enabled"`
+	CreatedAt time.Time           `json:"created_at"`
+	UpdatedAt time.Time           `json:"updated_at"`
 }
 
 // Store updates must atomically compare Version, durably commit, and increment
@@ -125,13 +129,15 @@ func (s *Service) validate(ctx context.Context, ns string, d Definition, now tim
 	}
 	return next, err
 }
-func (s *Service) Create(ctx context.Context, ns string, d Definition) (Routine, error) {
+
+// Create saves a routine whose runs act for who.
+func (s *Service) Create(ctx context.Context, ns string, who principal.Principal, d Definition) (Routine, error) {
 	now := time.Now().UTC()
 	_, err := s.validate(ctx, ns, d, now)
 	if err != nil {
 		return Routine{}, err
 	}
-	return s.store.Save(ctx, Routine{Definition: d, ID: uuid.NewString(), Namespace: namespace(ns), Enabled: true, CreatedAt: now, UpdatedAt: now}, 0)
+	return s.store.Save(ctx, Routine{Definition: d, ID: uuid.NewString(), Namespace: namespace(ns), Principal: who.Clone(), Enabled: true, CreatedAt: now, UpdatedAt: now}, 0)
 }
 func (s *Service) List(ctx context.Context, ns string) ([]Routine, error) {
 	return s.store.List(ctx, namespace(ns))
@@ -139,7 +145,10 @@ func (s *Service) List(ctx context.Context, ns string) ([]Routine, error) {
 func (s *Service) Get(ctx context.Context, ns, id string) (Routine, error) {
 	return s.store.Get(ctx, namespace(ns), id)
 }
-func (s *Service) Update(ctx context.Context, ns, id string, d Definition) (Routine, error) {
+
+// Update redefines a routine; its runs then act for who, the one who wrote
+// what they do.
+func (s *Service) Update(ctx context.Context, ns, id string, who principal.Principal, d Definition) (Routine, error) {
 	r, err := s.Get(ctx, ns, id)
 	if err != nil {
 		return r, err
@@ -150,6 +159,7 @@ func (s *Service) Update(ctx context.Context, ns, id string, d Definition) (Rout
 		return r, err
 	}
 	r.Definition = d
+	r.Principal = who.Clone()
 	r.UpdatedAt = now
 	return s.store.Save(ctx, r, r.Version)
 }

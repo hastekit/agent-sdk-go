@@ -1,0 +1,64 @@
+package sdk
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
+	"github.com/stretchr/testify/require"
+)
+
+// recordingRuntime hands each run's input to received.
+type recordingRuntime struct {
+	broker   agents.StreamBroker
+	received chan *agents.AgentInput
+}
+
+func (recordingRuntime) RegisterAgent(*agents.AgentOptions) error { return nil }
+
+func (r recordingRuntime) StreamBroker() agents.StreamBroker { return r.broker }
+
+func (r recordingRuntime) Run(_ context.Context, _ *agents.Agent, in *agents.AgentInput) (*agents.AgentOutput, error) {
+	r.received <- in
+	return &agents.AgentOutput{Status: agentstate.RunStatusCompleted}, nil
+}
+
+// The agent server takes who a run acts for from the request's
+// authentication; a principal in the body is never believed.
+func TestHTTPHandlerResolvesThePrincipalAndIgnoresTheBodys(t *testing.T) {
+	runtime := recordingRuntime{broker: streambroker.NewMemoryStreamBroker(), received: make(chan *agents.AgentInput, 1)}
+	registry := NewRegistry()
+	require.NoError(t, registry.Register(agents.NewAgent(&agents.AgentOptions{Name: "helper", Runtime: runtime})))
+	body := `{"namespace":"default","thread_id":"thread","principal":{"tenant":"someone-else"}}`
+	serve := func(h *HTTPHandler, user string) int {
+		req := httptest.NewRequest("POST", "/?agent=helper", strings.NewReader(body))
+		if user != "" {
+			req.Header.Set("X-User", user)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	// Without a resolver the run acts for nobody, whatever the body says.
+	require.Equal(t, http.StatusOK, serve(NewHTTPHandler(registry), ""))
+	require.True(t, (<-runtime.received).Principal.IsZero())
+
+	resolved := NewHTTPHandler(registry, WithHTTPPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		if r.Header.Get("X-User") == "" {
+			return nil, errors.New("no session")
+		}
+		return agents.Principal{"tenant": "acme", "user": r.Header.Get("X-User")}, nil
+	}))
+	require.Equal(t, http.StatusOK, serve(resolved, "ada@acme.io"))
+	require.Equal(t, agents.Principal{"tenant": "acme", "user": "ada@acme.io"}, (<-runtime.received).Principal)
+
+	require.Equal(t, http.StatusForbidden, serve(resolved, ""))
+	require.Empty(t, runtime.received, "a refused request starts nothing")
+}

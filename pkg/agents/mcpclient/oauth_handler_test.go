@@ -189,7 +189,7 @@ func TestOAuthHandlerRejectsExpiredState(t *testing.T) {
 	}))
 	defer tokens.Close()
 	provider, store := oauthTestProvider(t, "https://accounts.example/token")
-	handler := &oauthHandler{provider: provider, client: oauthTestClient("https://accounts.example/token"), namespace: func(*http.Request) (string, error) { return "ada", nil }}
+	handler := &oauthHandler{provider: provider, client: oauthTestClient("https://accounts.example/token"), scope: func(*http.Request) (agents.Scope, error) { return agents.Scope{Namespace: "ada"}, nil }}
 	state, err := provider.states.seal("ada", "gmail", authorizationAttempt{
 		GrantKey: oauthTestKey("gmail", "https://accounts.example/token"), StartedByBrowser: true, Expires: time.Now().Add(-time.Second).Unix(),
 		Client: &OAuthClient{ClientID: "client", TokenURL: tokens.URL},
