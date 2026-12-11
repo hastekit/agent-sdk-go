@@ -9,6 +9,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 func turn(text string) history.Message {
@@ -33,7 +34,7 @@ func TestSlidingWindowZeroKeepCountKeepsTheCurrentRun(t *testing.T) {
 	older, current := turn("older run"), turn("current run")
 	runIDs := map[string]string{older.ID: "run-1", current.ID: "run-2"}
 
-	result, err := sw.Summarize(ctx, runIDs, []history.Message{older, current}, 0, nil)
+	result, err := sw.Summarize(ctx, principal.Principal{}, runIDs, []history.Message{older, current}, 0)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -61,7 +62,7 @@ func TestSlidingWindowKeepsExplicitCount(t *testing.T) {
 	a, b, c := turn("one"), turn("two"), turn("three")
 	runIDs := map[string]string{a.ID: "run-1", b.ID: "run-2", c.ID: "run-3"}
 
-	result, err := sw.Summarize(ctx, runIDs, []history.Message{a, b, c}, 0, nil)
+	result, err := sw.Summarize(ctx, principal.Principal{}, runIDs, []history.Message{a, b, c}, 0)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}

@@ -95,7 +95,7 @@ func (w *AgentWorkflow) proxyAgent(
 	conversationPersistenceProxy := NewRestateConversationPersistence(restateCtx, agentOptions.History.ConversationPersistenceAdapter, agents.HistoryMiddlewaresOf(agentOptions.Middlewares)...)
 	var options []history.ConversationManagerOptions
 	if agentOptions.History.Summarizer != nil {
-		conversationSummarizerProxy := NewRestateConversationSummarizer(restateCtx, agentOptions.History.Summarizer, agentOptions.LLM, agents.ModelCallMiddlewaresOf(agentOptions.Middlewares)...)
+		conversationSummarizerProxy := NewRestateConversationSummarizer(restateCtx, agentOptions.History.Summarizer)
 		options = append(options, history.WithSummarizer(conversationSummarizerProxy))
 	}
 	if agentOptions.History.MessageFilter != nil {

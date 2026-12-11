@@ -824,11 +824,8 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		switch run.RunState.NextStep() {
 
 		case agentstate.StepCallLLM:
-			// A summary made on the way is the run's call too: same identity,
-			// same middleware, marked as a summary.
-			summaryCall := e.modelCall(in, runId, run)
-			summaryCall.Purpose = ModelCallPurposeSummary
-			convMessages, err := run.GetMessages(ctx, e.Name, NewModelCaller(e.llm, e.callerMiddlewares, summaryCall), func(started bool, result *history.SummaryResult, err error) {
+			// A summary made on the way is made for whom the run acts.
+			convMessages, err := run.GetMessages(ctx, e.Name, in.Principal, func(started bool, result *history.SummaryResult, err error) {
 				e.durableStep.Do(func() {
 					if started {
 						publish(&responses.ResponseChunk{OfSummarizationStarted: &responses.ChunkSummarization[constants.ChunkTypeSummarizationStarted]{RunID: runId, AgentName: e.Name}})

@@ -75,7 +75,7 @@ func TestInvokeModelCall_APlainProviderIsCalledAsItIs(t *testing.T) {
 // Only the loop's own calls stream: a call with a purpose is answered in full
 // and publishes nothing.
 func TestInvokeModelCall_OnlyTheLoopsCallsStream(t *testing.T) {
-	for purpose, wantChunks := range map[string]bool{"": true, ModelCallPurposeSummary: false} {
+	for purpose, wantChunks := range map[string]bool{"": true, "one-off": false} {
 		published := 0
 		resp, err := InvokeModelCall(t.Context(), &streamingProvider{}, &ModelCall{Purpose: purpose}, &responses.Request{}, func(*responses.ResponseChunk) { published++ })
 		require.NoError(t, err)

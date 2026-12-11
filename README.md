@@ -1312,11 +1312,6 @@ type credits struct {
 func (c *credits) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallFunc {
     return func(ctx context.Context, call *agents.ModelCall, req *responses.Request) (*responses.Response, error) {
         if balanceFor(call.Principal.Attributes["tenant"]) <= 0 {
-            if call.Purpose != "" {
-                // Not the loop's own call (a summary, say): skip it, and the
-                // run goes on without it.
-                return nil, agents.ErrModelCallSkipped
-            }
             // Answering is kinder than failing: the run ends with a message the
             // user can read rather than an error they cannot.
             return agents.ModelCallText("You're out of credits — top up to continue."), nil
@@ -1364,7 +1359,7 @@ Notes:
 - **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: `agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}`. `ID` names who it is: AG-UI records their turns as sent by it, and traces carry it as `principal.id`. `Attributes` are your own facts about them, which the SDK reads none of; each is traced as `principal.<key>`. It is saved and traced with the run, so keep secrets out of it. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. Name it from your authentication, never from a request body: per request with `agui.WithPrincipalResolver` (which also covers AG-UI's connector and routine routes), `mcpclient.WithPrincipalResolver` for a standalone connector handler, and `sdk.WithHTTPPrincipalResolver` for `NewHTTPHandler`, which ignores a principal in the body; `agents.WithA2APrincipalResolver` for a standalone A2A adapter; `workflow.HTTPConfig.PrincipalResolver` for workflow routes. A workflow called as a tool acts for its caller: its agent and MCP steps carry the caller's principal. A routine acts for whoever last created or redefined it, recorded as `Routine.Principal` (saved with the routine, never shown by the routine routes or tools); `routines.AgentExecutor.PrincipalResolver` sees that record when the routine fires, and can check that they may still act, refresh their facts, or refuse.
 - **What the run was sent with comes along too.** `call.ForwardedProps` is the request's own data (AG-UI's `forwardedProps`), for this run only and never saved. `call.AppState` is the application's state for the thread: seeded by the caller (AG-UI's `state`), written by tools through `ToolCallResponse.AppStateUpdates`, and saved with each run. `call.Context` is the turn's context. None of them is identity and no connection depends on them; use `Principal` for that.
 - **The run's bookkeeping is `RunState`.** `call.RunState` is a copy of it: step, usage, background tasks, activated deferred tools, and `ToolState`, where the SDK's own tools keep what they need for the thread (a sub-agent's thread, a sandbox, a paused workflow, an elicitation) through `ToolCallResponse.ToolStateUpdates`. Nothing a client sends reaches it. A handoff continues the same run, so its `RunState` and `AppState`; a sub-agent runs on its own thread with its own `RunState`, given the caller's `ForwardedProps` and `AppState` to start from.
-- **Every model call a run makes goes through `WrapModelCall`.** The loop's calls have an empty `call.Purpose`. A summary of older history is the run's call as well, marked `agents.ModelCallPurposeSummary`: the summarizer owns no provider, and makes its call through the run. Calls with a purpose never stream to the client. To make a one-off call outside any run through the same middleware, use `agent.CallModel(ctx, &agents.ModelCall{Principal: who, Purpose: "..."}, request)`.
+- **The loop's model calls go through `WrapModelCall`.** They have an empty `call.Purpose`. A summary is not one of them: the summarizer calls its own LLM, bound to the run's principal, so a gateway middleware on that client sees it. Calls with a purpose never stream to the client. To make a one-off call outside any run through the same middleware, use `agent.CallModel(ctx, &agents.ModelCall{Principal: who, Purpose: "..."}, request)`.
 - **The tool arrives as plain data.** `tool` is the same `*agents.BaseTool` its `GetToolDescriptor` returns — name, schema, annotations, meta — because the real tool may be a proxy for one running in another process. It is always non-nil.
 - **Middlewares nest in registration order, the first outermost.** The first registered sees a request first and a result last. A middleware that answers without calling `next` skips every middleware inside it.
 - **Wraps run inside the step that makes the call, never as steps of their own.** Under Temporal and Restate that is the tool activity or run step and the LLM activity or run step; locally it is the loop. What a wrap hands `next` is what the tool or provider sees, and what it returns is what the loop keeps — so `WrapToolCall` can rewrite a result before it is journaled, which is how the attachment middleware keeps file bytes out of every journal and transcript. Because a wrap is not journaled, it may run again if its step retries: keep it idempotent, and never write to the request or result you were handed.
@@ -1463,11 +1458,21 @@ Embed `agents.NoopMiddleware` for the operations you do not override. The root
 package exposes `AgentMiddleware`; its existing `Middleware` alias continues
 referring to gateway middleware.
 
-Migration: `history.HistorySummarizer.Summarize` takes a `history.ModelCaller`
-as its last argument, and `LLMHistorySummarizerOptions.LLM` is gone: the LLM
-summarizer calls the agent's model through the run. Set
-`LLMHistorySummarizerOptions.ModelName` (`"Provider/model"`) to summarize with
-a different one. `ConversationRunManager.GetMessages` takes the caller too.
+A budget that covers every model call, summaries and calls outside any agent
+included, belongs on the LLM client instead, as a gateway middleware: it reads
+who the call is for from `llm.Request.Principal`, and declines with
+`&llm.DeclinedError{Reply: "..."}`. The gateway never retries or falls back on
+it; the agent answers a declined turn with `Reply` in the model's place, and a
+summarizer skips a declined summary, leaving history as it is.
+
+Migration: summarizers call their own LLM again, for the run's principal.
+`history.HistorySummarizer.Summarize(ctx, who, msgIdToRunId, messages,
+contextTokens)` and `ConversationRunManager.GetMessages(ctx, agentName, who,
+observer)` take the principal; `history.ModelCaller`, `agents.NewModelCaller`,
+`agents.ModelCallPurposeSummary` and `agents.ErrModelCallSkipped` are gone.
+`LLMHistorySummarizerOptions.LLM` is back; `ModelName` routes the summary to
+another model through it. The Temporal and Restate summarizer wrappers take the
+summarizer alone.
 
 Migration: nothing about who a model call is for travels on a
 `context.Context` any more.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
@@ -118,7 +119,7 @@ func TestSlidingWindowUsesContiguousGrouping(t *testing.T) {
 	a1, b1, a3 := msg("a1"), msg("b1"), msg("a3")
 	runOf := map[string]string{"a1": "A", "b1": "B", "a3": "A"}
 
-	result, err := sw.Summarize(t.Context(), runOf, []messages.Message{a1, b1, a3}, 0, nil)
+	result, err := sw.Summarize(t.Context(), principal.Principal{}, runOf, []messages.Message{a1, b1, a3}, 0)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -143,18 +144,6 @@ type fakeProvider struct {
 
 func (f *fakeProvider) NewResponses(ctx context.Context, in *responses.Request) (*responses.Response, error) {
 	return f.resp, nil
-}
-
-// llmCaller makes the summary's call straight to a fake provider, as the
-// run's caller would after its middleware.
-type llmCaller struct {
-	llm interface {
-		NewResponses(context.Context, *responses.Request) (*responses.Response, error)
-	}
-}
-
-func (c llmCaller) CallModel(ctx context.Context, _ string, in *responses.Request) (*responses.Response, error) {
-	return c.llm.NewResponses(ctx, in)
 }
 
 type fakePrompt string
@@ -185,6 +174,7 @@ func TestSummaryBundleCarriesID(t *testing.T) {
 		Usage: llmUsage,
 	}}
 	s := NewLLMHistorySummarizer(&LLMHistorySummarizerOptions{
+		LLM:             llm,
 		Instruction:     fakePrompt("summarize this"),
 		TokenThreshold:  1000,
 		KeepRecentCount: 2,
@@ -193,7 +183,7 @@ func TestSummaryBundleCarriesID(t *testing.T) {
 	msgs := []messages.Message{msg("a"), msg("b"), msg("c"), msg("d")}
 	runOf := map[string]string{"a": "A", "b": "B", "c": "C", "d": "D"}
 
-	result, err := s.Summarize(t.Context(), runOf, msgs, 50000, llmCaller{llm})
+	result, err := s.Summarize(t.Context(), principal.Principal{}, runOf, msgs, 50000)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}

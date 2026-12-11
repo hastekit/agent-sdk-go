@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // texts flattens an outgoing provider list to its plain text, for asserting on
@@ -186,7 +187,7 @@ func TestWithoutSteeringNotices(t *testing.T) {
 
 func mustGetMessages(t *testing.T, run *ConversationRunManager) []responses.InputMessageUnion {
 	t.Helper()
-	out, err := run.GetMessages(context.Background(), "agent", nil, nil)
+	out, err := run.GetMessages(context.Background(), "agent", principal.Principal{}, nil)
 	if err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}

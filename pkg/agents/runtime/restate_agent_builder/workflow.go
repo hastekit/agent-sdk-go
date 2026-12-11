@@ -109,7 +109,7 @@ func (b *AgentBuilder) buildAgent(ctx restate.WorkflowContext, input *Input, str
 
 	var historyOptions []history.ConversationManagerOptions
 	if real.History.Summarizer != nil {
-		historyOptions = append(historyOptions, history.WithSummarizer(restate_runtime.NewRestateConversationSummarizer(ctx, real.History.Summarizer, real.LLM, agents.ModelCallMiddlewaresOf(middlewares)...)))
+		historyOptions = append(historyOptions, history.WithSummarizer(restate_runtime.NewRestateConversationSummarizer(ctx, real.History.Summarizer)))
 	}
 	if real.History.MessageFilter != nil {
 		historyOptions = append(historyOptions, history.WithMessageFilter(restate_runtime.NewRestateMessageFilter(ctx, real.History.MessageFilter)))

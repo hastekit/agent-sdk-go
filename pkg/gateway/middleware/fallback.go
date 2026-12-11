@@ -128,6 +128,9 @@ func DefaultFallbackable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	if _, declined := llm.AsDeclined(err); declined {
+		return false
+	}
 	switch llm.StatusCodeOf(err) {
 	case 400, 422:
 		return false

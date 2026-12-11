@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
@@ -52,8 +53,9 @@ type ModelCall struct {
 	Principal Principal `json:"principal,omitzero"`
 
 	// Purpose is empty for the agent loop's calls, and names what any other
-	// call is for, such as ModelCallPurposeSummary. Only the loop's calls
-	// stream to the client.
+	// call is for (see Agent.CallModel). Only the loop's calls stream to the
+	// client, and only they are answered in the model's place when the
+	// gateway declines them.
 	Purpose string `json:"purpose,omitempty"`
 
 	// Model is the model the request is addressed to.
@@ -119,6 +121,11 @@ func ExecuteModelCallWithMiddleware(ctx context.Context, middlewares []ModelCall
 	ctx = context.WithValue(ctx, modelPublicationKey{}, &atomic.Bool{})
 	inner := func(ctx context.Context, call *ModelCall, request *responses.Request) (*responses.Response, error) {
 		response, err := invoke(ctx, call, request)
+		// A request the gateway declined is answered in the model's place on
+		// the loop's calls; other calls get the error.
+		if declined, ok := llm.AsDeclined(err); ok && call.Purpose == "" {
+			return ModelCallText(declined.Reply), nil
+		}
 		if err != nil {
 			if IsModelStreamTransformError(err) {
 				return nil, err

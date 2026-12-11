@@ -7,7 +7,6 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
-	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"go.opentelemetry.io/otel/trace"
 	"go.temporal.io/sdk/contrib/opentelemetry"
 	"go.temporal.io/sdk/workflow"
@@ -50,7 +49,7 @@ func (a *TemporalAgentV2) GetActivities() map[string]interface{} {
 	activities[a.options.Name+"_WaitToolResultActivity"] = temporalStreamBroker.WaitToolResult
 
 	if a.options.History.Summarizer != nil {
-		temporalSummarizer := NewTemporalConversationSummarizer(a.options.History.Summarizer, func(string) (llm.Provider, error) { return a.options.LLM, nil }, agents.ModelCallMiddlewaresOf(a.options.Middlewares)...)
+		temporalSummarizer := NewTemporalConversationSummarizer(a.options.History.Summarizer)
 		activities[a.options.Name+"_SummarizerActivity"] = temporalSummarizer.Summarize
 	}
 
@@ -147,7 +146,7 @@ func (a *TemporalAgentV2) proxyAgent(ctx workflow.Context, built map[string]*age
 	conversationPersistenceProxy := NewTemporalConversationPersistenceProxy(ctx, a.options.Name)
 	var options []history.ConversationManagerOptions
 	if a.options.History.Summarizer != nil {
-		conversationSummarizerProxy := NewTemporalConversationSummarizerProxy(ctx, a.options.Name, a.options.History.Summarizer, "")
+		conversationSummarizerProxy := NewTemporalConversationSummarizerProxy(ctx, a.options.Name, a.options.History.Summarizer)
 		options = append(options, history.WithSummarizer(conversationSummarizerProxy))
 	}
 	if a.options.History.MessageFilter != nil {

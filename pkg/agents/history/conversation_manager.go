@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"go.opentelemetry.io/otel"
 )
 
@@ -417,11 +418,13 @@ func (cm *ConversationRunManager) AddMessagesToQueue(ctx context.Context, msgs [
 	}
 }
 
-func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName string, llm ModelCaller, observer SummarizationObserver) ([]responses.InputMessageUnion, error) {
+// GetMessages is the conversation to send agentName's model, summarized first
+// when the summarizer says so, for who the run acts for.
+func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName string, who principal.Principal, observer SummarizationObserver) ([]responses.InputMessageUnion, error) {
 	cm.RunState.LastAgentName = agentName
 
 	if cm.summarizer != nil {
-		if err := cm.summarize(ctx, llm, observer); err != nil {
+		if err := cm.summarize(ctx, who, observer); err != nil {
 			return nil, err
 		}
 	}
@@ -474,7 +477,7 @@ func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName str
 // it here would leave a hole in the thread's history. Both shipped summarizers
 // keep the most recent run whole and every in-flight message belongs to it, so
 // the partition below defends an invariant rather than changing behaviour.
-func (cm *ConversationRunManager) summarize(ctx context.Context, llm ModelCaller, observer SummarizationObserver) (err error) {
+func (cm *ConversationRunManager) summarize(ctx context.Context, who principal.Principal, observer SummarizationObserver) (err error) {
 	candidates := make([]Message, 0, len(cm.oldMessages)+len(cm.newMessages))
 	candidates = append(candidates, cm.oldMessages...)
 	candidates = append(candidates, cm.newMessages...)
@@ -492,7 +495,7 @@ func (cm *ConversationRunManager) summarize(ctx context.Context, llm ModelCaller
 		}
 	}()
 
-	result, err = cm.summarizer.Summarize(ctx, cm.msgIdToRunId, candidates, cm.contextTokens(), llm)
+	result, err = cm.summarizer.Summarize(ctx, who, cm.msgIdToRunId, candidates, cm.contextTokens())
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	agenttools "github.com/hastekit/agent-sdk-go/pkg/agents/tools"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -116,44 +117,26 @@ func TestPrincipal_BackgroundTaskAndItsWakeActForTheSame(t *testing.T) {
 	require.NotEqual(t, calls[0].RunID, calls[2].RunID)
 }
 
-// A summary is the run's own model call: through the agent's model and its
-// middleware, for the run's principal, marked as a summary.
-func TestSummary_IsTheRunsOwnModelCall(t *testing.T) {
-	recorded := &modelCalls{}
-	agentLLM := &scriptedLLM{script: []*responses.Response{textResponse("notes so far"), textResponse("done")}}
+// A summary is made for whom the run acts: the loop hands the summarizer the
+// run's principal, and the summarizer's own LLM makes the call.
+func TestSummary_IsMadeForTheRunsPrincipal(t *testing.T) {
+	agentLLM := &scriptedLLM{script: []*responses.Response{textResponse("done")}}
 	manager := history.NewConversationManager(history.NewInMemoryConversationPersistence())
-	summarized := false
-	manager.Summarizer = eventSummarizer{enabled: true, runWith: func(ctx context.Context, messages []history.Message, llm history.ModelCaller) (*history.SummaryResult, error) {
-		if summarized {
-			return nil, nil
-		}
-		summarized = true
-		require.NotNil(t, llm, "the loop hands the summarizer its model caller")
-		_, err := llm.CallModel(ctx, "", &responses.Request{})
-		require.NoError(t, err)
-		return &history.SummaryResult{MessagesToKeep: messages}, nil
+	var summarizedFor []agents.Principal
+	manager.Summarizer = eventSummarizer{enabled: true, runWith: func(_ context.Context, who principal.Principal, messages []history.Message) (*history.SummaryResult, error) {
+		summarizedFor = append(summarizedFor, who)
+		return nil, nil
 	}}
 	agent := agents.NewAgent(&agents.AgentOptions{
 		Name: "main", History: manager, StreamBroker: streambroker.NewMemoryStreamBroker(),
-		Middlewares: []agents.Middleware{recorded},
 	}).WithLLM(agentLLM)
 
 	_, err := agent.ExecuteLocal(t.Context(), &agents.AgentInput{
 		Namespace: "test", ThreadID: "thread-summary", StreamID: "stream", Message: userMessage("hello"), Principal: ada,
 	})
 	require.NoError(t, err)
-
-	require.Equal(t, 2, agentLLM.callCount(), "the summary went to the agent's model")
-	calls := recorded.calls()
-	require.Len(t, calls, 2)
-	require.Equal(t, agents.ModelCallPurposeSummary, calls[0].Purpose)
-	require.Empty(t, calls[1].Purpose)
-	for _, call := range calls {
-		require.Equal(t, ada, call.Principal)
-		require.Equal(t, "main", call.AgentName)
-		require.Equal(t, "thread-summary", call.ThreadID)
-		require.Equal(t, calls[0].RunID, call.RunID)
-	}
+	require.Equal(t, []agents.Principal{ada}, summarizedFor)
+	require.Equal(t, 1, agentLLM.callCount(), "the summary did not go to the agent's model")
 }
 
 // CallModel makes a call outside any run through the agent's middleware.

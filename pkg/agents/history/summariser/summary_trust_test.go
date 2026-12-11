@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,13 +41,13 @@ func toolRun(id, output string) messages.Message {
 func summarizeWith(t *testing.T, provider *capturingProvider, msgs []messages.Message) *responses.InputMessage {
 	t.Helper()
 	s := NewLLMHistorySummarizer(&LLMHistorySummarizerOptions{
-		Instruction: fakePrompt("summarize"), TokenThreshold: 10, KeepRecentCount: 1,
+		LLM: provider, Instruction: fakePrompt("summarize"), TokenThreshold: 10, KeepRecentCount: 1,
 	})
 	runOf := map[string]string{}
 	for _, m := range msgs {
 		runOf[m.ID] = m.ID
 	}
-	result, err := s.Summarize(t.Context(), runOf, msgs, 1000, llmCaller{provider})
+	result, err := s.Summarize(t.Context(), principal.Principal{}, runOf, msgs, 1000)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.NotNil(t, result.Summary)
@@ -116,9 +117,9 @@ func TestReplayedSummaryKeepsAngleBrackets(t *testing.T) {
 func TestSummaryIsRecognisable(t *testing.T) {
 	provider := &capturingProvider{summary: "s"}
 	s := NewLLMHistorySummarizer(&LLMHistorySummarizerOptions{
-		Instruction: fakePrompt("summarize"), TokenThreshold: 10, KeepRecentCount: 1,
+		LLM: provider, Instruction: fakePrompt("summarize"), TokenThreshold: 10, KeepRecentCount: 1,
 	})
-	result, err := s.Summarize(t.Context(), map[string]string{"a": "a", "b": "b"}, []messages.Message{msg("a"), msg("b")}, 1000, llmCaller{provider})
+	result, err := s.Summarize(t.Context(), principal.Principal{}, map[string]string{"a": "a", "b": "b"}, []messages.Message{msg("a"), msg("b")}, 1000)
 	require.NoError(t, err)
 	require.True(t, history.IsSummaryMessage(*result.Summary))
 	require.False(t, history.IsSummaryMessage(msg("a")))

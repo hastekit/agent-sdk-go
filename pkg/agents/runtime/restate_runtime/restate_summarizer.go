@@ -3,41 +3,26 @@ package restate_runtime
 import (
 	"context"
 
-	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
-	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	restate "github.com/restatedev/sdk-go"
 )
 
 type RestateConversationSummarizer struct {
 	restateCtx        restate.WorkflowContext
 	wrappedSummarizer history.HistorySummarizer
-	llm               llm.Provider
-	middlewares       []agents.ModelCallMiddleware
 }
 
-// NewRestateConversationSummarizer runs the summarizer as one durable step.
-// Its model call is the run's: to llm, through middlewares, inside the step.
-func NewRestateConversationSummarizer(restateCtx restate.WorkflowContext, wrappedSummarizer history.HistorySummarizer, llm llm.Provider, middlewares ...agents.ModelCallMiddleware) *RestateConversationSummarizer {
-	return &RestateConversationSummarizer{
-		restateCtx:        restateCtx,
-		wrappedSummarizer: wrappedSummarizer,
-		llm:               llm,
-		middlewares:       middlewares,
-	}
+// NewRestateConversationSummarizer runs the summarizer as one durable step,
+// which makes its model call with the summarizer's own LLM.
+func NewRestateConversationSummarizer(restateCtx restate.WorkflowContext, wrappedSummarizer history.HistorySummarizer) *RestateConversationSummarizer {
+	return &RestateConversationSummarizer{restateCtx: restateCtx, wrappedSummarizer: wrappedSummarizer}
 }
 
-func (t *RestateConversationSummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int, llm history.ModelCaller) (*history.SummaryResult, error) {
-	// The loop's caller goes through the LLM proxy, a step of its own, which
-	// cannot run inside this one: make the same call directly here.
-	call := agents.ModelCallOf(llm)
+func (t *RestateConversationSummarizer) Summarize(ctx context.Context, who principal.Principal, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int) (*history.SummaryResult, error) {
 	return restate.Run(t.restateCtx, func(ctx restate.RunContext) (*history.SummaryResult, error) {
-		var caller history.ModelCaller
-		if t.llm != nil {
-			caller = agents.NewModelCaller(agents.WrapLLM(t.llm), t.middlewares, call)
-		}
-		return t.wrappedSummarizer.Summarize(ctx, msgIdToRunId, msgs, contextTokens, caller)
+		return t.wrappedSummarizer.Summarize(ctx, who, msgIdToRunId, msgs, contextTokens)
 	})
 }
 

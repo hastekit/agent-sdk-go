@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 type SlidingWindowHistorySummarizer struct {
@@ -34,7 +35,7 @@ func NewSlidingWindowHistorySummarizer(opts *SlidingWindowHistorySummarizerOptio
 // Summarize implements the HistorySummarizer interface.
 // For sliding window, we simply keep the most recent N runs and discard the rest.
 // We don't create a summary message, we just return which messages to keep.
-func (s *SlidingWindowHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int, _ history.ModelCaller) (*history.SummaryResult, error) {
+func (s *SlidingWindowHistorySummarizer) Summarize(ctx context.Context, _ principal.Principal, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int) (*history.SummaryResult, error) {
 	runs := groupIntoRuns(msgIdToRunId, msgs)
 
 	// If we have fewer or equal runs than keepCount, keep everything
