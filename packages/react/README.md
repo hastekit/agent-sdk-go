@@ -162,6 +162,7 @@ are accessed during rendering; network work starts in effects or user actions.
 | `connection`                                    | `idle`, `connecting`, `streaming`, or `reconnecting`                |
 | `isRunning`, `isStopping`                       | Observed execution and pending stop request                         |
 | `run`                                           | Outstanding run: AG-UI 1.0 interrupts and pending client tool calls |
+| `backgroundTasks`                               | Tasks still in flight (e.g. async sub-agents), across runs/reloads  |
 | `isCompacting`                                  | SDK summarization lifecycle                                         |
 | `state`                                         | Agent state from snapshots and JSON patches                         |
 | `activeThreadIds`                               | Running conversations observed through the run feed                 |

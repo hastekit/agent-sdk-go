@@ -491,3 +491,45 @@ for (const fullHistory of [false, true]) {
     });
   }
 }
+
+// A reloaded page lists the tasks history says are outstanding; switching
+// conversations clears them.
+test("background tasks are restored with history and cleared on switch", async () => {
+  const controller = new ChatController({
+    agent: "a",
+    transport: transport({
+      loadMessages: async (_agent, thread) => ({
+        ...page(),
+        run:
+          thread === "busy"
+            ? {
+                awaitingApproval: false,
+                backgroundTasks: [
+                  {
+                    taskId: "t1",
+                    callId: "c1",
+                    toolName: "spawn_self",
+                    startedAt: "2026-12-11T00:00:00Z",
+                  },
+                  { callId: "no-task-id" },
+                ],
+              }
+            : null,
+      }),
+    }),
+  });
+  await controller.selectThread("busy");
+  assert.deepEqual(controller.getSnapshot().backgroundTasks, [
+    {
+      taskId: "t1",
+      toolCallId: "c1",
+      toolName: "spawn_self",
+      streamId: undefined,
+      startedAt: "2026-12-11T00:00:00Z",
+    },
+  ]);
+  await controller.selectThread("idle");
+  assert.deepEqual(controller.getSnapshot().backgroundTasks, []);
+  controller.newThread();
+  assert.deepEqual(controller.getSnapshot().backgroundTasks, []);
+});

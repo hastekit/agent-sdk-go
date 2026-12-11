@@ -122,6 +122,17 @@ export interface RunState {
   backgroundTasks?: Record<string, unknown>[];
 }
 
+// A task a tool started and kept working on after answering its call, such as
+// an async sub-agent. Listed until its result reaches the conversation.
+export interface BackgroundTask {
+  taskId: string;
+  toolCallId?: string;
+  toolName?: string;
+  // The task's own stream, for following its progress.
+  streamId?: string;
+  startedAt?: string;
+}
+
 // Represent one server history page and its opaque continuation cursor.
 export interface MessagePage {
   messages: Message[];
@@ -267,6 +278,9 @@ export interface ChatSnapshot {
   isStopping: boolean;
   isCompacting: boolean;
   run: RunState | null;
+  // Tasks the conversation is still waiting on: restored with history and
+  // kept current by the stream across runs.
+  backgroundTasks: BackgroundTask[];
   state: Record<string, unknown>;
   activeThreadIds: string[];
   error: Error | null;
