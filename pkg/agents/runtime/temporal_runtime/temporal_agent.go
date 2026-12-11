@@ -49,7 +49,7 @@ func (a *TemporalAgentV2) GetActivities() map[string]interface{} {
 	activities[a.options.Name+"_WaitToolResultActivity"] = temporalStreamBroker.WaitToolResult
 
 	if a.options.History.Summarizer != nil {
-		temporalSummarizer := NewTemporalConversationSummarizer(a.options.History.Summarizer)
+		temporalSummarizer := NewTemporalConversationSummarizer(a.options.History.Summarizer, agents.ModelCallMiddlewaresOf(a.options.Middlewares)...)
 		activities[a.options.Name+"_SummarizerActivity"] = temporalSummarizer.Summarize
 	}
 

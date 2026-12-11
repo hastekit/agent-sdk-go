@@ -797,7 +797,9 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		switch run.RunState.NextStep() {
 
 		case agentstate.StepCallLLM:
-			convMessages, err := run.GetMessages(ctx, e.Name, func(started bool, result *history.SummaryResult, err error) {
+			// A summary made on the way runs through the model middleware too.
+			summaryCtx := WithAuxiliaryModelCalls(ctx, e.modelCallMiddlewares, e.modelCall(in, runId, run))
+			convMessages, err := run.GetMessages(summaryCtx, e.Name, func(started bool, result *history.SummaryResult, err error) {
 				e.durableStep.Do(func() {
 					if started {
 						publish(&responses.ResponseChunk{OfSummarizationStarted: &responses.ChunkSummarization[constants.ChunkTypeSummarizationStarted]{RunID: runId, AgentName: e.Name}})
@@ -846,21 +848,9 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			// A wrap sees the call and the request. One that answers for the
 			// model (an exhausted budget, say) returns the reply without
 			// calling next, and the provider is never contacted.
-			resp, err := ExecuteModelCallWithMiddleware(ctx, e.modelCallMiddlewares, &ModelCall{
-				AgentName:     e.Name,
-				Namespace:     in.Namespace,
-				ThreadID:      in.ThreadID,
-				SessionID:     in.SessionID,
-				StreamID:      in.StreamID,
-				RunID:         runId,
-				RunContext:    in.RunContext,
-				Model:         request.Model,
-				LoopIteration: run.RunState.LoopIteration,
-				ContextTokens: run.ContextTokens(),
-				Usage:         run.RunState.Usage,
-				// A snapshot: a wrap reads the run's state and never writes it.
-				State: maps.Clone(run.State),
-			}, request, func(callCtx context.Context, call *ModelCall, prepared *responses.Request) (*responses.Response, error) {
+			call := e.modelCall(in, runId, run)
+			call.Model = request.Model
+			resp, err := ExecuteModelCallWithMiddleware(ctx, e.modelCallMiddlewares, call, request, func(callCtx context.Context, call *ModelCall, prepared *responses.Request) (*responses.Response, error) {
 				return e.llm.NewStreamingResponses(callCtx, call, prepared, publish)
 			})
 			if errors.Is(err, ErrModelCallStopped) {
@@ -1262,6 +1252,25 @@ func budgetReminder(remaining int) *responses.InputMessageUnion {
 				{OfInputText: &responses.InputTextContent{Text: text}},
 			},
 		},
+	}
+}
+
+// modelCall describes a call made for the run at this point of its loop. The
+// caller fills in Model.
+func (e *Agent) modelCall(in *AgentInput, runID string, run *history.ConversationRunManager) *ModelCall {
+	return &ModelCall{
+		AgentName:     e.Name,
+		Namespace:     in.Namespace,
+		ThreadID:      in.ThreadID,
+		SessionID:     in.SessionID,
+		StreamID:      in.StreamID,
+		RunID:         runID,
+		RunContext:    in.RunContext,
+		LoopIteration: run.RunState.LoopIteration,
+		ContextTokens: run.ContextTokens(),
+		Usage:         run.RunState.Usage,
+		// A snapshot: a wrap reads the run's state and never writes it.
+		State: maps.Clone(run.State),
 	}
 }
 

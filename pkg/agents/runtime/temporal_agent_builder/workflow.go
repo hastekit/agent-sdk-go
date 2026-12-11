@@ -115,7 +115,7 @@ func (a *AgentBuilder) Register(r Registry) {
 	r.RegisterActivityWithOptions(delivery.DeliverTask, activity.RegisterOptions{Name: deliverTaskActivity})
 
 	if manager.Summarizer != nil {
-		r.RegisterActivityWithOptions(temporal_runtime.NewTemporalConversationSummarizer(manager.Summarizer).Summarize, activity.RegisterOptions{Name: p + "_SummarizerActivity"})
+		r.RegisterActivityWithOptions(temporal_runtime.NewTemporalConversationSummarizer(manager.Summarizer, agents.ModelCallMiddlewaresOf(middlewares)...).Summarize, activity.RegisterOptions{Name: p + "_SummarizerActivity"})
 	}
 	if manager.MessageFilter != nil {
 		r.RegisterActivityWithOptions(temporal_runtime.NewTemporalMessageFilter(manager.MessageFilter).Filter, activity.RegisterOptions{Name: p + "_MessageFilterActivity"})

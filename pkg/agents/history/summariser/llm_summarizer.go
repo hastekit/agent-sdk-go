@@ -2,6 +2,7 @@ package summariser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -182,14 +183,18 @@ func (s *LLMHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[s
 		},
 	}}
 
-	// Invoke LLM for summarization
-	resp, err := s.llm.NewResponses(ctx, &responses.Request{
+	// Through the run's model middleware, which may decline the summary.
+	resp, err := agents.ExecuteAuxiliaryModelCall(ctx, agents.ModelCallPurposeSummary, &responses.Request{
 		Instructions: utils.Ptr(instruction),
 		Input: responses.InputUnion{
 			OfInputMessageList: responses.InputMessageList{userMsg},
 		},
 		Parameters: s.parameters,
-	})
+	}, s.llm.NewResponses)
+	if errors.Is(err, agents.ErrModelCallSkipped) {
+		slog.InfoContext(ctx, "summary declined by model middleware; history left as is")
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

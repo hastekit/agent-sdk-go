@@ -54,6 +54,10 @@ type ModelCall struct {
 	// Target explicitly overrides routing for this attempt (Provider/model).
 	Target string `json:"target,omitempty"`
 
+	// Purpose is empty for the agent loop's calls, and names what any other
+	// call made for the run is for, such as ModelCallPurposeSummary.
+	Purpose string `json:"purpose,omitempty"`
+
 	// LoopIteration is the run's loop counter as MaxLoops counts it: zero
 	// for the first call of the run, one more after each round of tools.
 	LoopIteration int `json:"loop_iteration"`
