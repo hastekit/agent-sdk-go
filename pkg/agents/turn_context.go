@@ -62,20 +62,13 @@ func TemplateData(runContext map[string]any, items []ContextItem) map[string]any
 	return data
 }
 
-// turnContext is the context the run's tool calls carry: its own turn's, or
-// the one it inherited from the turn that started it.
-func (in *AgentInput) turnContext() []ContextItem {
-	if len(in.Context) > 0 {
-		return in.Context
-	}
-	return in.InheritedContext
-}
-
 // withContextBlock is message with the turn's context appended to its last
-// user message. The message handed in is left as it was.
+// user message. A background result's notice is left without it: it continues
+// a turn whose model already read the context. The message handed in is left
+// as it was.
 func withContextBlock(message history.Message, items []ContextItem) history.Message {
 	block := ContextBlock(items)
-	if block == "" {
+	if block == "" || message.BackgroundTaskID != "" {
 		return message
 	}
 	text := responses.InputContentUnion{OfInputText: &responses.InputTextContent{Text: block}}

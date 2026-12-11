@@ -393,13 +393,12 @@ func (s *backgroundSupervisor) deliver(ctx context.Context, agent *Agent, ref Ba
 		ConversationID: ref.ConversationID,
 		StreamID:       ref.ThreadStreamID,
 		RunContext:     ref.RunContext,
-		// The model read this context when the task was started.
-		InheritedContext: ref.Context,
-		Principal:        ref.Principal,
-		Skills:           ref.Skills,
-		MCP:              ref.MCP,
-		ClientTools:      ref.ClientTools,
-		Message:          msg,
+		Context:        ref.Context,
+		Principal:      ref.Principal,
+		Skills:         ref.Skills,
+		MCP:            ref.MCP,
+		ClientTools:    ref.ClientTools,
+		Message:        msg,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to start a run for a background task result",
@@ -508,7 +507,7 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 		ThreadStreamID: in.StreamID,
 		RunID:          runID,
 		RunContext:     in.RunContext,
-		Context:        in.turnContext(),
+		Context:        in.Context,
 		Principal:      in.Principal,
 		ClientTools:    slices.Clone(in.ClientTools),
 		MCP:            in.MCP.Clone(),

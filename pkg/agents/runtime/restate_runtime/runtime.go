@@ -29,9 +29,8 @@ type WorkflowInput struct {
 	PreviousRunID  string
 	Message        history.Message
 	RunContext     map[string]any
-	// Context and InheritedContext are the run\'s turn context; see agents.AgentInput.
-	Context          []agents.ContextItem
-	InheritedContext []agents.ContextItem
+	// Context is the run's turn context; see agents.AgentInput.
+	Context []agents.ContextItem
 	// Principal is who the run acts for.
 	Principal agents.Principal `json:"principal,omitzero"`
 
@@ -71,25 +70,24 @@ func (r *RestateRuntime) Run(ctx context.Context, agent *agents.Agent, in *agent
 	streamID := in.StreamID
 
 	input := &WorkflowInput{
-		AgentName:        agent.Name,
-		RunID:            in.RunID,
-		Namespace:        in.Namespace,
-		GroupID:          in.GroupID,
-		ParentThreadID:   in.ParentThreadID,
-		Hidden:           in.Hidden,
-		ThreadID:         in.ThreadID,
-		ConversationID:   in.ConversationID,
-		PreviousRunID:    in.PreviousRunID,
-		Message:          in.Message,
-		RunContext:       in.RunContext,
-		Context:          in.Context,
-		InheritedContext: in.InheritedContext,
-		Principal:        in.Principal,
-		Skills:           in.Skills,
-		MCP:              in.MCP,
-		ClientTools:      in.ClientTools,
-		StreamID:         streamID,
-		TraceContext:     InjectTraceContext(ctx),
+		AgentName:      agent.Name,
+		RunID:          in.RunID,
+		Namespace:      in.Namespace,
+		GroupID:        in.GroupID,
+		ParentThreadID: in.ParentThreadID,
+		Hidden:         in.Hidden,
+		ThreadID:       in.ThreadID,
+		ConversationID: in.ConversationID,
+		PreviousRunID:  in.PreviousRunID,
+		Message:        in.Message,
+		RunContext:     in.RunContext,
+		Context:        in.Context,
+		Principal:      in.Principal,
+		Skills:         in.Skills,
+		MCP:            in.MCP,
+		ClientTools:    in.ClientTools,
+		StreamID:       streamID,
+		TraceContext:   InjectTraceContext(ctx),
 	}
 
 	// The workflow is keyed by the run, not the stream. The stream id is the

@@ -109,19 +109,19 @@ func (s *BackgroundTaskService) Await(ctx restate.Context, in *BackgroundTaskInp
 	// Keyed by this run, not the thread's stream (see RestateRuntime.Run); a
 	// key Restate draws for this invocation, so a replay sends the same one.
 	restate.WorkflowSend(ctx, "AgentWorkflow", restate.UUID(ctx).String(), "Run").Send(&WorkflowInput{
-		AgentName:        in.AgentName,
-		Namespace:        in.Ref.Namespace,
-		ThreadID:         in.Ref.ThreadID,
-		ConversationID:   in.Ref.ConversationID,
-		Message:          decision.Message,
-		RunContext:       in.Ref.RunContext,
-		InheritedContext: in.Ref.Context,
-		Principal:        in.Ref.Principal,
-		Skills:           in.Ref.Skills,
-		MCP:              in.Ref.MCP,
-		ClientTools:      in.Ref.ClientTools,
-		StreamID:         in.Ref.ThreadStreamID,
-		TraceContext:     in.TraceContext,
+		AgentName:      in.AgentName,
+		Namespace:      in.Ref.Namespace,
+		ThreadID:       in.Ref.ThreadID,
+		ConversationID: in.Ref.ConversationID,
+		Message:        decision.Message,
+		RunContext:     in.Ref.RunContext,
+		Context:        in.Ref.Context,
+		Principal:      in.Ref.Principal,
+		Skills:         in.Ref.Skills,
+		MCP:            in.Ref.MCP,
+		ClientTools:    in.Ref.ClientTools,
+		StreamID:       in.Ref.ThreadStreamID,
+		TraceContext:   in.TraceContext,
 	})
 
 	return restate.Void{}, nil

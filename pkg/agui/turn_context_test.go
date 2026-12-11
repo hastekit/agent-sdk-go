@@ -29,7 +29,6 @@ func TestRequestContextBecomesTheTurnsContext(t *testing.T) {
 
 	in := <-received
 	require.Equal(t, []agents.ContextItem{{Description: "channelId", Value: "ch-1"}}, in.Context)
-	require.Empty(t, in.InheritedContext)
 	require.NotContains(t, in.RunContext, "Context")
 	require.Contains(t, in.RunContext, "ForwardedProps")
 	turn := in.Message.Messages[0].OfInputMessage

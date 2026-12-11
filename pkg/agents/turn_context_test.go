@@ -86,9 +86,9 @@ func TestTurnContext_IsRenderedOnceAndReachesToolsAndPrompt(t *testing.T) {
 	require.Equal(t, "fill the gaps", *message.Messages[0].OfEasyInput.Content.OfString, "the caller's message is left as it was")
 }
 
-// A sub-agent works inside its caller's turn: its tool calls carry that
-// turn's context, and its model is not shown the block a second time.
-func TestTurnContext_SubAgentInheritsItForItsTools(t *testing.T) {
+// A sub-agent gets its caller's turn context: its model reads the block on its
+// own message, once, and its tool calls carry it.
+func TestTurnContext_SubAgentGetsTheCallersContext(t *testing.T) {
 	var mu sync.Mutex
 	var toolSaw []agents.ContextItem
 	tool := newFakeTool("worker", false, "done")
@@ -117,12 +117,13 @@ func TestTurnContext_SubAgentInheritsItForItsTools(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, onScreen, toolSaw)
-	require.NotContains(t, requestText(t, childModel.request(0)), "<context>")
+	require.Equal(t, 1, strings.Count(requestText(t, childModel.request(0)), onScreenBlock))
+	require.Equal(t, 1, strings.Count(requestText(t, childModel.request(1)), onScreenBlock), "the block is saved once, not added again")
 }
 
 // The run a background result wakes carries the context of the turn that
 // started the task, for its tools; the result's notice is not dressed in it.
-func TestTurnContext_BackgroundWakeInheritsItForItsTools(t *testing.T) {
+func TestTurnContext_BackgroundWakeCarriesItForItsTools(t *testing.T) {
 	tool := newBackgroundTool("index", "task-1")
 	model := &scriptedLLM{script: []*responses.Response{
 		toolCallResponse("call_1", "index", "{}"),

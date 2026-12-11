@@ -301,8 +301,7 @@ func (t *AgentTool) input(params *ToolCall, threadID, previousRunID string, mess
 		Message:        message,
 		ConversationID: params.ConversationID,
 		Principal:      params.Principal,
-		// The caller's model read the turn's context and wrote the task from it.
-		InheritedContext: params.Context,
+		Context:        params.Context,
 	}
 }
 

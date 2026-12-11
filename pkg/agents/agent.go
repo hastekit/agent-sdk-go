@@ -406,14 +406,11 @@ type AgentInput struct {
 	PreviousRunID string          `json:"previous_run_id"`
 	Message       history.Message `json:"messages"`
 	RunContext    map[string]any  `json:"run_context"`
-	// Context is what this turn tells the model about where it was sent from.
+	// Context is what the turn tells the model about where it was sent from.
 	// The agent renders it as a <context> block on the turn's user message,
-	// and the run's tool calls carry it.
+	// except a background result's notice, and the run's tool calls carry it.
+	// Sub-agents and the runs a background result wakes get the same.
 	Context []ContextItem `json:"context,omitempty"`
-	// InheritedContext is the context of the turn that started this run, when
-	// the run is not a turn of its own: a sub-agent's, or one a background
-	// result woke. Its tool calls carry it; the model is not told again.
-	InheritedContext []ContextItem `json:"inherited_context,omitempty"`
 	// Principal is who the run acts for. See Principal.
 	Principal Principal `json:"principal,omitzero"`
 
@@ -692,7 +689,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 
 		prompt, err := e.instruction.GetPrompt(ctx, &Dependencies{
 			RunContext:    in.RunContext,
-			Context:       in.turnContext(),
+			Context:       in.Context,
 			Handoffs:      e.handoffs,
 			DeferredTools: deferredToolInfos,
 			Skills:        skills,
@@ -1083,7 +1080,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							GroupID:             run.GetGroupID(), // the calling thread's group, which threads this call starts join
 							StreamID:            in.StreamID,
 							RunContext:          in.RunContext,
-							Context:             in.turnContext(),
+							Context:             in.Context,
 							Principal:           in.Principal,
 							State:               maps.Clone(run.State),
 							ShouldResume:        resuming,

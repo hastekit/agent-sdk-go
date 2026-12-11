@@ -583,10 +583,11 @@ The run's tool calls carry it as `call.Context`, and templates read an item by
 its description: `{{Context.channelId}}` in a prompt
 (`prompts.ResolveTemplate`) or in per-call MCP metadata.
 
-A run a turn starts is not a turn of its own: a sub-agent's, or one a
-background result woke. It gets the turn's context as
-`AgentInput.InheritedContext`, which its tool calls carry and its model is not
-shown again.
+A sub-agent gets its caller's turn context as its own: its model reads the
+block on its message and its tool calls carry it. A run a background result
+wakes carries the context of the turn that started the task, for its tool
+calls; the result's notice is not given the block again, since the thread's
+model already read it.
 
 ### AG-UI
 
