@@ -1239,7 +1239,7 @@ type credits struct {
 
 func (c *credits) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallFunc {
     return func(ctx context.Context, call *agents.ModelCall, req *responses.Request) (*responses.Response, error) {
-        if balanceFor(call.Principal.Tenant) <= 0 {
+        if balanceFor(call.Principal["tenant"]) <= 0 {
             if call.Purpose != "" {
                 // Not the loop's own call (a summary, say): skip it, and the
                 // run goes on without it.
@@ -1253,7 +1253,7 @@ func (c *credits) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallFunc 
         if err != nil {
             return nil, err
         }
-        recordSpend(call.Principal.Tenant, resp.Usage) // this one call's usage
+        recordSpend(call.Principal["tenant"], resp.Usage) // this one call's usage
         return resp, nil
     }
 }
@@ -1289,7 +1289,7 @@ func (p *policy) WrapToolCall(next agents.ToolCallFunc) agents.ToolCallFunc {
 Notes:
 
 - **Answering is a return, not an error.** Return a result without calling `next` and the real call never happens; the model reads what you returned. An error of your own ends the run, and under Temporal or Restate it is not retried — what you refused once you would refuse again (`agents.IsToolCallAborted`, `agents.IsModelCallAborted`). An error `next` hands back is the tool's or the provider's — pass it through as it came, wrapped or not, and it keeps the classification the runtime gives that kind of failure.
-- **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: its tenant, its subject (a user or service), and any attributes of your own. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. With AG-UI, name it per request with `agui.WithPrincipalResolver`; a routine's with `routines.AgentExecutor.PrincipalResolver`.
+- **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: a `map[string]string` of your own named facts about the caller, such as `{"tenant": "acme", "user": "ada@acme.io"}`. The SDK reads no key itself; it is saved and traced with the run (one `principal.<key>` span attribute per fact), so keep secrets out of it. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. With AG-UI, name it per request with `agui.WithPrincipalResolver`; a routine's with `routines.AgentExecutor.PrincipalResolver`.
 - **Run context comes along too.** `call.RunContext` is the per-run map you set on `AgentInput`: data for prompts and MCP header templates. It is not identity; use `Principal` for that.
 - **Every model call a run makes goes through `WrapModelCall`.** The loop's calls have an empty `call.Purpose`. A summary of older history is the run's call as well, marked `agents.ModelCallPurposeSummary`: the summarizer owns no provider, and makes its call through the run. Calls with a purpose never stream to the client. To make a one-off call outside any run through the same middleware, use `agent.CallModel(ctx, &agents.ModelCall{Principal: who, Purpose: "..."}, request)`.
 - **The tool arrives as plain data.** `tool` is the same `*agents.BaseTool` its `GetToolDescriptor` returns — name, schema, annotations, meta — because the real tool may be a proxy for one running in another process. It is always non-nil.

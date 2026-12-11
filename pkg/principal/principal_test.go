@@ -2,11 +2,17 @@ package principal
 
 import "testing"
 
-func TestCloneOwnsItsAttributes(t *testing.T) {
-	who := Principal{Tenant: "acme", Attributes: map[string]string{"plan": "pro"}}
+func TestCloneSharesNothing(t *testing.T) {
+	who := Principal{"tenant": "acme", "plan": "pro"}
 	clone := who.Clone()
-	clone.Attributes["plan"] = "free"
-	if who.Attributes["plan"] != "pro" {
-		t.Fatal("clone shares its attributes")
+	clone["plan"] = "free"
+	if who["plan"] != "pro" {
+		t.Fatal("clone shares its facts")
+	}
+}
+
+func TestIsZero(t *testing.T) {
+	if !Principal(nil).IsZero() || !(Principal{}).IsZero() || (Principal{"tenant": "acme"}).IsZero() {
+		t.Fatal("only a principal with no facts names nobody")
 	}
 }

@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var ada = agents.Principal{Tenant: "acme", Subject: "ada@acme.io", Attributes: map[string]string{"plan": "pro"}}
+var ada = agents.Principal{"tenant": "acme", "user": "ada@acme.io", "plan": "pro"}
 
 // modelCalls records every model call a middleware wraps.
 type modelCalls struct {

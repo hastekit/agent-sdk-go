@@ -62,7 +62,7 @@ func TestBoundClientNamesItsPrincipal(t *testing.T) {
 	adapter := &targetAdapter{}
 	store := &principalStore{ConfigStore: NewInMemoryConfigStore([]ProviderConfig{{ProviderName: llm.ProviderNameOpenAI, ApiKeys: []*APIKeyConfig{{APIKey: "key"}}}})}
 	client := NewLLMClient(adapter, store, WithModel(llm.ProviderNameOpenAI, "primary"))
-	who := principal.Principal{Tenant: "acme", Subject: "ada@acme.io"}
+	who := principal.Principal{"tenant": "acme", "user": "ada@acme.io"}
 
 	_, err := client.For(llm.Call{Principal: who}).NewStreamingResponses(t.Context(), &responses.Request{})
 	require.NoError(t, err)
@@ -78,7 +78,7 @@ func TestBoundClientNamesItsPrincipal(t *testing.T) {
 // request names.
 func TestGatewayResolvesTheProviderForTheRequestsPrincipal(t *testing.T) {
 	store := &principalStore{ConfigStore: NewInMemoryConfigStore([]ProviderConfig{{ProviderName: llm.ProviderNameOpenAI, ApiKeys: []*APIKeyConfig{{APIKey: "key"}}}})}
-	who := principal.Principal{Tenant: "acme"}
+	who := principal.Principal{"tenant": "acme"}
 
 	_, err := NewLLMGateway(store).getProvider(t.Context(), llm.ProviderNameOpenAI, &llm.Request{Principal: who}, "key")
 	require.NoError(t, err)

@@ -19,19 +19,14 @@ import (
 
 var tracer = otel.Tracer("LLMGateway")
 
-// addToSpan stamps who the request is for onto its span.
+// addToSpan stamps who the request is for onto its span, one
+// principal.<key> attribute per fact.
 func addToSpan(span trace.Span, who principal.Principal) {
-	if span == nil || who.IsZero() {
+	if span == nil {
 		return
 	}
-	if who.Tenant != "" {
-		span.SetAttributes(attribute.String("principal.tenant", who.Tenant))
-	}
-	if who.Subject != "" {
-		span.SetAttributes(attribute.String("principal.subject", who.Subject))
-	}
-	for k, v := range who.Attributes {
-		span.SetAttributes(attribute.String(k, v))
+	for k, v := range who {
+		span.SetAttributes(attribute.String("principal."+k, v))
 	}
 }
 

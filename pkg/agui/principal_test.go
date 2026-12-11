@@ -17,7 +17,7 @@ const helloRun = `{"threadId":"thread","messages":[{"id":"m","role":"user","cont
 // The run a request starts acts for whoever the resolver names; without a
 // resolver, for nobody.
 func TestPrincipalResolverNamesWhoTheRunActsFor(t *testing.T) {
-	who := agents.Principal{Tenant: "acme", Subject: "ada@acme.io"}
+	who := agents.Principal{"tenant": "acme", "user": "ada@acme.io"}
 	for _, tc := range []struct {
 		name    string
 		options []Option
@@ -25,7 +25,7 @@ func TestPrincipalResolverNamesWhoTheRunActsFor(t *testing.T) {
 	}{
 		{name: "none"},
 		{name: "resolved", want: who, options: []Option{WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
-			return agents.Principal{Tenant: r.Header.Get("X-Tenant"), Subject: r.Header.Get("X-User")}, nil
+			return agents.Principal{"tenant": r.Header.Get("X-Tenant"), "user": r.Header.Get("X-User")}, nil
 		})}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
