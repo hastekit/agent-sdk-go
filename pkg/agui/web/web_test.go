@@ -166,7 +166,7 @@ func TestHandlerMCPClient(t *testing.T) {
 			w = httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest("GET", APIPrefix+"/mcp/", nil))
 			if !enabled {
-				require.Equal(t, http.StatusNotFound, w.Code)
+				require.Equal(t, http.StatusNotImplemented, w.Code)
 				return
 			}
 			require.Equal(t, http.StatusOK, w.Code)

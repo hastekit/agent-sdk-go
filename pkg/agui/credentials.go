@@ -11,6 +11,7 @@ import (
 // mountMCPCredentials shares the chat namespace with the connector listing and OAuth routes.
 func (o options) mountMCPCredentials(mux *http.ServeMux) {
 	if !o.mcpRoutes() {
+		notEnabled(mux, "/mcp", "connectors are not enabled")
 		return
 	}
 
@@ -27,6 +28,16 @@ func (o options) mountMCPCredentials(mux *http.ServeMux) {
 	mux.Handle("GET /mcp/{server}/connect", handler)
 	mux.Handle("GET /mcp/{server}/callback", handler)
 	mux.Handle("POST /mcp/{server}/callback", handler)
+}
+
+// notEnabled answers a feature's routes with 501 and why, in the error shape
+// the client shows, so a client can tell an unconfigured feature from a typo.
+func notEnabled(mux *http.ServeMux, route, message string) {
+	refuse := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSONError(w, http.StatusNotImplemented, message)
+	})
+	mux.Handle(route, refuse)
+	mux.Handle(route+"/", refuse)
 }
 
 // withTrailingSlash serves a collection root requested without its trailing

@@ -143,13 +143,14 @@ func TestMCPCredentialsFromScriptThroughWebHandler(t *testing.T) {
 }
 
 func TestMCPCredentialsDisabled(t *testing.T) {
-	// Missing or explicitly nil providers leave OAuth routes unmounted.
+	// Missing or explicitly nil providers leave OAuth routes unmounted; they
+	// answer that connectors are not enabled.
 	for _, opts := range [][]agui.Option{nil, {agui.WithMCPClient(nil)}} {
 		handler := Handler(registry{}, opts...)
 		for _, action := range []string{"connect", "callback"} {
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, APIPrefix+"/mcp/gmail/"+action, nil))
-			require.Equal(t, http.StatusNotFound, response.Code)
+			require.Equal(t, http.StatusNotImplemented, response.Code)
 		}
 	}
 }

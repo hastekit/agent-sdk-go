@@ -83,3 +83,19 @@ func TestConnectorRoutesSeeTheRequestsPrincipal(t *testing.T) {
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Equal(t, agents.Scope{Principal: agents.Principal{"tenant": "acme", "user": "ada@acme.io"}, Namespace: "acme-ada"}, <-store.scopes)
 }
+
+// A feature the host did not configure answers 501 with why.
+func TestUnconfiguredFeaturesSayTheyAreNotEnabled(t *testing.T) {
+	h := NewHandler(registry{})
+	for path, want := range map[string]string{
+		"/attachments":       "file uploads are not enabled",
+		"/attachments/abc":   "file uploads are not enabled",
+		"/mcp":               "connectors are not enabled",
+		"/mcp/gmail/connect": "connectors are not enabled",
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		require.Equal(t, http.StatusNotImplemented, w.Code, path)
+		require.Contains(t, w.Body.String(), want, path)
+	}
+}

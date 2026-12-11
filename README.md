@@ -686,12 +686,22 @@ web.Serve(":8080", client,
         // Resolve from identity supplied by your authentication middleware.
         return "user-123", nil
     }),
-    agui.WithSenderID("alice"),     // sender attribution (default "user")
+    agui.WithPrincipalResolver(authenticatedPrincipal), // who each run acts for
+    agui.WithSenderResolver(func(r *http.Request) (string, error) {
+        return authenticatedUser(r), nil // who sent the turn; WithSenderID fixes one
+    }),
+    agui.WithContextResolver(func(r *http.Request, threadID string, items []agents.ContextItem) ([]agents.ContextItem, error) {
+        return append(items, agents.ContextItem{Description: "plan", Value: planOf(r)}), nil
+    }),                             // the turn context, settled on the server
     agui.WithFullHistory(),         // forward the client's full message list
                                     // (only for agents without persistence)
     agui.WithKeepalive(10*time.Second), // SSE keep-alive interval (default 15s)
 )
 ```
+
+Every per-caller value is resolved per request, so one handler serves every
+user: there is no need to build a handler per namespace. Features left
+unconfigured (attachments, connectors) answer 501 with why.
 
 `WithNamespace` has been replaced by `WithNamespaceResolver`. The resolver runs
 once per API request after route matching, so request context and `PathValue`

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -38,6 +39,8 @@ type options struct {
 	namespaceResolver  NamespaceResolver
 	principalResolver  PrincipalResolver
 	senderID           string
+	senderResolver     SenderResolver
+	contextResolver    ContextResolver
 	fullHistory        bool
 	keepalive          time.Duration
 }
@@ -136,6 +139,27 @@ func WithPrincipalResolver(resolve PrincipalResolver) Option {
 // AG-UI clients (default "user").
 func WithSenderID(id string) Option {
 	return func(o *options) { o.senderID = id }
+}
+
+// SenderResolver names who sent a request's turn, as its message records it.
+// Returning an error rejects the request with HTTP 403.
+type SenderResolver func(*http.Request) (string, error)
+
+// WithSenderResolver attributes each turn to the sender the request names,
+// instead of the one WithSenderID fixes.
+func WithSenderResolver(resolve SenderResolver) Option {
+	return func(o *options) { o.senderResolver = resolve }
+}
+
+// ContextResolver is the context a run starts its turn with, given the
+// request and the context the client sent: what the host adds to it, keeps
+// out of it, or replaces. Returning an error rejects the request with HTTP 500.
+type ContextResolver func(r *http.Request, threadID string, items []agents.ContextItem) ([]agents.ContextItem, error)
+
+// WithContextResolver settles each run's turn context (AgentInput.Context)
+// on the server, so the host need not rewrite the request body.
+func WithContextResolver(resolve ContextResolver) Option {
+	return func(o *options) { o.contextResolver = resolve }
 }
 
 // WithFullHistory forwards the client's complete message list into
@@ -241,6 +265,8 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 			func(r *http.Request) (string, error) { return requestNamespace(r), nil }))
 		mux.Handle("/attachments", h)
 		mux.Handle("/attachments/", h)
+	} else {
+		notEnabled(mux, "/attachments", "file uploads are not enabled")
 	}
 
 	if o.routineService != nil {
@@ -737,6 +763,23 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	sender := o.senderID
+	if o.senderResolver != nil {
+		var err error
+		if sender, err = o.senderResolver(r); err != nil {
+			writeJSONError(w, http.StatusForbidden, "unable to resolve sender")
+			return
+		}
+	}
+	if o.contextResolver != nil {
+		items, err := o.contextResolver(r, input.ThreadID, slices.Clone(input.Context))
+		if err != nil {
+			slog.ErrorContext(r.Context(), "agui: resolving the turn's context", slog.String("thread_id", input.ThreadID), slog.Any("error", err))
+			writeJSONError(w, http.StatusInternalServerError, "unable to resolve the turn's context")
+			return
+		}
+		input.Context = items
+	}
 
 	// The thread ID is the session of a new thread; one with history keeps
 	// its own, which the run settles from the history it loads. Attachments
@@ -794,7 +837,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		}
 		sdkMessages = kept
 	}
-	turn := messages.New(o.senderID, sdkMessages)
+	turn := messages.New(sender, sdkMessages)
 
 	// A turn arriving while the thread is already running folds into that
 	// run rather than starting a second one on the same channel. 204: the
