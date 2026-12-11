@@ -67,14 +67,23 @@ func TestRunHasInvokeAgentAsItsOnlyRoot(t *testing.T) {
 		agent.WaitForBackgroundTasks()
 	}
 
-	spans := exporter.GetSpans()
-	require.NotEmpty(t, spans)
-	var roots []string
-	for _, s := range spans {
-		if !s.Parent.IsValid() {
-			roots = append(roots, s.Name)
+	// The response ends at the run's last event, a moment before the run
+	// returns and ends its invoke_agent span.
+	rootsOf := func(spans []tracetest.SpanStub) []string {
+		var roots []string
+		for _, s := range spans {
+			if !s.Parent.IsValid() {
+				roots = append(roots, s.Name)
+			}
 		}
+		return roots
 	}
+	require.Eventually(t, func() bool {
+		return len(rootsOf(exporter.GetSpans())) >= 2
+	}, 5*time.Second, 10*time.Millisecond, "both runs end their spans")
+
+	spans := exporter.GetSpans()
+	roots := rootsOf(spans)
 	require.Equal(t, []string{"invoke_agent Helper", "invoke_agent Helper"}, roots, "every span outside a run's invoke_agent is a stray trace")
 
 	// The runs themselves are still traced in full under their roots.
