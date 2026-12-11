@@ -21,7 +21,7 @@ func (g *LLMGateway) getProvider(ctx context.Context, providerName llm.ProviderN
 	var baseUrl string
 	var customHeaders map[string]string
 
-	providerConfig, err := g.ConfigStore.GetProviderConfig(ctx, providerName, key)
+	providerConfig, err := g.ConfigStore.GetProviderConfig(ctx, req.Principal, providerName, key)
 	if err != nil {
 		return nil, err
 	}

@@ -8,7 +8,6 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
-	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 type modelPublicationKey struct{}
@@ -144,38 +143,23 @@ func modelCallOutcome(ctx context.Context, err error) error {
 	return abortedModelCall(err)
 }
 
-// ModelTargetProvider supports explicit per-call routing without changing the
-// provider bound to an agent. Target uses Provider/model notation.
-type ModelTargetProvider interface {
-	NewStreamingResponsesForModel(context.Context, string, *responses.Request) (chan *responses.ResponseChunk, error)
-}
-
 // InvokeModelCall calls the provider with a request copy and records whether
 // any stream chunk was published. It is where every model call reaches its
-// provider, so it is where the call's Principal goes onto the context, for the
-// gateway and its config store to read with principal.FromContext. Only the
-// loop's own calls publish: a call with a Purpose never streams to the client.
+// provider, so it is where the provider is bound to the call's Principal and
+// Target (llm.CallProvider). Only the loop's own calls publish: a call with a
+// Purpose never streams to the client.
 func InvokeModelCall(ctx context.Context, provider llm.Provider, call *ModelCall, request *responses.Request, publish func(*responses.ResponseChunk)) (*responses.Response, error) {
 	prepared := *request
-	if call != nil && !call.Principal.IsZero() {
-		ctx = principal.NewContext(ctx, call.Principal)
-	}
 	if call != nil && call.Purpose != "" {
 		publish = nil
 	}
+	provider, err := providerFor(provider, call)
+	if err != nil {
+		return nil, err
+	}
 	attemptCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var stream chan *responses.ResponseChunk
-	var err error
-	if call != nil && call.Target != "" {
-		router, ok := provider.(ModelTargetProvider)
-		if !ok {
-			return nil, &ModelCallError{Cause: fmt.Errorf("model provider does not support explicit target %q", call.Target), PolicyFinished: true}
-		}
-		stream, err = router.NewStreamingResponsesForModel(attemptCtx, call.Target, &prepared)
-	} else {
-		stream, err = provider.NewStreamingResponses(attemptCtx, &prepared)
-	}
+	stream, err := provider.NewStreamingResponses(attemptCtx, &prepared)
 	if err != nil {
 		return nil, err
 	}
@@ -205,4 +189,20 @@ func InvokeModelCall(ctx context.Context, provider llm.Provider, call *ModelCall
 		return nil, &ModelCallError{Cause: err, StreamCommitted: true}
 	}
 	return response, err
+}
+
+// providerFor binds provider to who the call is for and where it is sent. A
+// provider that cannot be bound is called as it is, unless the call names a
+// target, which it could not honour.
+func providerFor(provider llm.Provider, call *ModelCall) (llm.Provider, error) {
+	if call == nil || (call.Target == "" && call.Principal.IsZero()) {
+		return provider, nil
+	}
+	if bindable, ok := provider.(llm.CallProvider); ok {
+		return bindable.For(llm.Call{Principal: call.Principal, Target: call.Target}), nil
+	}
+	if call.Target != "" {
+		return nil, &ModelCallError{Cause: fmt.Errorf("model provider does not support explicit target %q", call.Target), PolicyFinished: true}
+	}
+	return provider, nil
 }

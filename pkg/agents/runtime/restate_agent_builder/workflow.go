@@ -107,7 +107,7 @@ func (b *AgentBuilder) buildAgent(ctx restate.WorkflowContext, input *Input, str
 
 	var historyOptions []history.ConversationManagerOptions
 	if real.History.Summarizer != nil {
-		historyOptions = append(historyOptions, history.WithSummarizer(restate_runtime.NewRestateConversationSummarizer(ctx, real.History.Summarizer, real.LLM, input.ProviderConfigKey, agents.ModelCallMiddlewaresOf(middlewares)...)))
+		historyOptions = append(historyOptions, history.WithSummarizer(restate_runtime.NewRestateConversationSummarizer(ctx, real.History.Summarizer, real.LLM, agents.ModelCallMiddlewaresOf(middlewares)...)))
 	}
 	if real.History.MessageFilter != nil {
 		historyOptions = append(historyOptions, history.WithMessageFilter(restate_runtime.NewRestateMessageFilter(ctx, real.History.MessageFilter)))
@@ -153,9 +153,9 @@ func (b *AgentBuilder) buildAgent(ctx restate.WorkflowContext, input *Input, str
 		DurableStep:  restate_runtime.NewRestateDurableStep(ctx),
 		// A task's wait outlives this run, so it goes to an invocation of the
 		// background service, carrying the snapshot; see background.go.
-		BackgroundRunner: &backgroundRunner{ctx: ctx, snapshot: input.Snapshot, providerConfigKey: input.ProviderConfigKey},
+		BackgroundRunner: &backgroundRunner{ctx: ctx, snapshot: input.Snapshot},
 	}
-	llm := restate_runtime.NewRestateLLM(ctx, real.LLM, input.ProviderConfigKey, b.broker, streamID, agents.ModelCallMiddlewaresOf(middlewares)...)
+	llm := restate_runtime.NewRestateLLM(ctx, real.LLM, b.broker, streamID, agents.ModelCallMiddlewaresOf(middlewares)...)
 	agent := agents.NewAgent(options).WithLLM(llm)
 	built[name] = agent
 

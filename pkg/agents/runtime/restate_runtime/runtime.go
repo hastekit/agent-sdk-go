@@ -7,7 +7,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
-	"github.com/hastekit/agent-sdk-go/pkg/gateway"
 	restate "github.com/restatedev/sdk-go"
 	"github.com/restatedev/sdk-go/ingress"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -37,13 +36,6 @@ type WorkflowInput struct {
 	// stop signaling. The runtime sets it equal to the Restate workflow
 	// key so the workflow and the caller agree on the channel.
 	StreamID string
-
-	// ProviderConfigKey is the gateway provider config key (a virtual key
-	// or direct provider API key). Restate has no context propagator, so the
-	// value the caller placed on the context via gateway.WithProviderConfigKey
-	// is carried here across the durable boundary and re-established on the
-	// context inside the workflow.
-	ProviderConfigKey string
 
 	// TraceContext is the caller's span, which the workflow makes the parent
 	// of the run's spans (see TraceContext).
@@ -76,24 +68,23 @@ func (r *RestateRuntime) Run(ctx context.Context, agent *agents.Agent, in *agent
 	streamID := in.StreamID
 
 	input := &WorkflowInput{
-		AgentName:         agent.Name,
-		RunID:             in.RunID,
-		Namespace:         in.Namespace,
-		GroupID:           in.GroupID,
-		ParentThreadID:    in.ParentThreadID,
-		Hidden:            in.Hidden,
-		ThreadID:          in.ThreadID,
-		SessionID:         in.SessionID,
-		PreviousRunID:     in.PreviousRunID,
-		Message:           in.Message,
-		RunContext:        in.RunContext,
-		Principal:         in.Principal,
-		Skills:            in.Skills,
-		MCP:               in.MCP,
-		ClientTools:       in.ClientTools,
-		StreamID:          streamID,
-		ProviderConfigKey: gateway.ProviderConfigKeyFromContext(ctx),
-		TraceContext:      InjectTraceContext(ctx),
+		AgentName:      agent.Name,
+		RunID:          in.RunID,
+		Namespace:      in.Namespace,
+		GroupID:        in.GroupID,
+		ParentThreadID: in.ParentThreadID,
+		Hidden:         in.Hidden,
+		ThreadID:       in.ThreadID,
+		SessionID:      in.SessionID,
+		PreviousRunID:  in.PreviousRunID,
+		Message:        in.Message,
+		RunContext:     in.RunContext,
+		Principal:      in.Principal,
+		Skills:         in.Skills,
+		MCP:            in.MCP,
+		ClientTools:    in.ClientTools,
+		StreamID:       streamID,
+		TraceContext:   InjectTraceContext(ctx),
 	}
 
 	// The workflow is keyed by the run, not the stream. The stream id is the

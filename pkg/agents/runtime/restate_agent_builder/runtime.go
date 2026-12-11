@@ -8,7 +8,6 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentconfig"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/runtime/restate_runtime"
-	"github.com/hastekit/agent-sdk-go/pkg/gateway"
 	restate "github.com/restatedev/sdk-go"
 	"github.com/restatedev/sdk-go/ingress"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -58,24 +57,23 @@ func (s *snapshotRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 	input := &Input{
 		Snapshot: s.snapshot,
 		WorkflowInput: restate_runtime.WorkflowInput{
-			AgentName:         s.snapshot.Root,
-			RunID:             in.RunID,
-			Namespace:         in.Namespace,
-			GroupID:           in.GroupID,
-			ParentThreadID:    in.ParentThreadID,
-			Hidden:            in.Hidden,
-			ThreadID:          in.ThreadID,
-			SessionID:         in.SessionID,
-			PreviousRunID:     in.PreviousRunID,
-			Message:           in.Message,
-			RunContext:        in.RunContext,
-			Principal:         in.Principal,
-			Skills:            in.Skills,
-			MCP:               in.MCP,
-			ClientTools:       in.ClientTools,
-			StreamID:          in.StreamID,
-			ProviderConfigKey: gateway.ProviderConfigKeyFromContext(ctx),
-			TraceContext:      restate_runtime.InjectTraceContext(ctx),
+			AgentName:      s.snapshot.Root,
+			RunID:          in.RunID,
+			Namespace:      in.Namespace,
+			GroupID:        in.GroupID,
+			ParentThreadID: in.ParentThreadID,
+			Hidden:         in.Hidden,
+			ThreadID:       in.ThreadID,
+			SessionID:      in.SessionID,
+			PreviousRunID:  in.PreviousRunID,
+			Message:        in.Message,
+			RunContext:     in.RunContext,
+			Principal:      in.Principal,
+			Skills:         in.Skills,
+			MCP:            in.MCP,
+			ClientTools:    in.ClientTools,
+			StreamID:       in.StreamID,
+			TraceContext:   restate_runtime.InjectTraceContext(ctx),
 		},
 	}
 	return ingress.Workflow[*Input, *agents.AgentOutput](s.runtime.client, ServiceName, agents.ExecutionID(in), "Run").Request(ctx, input)

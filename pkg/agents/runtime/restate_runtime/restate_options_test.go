@@ -27,7 +27,7 @@ func TestProxyAgent_CarriesTheAgentsOwnOptions(t *testing.T) {
 	// No restate context needed: the proxies only store it, and nothing here
 	// runs a step.
 	workflow := NewRestateWorkflow(configs, streambroker.NewMemoryStreamBroker())
-	proxy := workflow.newRestateAgentProxy(nil, options, "", "stream-1")
+	proxy := workflow.newRestateAgentProxy(nil, options, "stream-1")
 
 	require.NotNil(t, proxy)
 	assert.True(t, proxy.StickyHandoff(), "a turn must still resume in the specialist it ended in")
@@ -52,7 +52,7 @@ func TestProxyAgent_CarriesHandoffsAddedAfterConstruction(t *testing.T) {
 	rootAgent.AddHandoffs(agents.NewHandoff("Specialist", "does the specialist things", agents.NewAgent(specialist)))
 
 	proxy := NewRestateWorkflow(configs, streambroker.NewMemoryStreamBroker()).
-		newRestateAgentProxy(nil, root, "", "stream-1")
+		newRestateAgentProxy(nil, root, "stream-1")
 
 	require.NotNil(t, proxy)
 	assert.NotEmpty(t, proxy.PrepareHandoffTools(context.Background()),
@@ -72,7 +72,7 @@ func TestProxyAgent_SkipsAnUnregisteredHandoffTarget(t *testing.T) {
 
 	assert.NotPanics(t, func() {
 		proxy := NewRestateWorkflow(map[string]*agents.AgentOptions{"Root": root},
-			streambroker.NewMemoryStreamBroker()).newRestateAgentProxy(nil, root, "", "stream-1")
+			streambroker.NewMemoryStreamBroker()).newRestateAgentProxy(nil, root, "stream-1")
 		require.NotNil(t, proxy)
 	})
 }
@@ -96,7 +96,7 @@ func TestProxyAgent_HandlesAHandoffCycle(t *testing.T) {
 	specialist.Handoffs = []*agents.Handoff{agents.NewHandoff("Root", "hands back", nil)}
 
 	proxy := NewRestateWorkflow(configs, streambroker.NewMemoryStreamBroker()).
-		newRestateAgentProxy(nil, root, "", "stream-1")
+		newRestateAgentProxy(nil, root, "stream-1")
 
 	require.NotNil(t, proxy)
 	assert.NotEmpty(t, proxy.PrepareHandoffTools(context.Background()),
@@ -121,7 +121,7 @@ func TestProxyAgent_HandlesALongerCycle(t *testing.T) {
 
 	assert.NotPanics(t, func() {
 		proxy := NewRestateWorkflow(configs, streambroker.NewMemoryStreamBroker()).
-			newRestateAgentProxy(nil, configs["A"], "", "stream-1")
+			newRestateAgentProxy(nil, configs["A"], "stream-1")
 		require.NotNil(t, proxy)
 	})
 }
@@ -136,7 +136,7 @@ func TestProxyAgent_HandlesASelfHandoff(t *testing.T) {
 
 	assert.NotPanics(t, func() {
 		proxy := NewRestateWorkflow(map[string]*agents.AgentOptions{"Self": self},
-			streambroker.NewMemoryStreamBroker()).newRestateAgentProxy(nil, self, "", "stream-1")
+			streambroker.NewMemoryStreamBroker()).newRestateAgentProxy(nil, self, "stream-1")
 		require.NotNil(t, proxy)
 	})
 }

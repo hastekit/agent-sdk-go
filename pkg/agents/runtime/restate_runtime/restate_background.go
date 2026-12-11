@@ -28,11 +28,6 @@ type BackgroundTaskInput struct {
 	ToolKey string                   `json:"tool_key"`
 	Ref     agents.BackgroundTaskRef `json:"ref"`
 
-	// ProviderConfigKey travels with the task for the same reason it travels
-	// with a run: Restate has no context propagator, so a run started by this
-	// task's result would otherwise reach the gateway without a credential.
-	ProviderConfigKey string `json:"provider_config_key,omitempty"`
-
 	// TraceContext is the span of the run that started the task, so the wait
 	// and the run its result starts stay in that run's trace.
 	TraceContext TraceContext `json:"trace_context,omitempty"`
@@ -44,18 +39,16 @@ type BackgroundTaskInput struct {
 // The send is one-way: the run does not wait for the task, and Restate keeps
 // the invocation going whether or not this workflow is still around.
 type RestateBackgroundRunner struct {
-	restateCtx        restate.WorkflowContext
-	agentName         string
-	providerConfigKey string
+	restateCtx restate.WorkflowContext
+	agentName  string
 }
 
 var _ agents.BackgroundRunner = (*RestateBackgroundRunner)(nil)
 
-func NewRestateBackgroundRunner(restateCtx restate.WorkflowContext, agentName, providerConfigKey string) *RestateBackgroundRunner {
+func NewRestateBackgroundRunner(restateCtx restate.WorkflowContext, agentName string) *RestateBackgroundRunner {
 	return &RestateBackgroundRunner{
-		restateCtx:        restateCtx,
-		agentName:         agentName,
-		providerConfigKey: providerConfigKey,
+		restateCtx: restateCtx,
+		agentName:  agentName,
 	}
 }
 
@@ -66,11 +59,10 @@ func (r *RestateBackgroundRunner) StartTask(_ context.Context, tool agents.Backg
 	}
 
 	restate.ServiceSend(r.restateCtx, BackgroundTaskServiceName, "Await").Send(&BackgroundTaskInput{
-		AgentName:         r.agentName,
-		ToolKey:           proxy.key,
-		Ref:               ref,
-		ProviderConfigKey: r.providerConfigKey,
-		TraceContext:      TraceContextFrom(r.restateCtx),
+		AgentName:    r.agentName,
+		ToolKey:      proxy.key,
+		Ref:          ref,
+		TraceContext: TraceContextFrom(r.restateCtx),
 	})
 	return nil
 }
@@ -117,19 +109,18 @@ func (s *BackgroundTaskService) Await(ctx restate.Context, in *BackgroundTaskInp
 	// Keyed by this run, not the thread's stream (see RestateRuntime.Run); a
 	// key Restate draws for this invocation, so a replay sends the same one.
 	restate.WorkflowSend(ctx, "AgentWorkflow", restate.UUID(ctx).String(), "Run").Send(&WorkflowInput{
-		AgentName:         in.AgentName,
-		Namespace:         in.Ref.Namespace,
-		ThreadID:          in.Ref.ThreadID,
-		SessionID:         in.Ref.SessionID,
-		Message:           decision.Message,
-		RunContext:        in.Ref.RunContext,
-		Principal:         in.Ref.Principal,
-		Skills:            in.Ref.Skills,
-		MCP:               in.Ref.MCP,
-		ClientTools:       in.Ref.ClientTools,
-		StreamID:          in.Ref.ThreadStreamID,
-		ProviderConfigKey: in.ProviderConfigKey,
-		TraceContext:      in.TraceContext,
+		AgentName:    in.AgentName,
+		Namespace:    in.Ref.Namespace,
+		ThreadID:     in.Ref.ThreadID,
+		SessionID:    in.Ref.SessionID,
+		Message:      decision.Message,
+		RunContext:   in.Ref.RunContext,
+		Principal:    in.Ref.Principal,
+		Skills:       in.Ref.Skills,
+		MCP:          in.Ref.MCP,
+		ClientTools:  in.Ref.ClientTools,
+		StreamID:     in.Ref.ThreadStreamID,
+		TraceContext: in.TraceContext,
 	})
 
 	return restate.Void{}, nil

@@ -19,35 +19,20 @@ import (
 
 var tracer = otel.Tracer("LLMGateway")
 
-// addToSpan stamps who the call is for (the run's principal) and the
-// caller's gateway context, whatever AddContext was given, onto the request
-// span.
-func addToSpan(ctx context.Context, span trace.Span) {
-	if span == nil {
+// addToSpan stamps who the request is for onto its span.
+func addToSpan(span trace.Span, who principal.Principal) {
+	if span == nil || who.IsZero() {
 		return
 	}
-	if who, ok := principal.FromContext(ctx); ok {
-		if who.Tenant != "" {
-			span.SetAttributes(attribute.String("principal.tenant", who.Tenant))
-		}
-		if who.Subject != "" {
-			span.SetAttributes(attribute.String("principal.subject", who.Subject))
-		}
-		for k, v := range who.Attributes {
-			span.SetAttributes(attribute.String(k, v))
-		}
+	if who.Tenant != "" {
+		span.SetAttributes(attribute.String("principal.tenant", who.Tenant))
 	}
-
-	values := gateway.GetContext(ctx)
-	if len(values) == 0 {
-		return
+	if who.Subject != "" {
+		span.SetAttributes(attribute.String("principal.subject", who.Subject))
 	}
-
-	attributes := make([]attribute.KeyValue, 0, len(values))
-	for k, v := range values {
-		attributes = append(attributes, attribute.String(k, v))
+	for k, v := range who.Attributes {
+		span.SetAttributes(attribute.String(k, v))
 	}
-	span.SetAttributes(attributes...)
 }
 
 // Tracing emits one OpenTelemetry span per LLM gateway request, following the
@@ -120,7 +105,7 @@ func startLLMSpan(ctx context.Context, providerName llm.ProviderName, r *llm.Req
 	model := r.GetRequestedModel()
 
 	ctx, span := tracer.Start(ctx, op+" "+model)
-	addToSpan(ctx, span)
+	addToSpan(span, r.Principal)
 	span.SetAttributes(
 		attribute.String(genai.AttrOperationName, op),
 		attribute.String(genai.AttrProviderName, string(providerName)),

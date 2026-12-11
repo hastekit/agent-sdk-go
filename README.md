@@ -1289,7 +1289,7 @@ func (p *policy) WrapToolCall(next agents.ToolCallFunc) agents.ToolCallFunc {
 Notes:
 
 - **Answering is a return, not an error.** Return a result without calling `next` and the real call never happens; the model reads what you returned. An error of your own ends the run, and under Temporal or Restate it is not retried — what you refused once you would refuse again (`agents.IsToolCallAborted`, `agents.IsModelCallAborted`). An error `next` hands back is the tool's or the provider's — pass it through as it came, wrapped or not, and it keeps the classification the runtime gives that kind of failure.
-- **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: its tenant, its subject (a user or service), and any attributes of your own. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK also puts it on the context, where a gateway `ConfigStore` or middleware reads it with `principal.FromContext(ctx)`. With AG-UI, name it per request with `agui.WithPrincipalResolver`; a routine's with `routines.AgentExecutor.PrincipalResolver`.
+- **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: its tenant, its subject (a user or service), and any attributes of your own. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. With AG-UI, name it per request with `agui.WithPrincipalResolver`; a routine's with `routines.AgentExecutor.PrincipalResolver`.
 - **Run context comes along too.** `call.RunContext` is the per-run map you set on `AgentInput`: data for prompts and MCP header templates. It is not identity; use `Principal` for that.
 - **Every model call a run makes goes through `WrapModelCall`.** The loop's calls have an empty `call.Purpose`. A summary of older history is the run's call as well, marked `agents.ModelCallPurposeSummary`: the summarizer owns no provider, and makes its call through the run. Calls with a purpose never stream to the client. To make a one-off call outside any run through the same middleware, use `agent.CallModel(ctx, &agents.ModelCall{Principal: who, Purpose: "..."}, request)`.
 - **The tool arrives as plain data.** `tool` is the same `*agents.BaseTool` its `GetToolDescriptor` returns — name, schema, annotations, meta — because the real tool may be a proxy for one running in another process. It is always non-nil.
@@ -1395,6 +1395,20 @@ as its last argument, and `LLMHistorySummarizerOptions.LLM` is gone: the LLM
 summarizer calls the agent's model through the run. Set
 `LLMHistorySummarizerOptions.ModelName` (`"Provider/model"`) to summarize with
 a different one. `ConversationRunManager.GetMessages` takes the caller too.
+
+Migration: nothing about who a model call is for travels on a
+`context.Context` any more.
+
+- `gateway.ConfigStore.GetProviderConfig` takes the principal as its second
+  argument.
+- `gateway.AddContext`/`GetContext` and `gateway.WithProviderConfigKey` are
+  gone, with Temporal's `ProviderConfigKeyPropagator` and Restate's
+  `ProviderConfigKey` inputs. Set `AgentInput.Principal` and resolve the
+  credential from it in your `ConfigStore`.
+- `gateway.LLMGatewayAdapter` is now `HandleRequest` and
+  `HandleStreamingRequest`, taking the `llm.Request` that names the principal.
+- `LLMClient.NewStreamingResponsesForModel(ctx, target, req)` is
+  `client.For(llm.Call{Target: target}).NewStreamingResponses(ctx, req)`.
 
 #### Limiting tool response size
 

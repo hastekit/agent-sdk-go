@@ -29,7 +29,7 @@ func TestRestateLLMStepDoesNotRetryAMiddlewaresOwnError(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	provider := &resilienceProvider{}
-	worker := NewRestateLLM(nil, provider, "", nil, "stream",
+	worker := NewRestateLLM(nil, provider, nil, "stream",
 		agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{InlineAttachments: true, Store: store})).(*RestateLLM)
 
 	_, err = worker.invoke(t.Context(), &agents.ModelCall{ThreadID: "thread", SessionID: "thread", Namespace: "test"}, missingAttachmentRequest(), func(*responses.ResponseChunk) {})
@@ -45,7 +45,7 @@ func TestRestateLLMStepDoesNotRetryAMiddlewaresOwnError(t *testing.T) {
 // non-terminal step failure, since the next attempt may well succeed.
 func TestRestateLLMStepLeavesAProviderFailureRetryable(t *testing.T) {
 	provider := &resilienceProvider{}
-	worker := NewRestateLLM(nil, provider, "", nil, "stream").(*RestateLLM)
+	worker := NewRestateLLM(nil, provider, nil, "stream").(*RestateLLM)
 
 	_, err := worker.invoke(context.Background(), &agents.ModelCall{}, &responses.Request{}, func(*responses.ResponseChunk) {})
 

@@ -213,18 +213,16 @@ func TestTracingMiddleware_StreamAbandonedOnCancel(t *testing.T) {
 	}
 }
 
-// The span names who the call is for, from the principal the agent loop put
-// on the provider call's context.
+// The span names who the call is for, from the principal on the request.
 func TestTracingMiddleware_StampsThePrincipal(t *testing.T) {
 	exporter := withRecordingTracer(t)
 	next := func(context.Context, llm.ProviderName, string, *llm.Request) (*llm.Response, error) {
 		return &llm.Response{OfChatCompletionOutput: &chat_completion.Response{Model: "gpt-4o"}}, nil
 	}
-	ctx := principal.NewContext(context.Background(), principal.Principal{
-		Tenant: "acme", Subject: "ada@acme.io", Attributes: map[string]string{"plan": "pro"},
-	})
+	who := principal.Principal{Tenant: "acme", Subject: "ada@acme.io", Attributes: map[string]string{"plan": "pro"}}
 
-	_, err := NewTracing().HandleRequest(next)(ctx, "openai", "key", &llm.Request{
+	_, err := NewTracing().HandleRequest(next)(context.Background(), "openai", "key", &llm.Request{
+		Principal:             who,
 		OfChatCompletionInput: &chat_completion.Request{Model: "gpt-4o"},
 	})
 	if err != nil {

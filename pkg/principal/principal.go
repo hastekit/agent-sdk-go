@@ -2,14 +2,12 @@
 // agent loop, the gateway and an application's stores can all read it.
 package principal
 
-import (
-	"context"
-	"maps"
-)
+import "maps"
 
 // Principal is who a run acts for: the tenant it belongs to and the subject,
 // a user or service, that started it. A run carries it as data, and hands it
-// to every model call, tool call and run it starts.
+// to every model call, tool call and run it starts. It is passed as a value,
+// never through a context.
 type Principal struct {
 	// Tenant is the account or organisation the run is billed and scoped to.
 	Tenant string `json:"tenant,omitempty"`
@@ -28,19 +26,4 @@ func (p Principal) IsZero() bool {
 func (p Principal) Clone() Principal {
 	p.Attributes = maps.Clone(p.Attributes)
 	return p
-}
-
-type contextKey struct{}
-
-// NewContext returns ctx carrying p. The SDK calls it at the provider call,
-// from the run's own Principal; code below that call reads it with FromContext.
-func NewContext(ctx context.Context, p Principal) context.Context {
-	return context.WithValue(ctx, contextKey{}, p)
-}
-
-// FromContext returns the principal a model call is made for, and whether
-// there is one.
-func FromContext(ctx context.Context) (Principal, bool) {
-	p, ok := ctx.Value(contextKey{}).(Principal)
-	return p, ok && !p.IsZero()
 }

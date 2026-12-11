@@ -33,15 +33,18 @@ func (callingSummarizer) Summarize(ctx context.Context, _ map[string]string, _ [
 	return nil, err
 }
 
-// summaryProvider completes every call and records who its context names.
+// summaryProvider completes every call and records who each was bound to.
 type summaryProvider struct {
 	llm.Provider
 	who []principal.Principal
 }
 
-func (p *summaryProvider) NewStreamingResponses(ctx context.Context, _ *responses.Request) (chan *responses.ResponseChunk, error) {
-	who, _ := principal.FromContext(ctx)
-	p.who = append(p.who, who)
+func (p *summaryProvider) For(call llm.Call) llm.Provider {
+	p.who = append(p.who, call.Principal)
+	return p
+}
+
+func (p *summaryProvider) NewStreamingResponses(context.Context, *responses.Request) (chan *responses.ResponseChunk, error) {
 	stream := make(chan *responses.ResponseChunk, 1)
 	stream <- &responses.ResponseChunk{OfResponseCompleted: &responses.ChunkResponse[constants.ChunkTypeResponseCompleted]{}}
 	close(stream)
@@ -85,7 +88,7 @@ func TestSummarizerActivityMakesTheRunsModelCall(t *testing.T) {
 	require.Equal(t, "thread", seen[0].ThreadID)
 	require.Equal(t, agents.ModelCallPurposeSummary, seen[0].Purpose)
 	require.Equal(t, agents.ModelCallPurposeSummary, seen[1].Purpose)
-	require.Equal(t, []principal.Principal{who, {}}, fakeLLM.who)
+	require.Equal(t, []principal.Principal{who}, fakeLLM.who, "a call for nobody binds nothing")
 }
 
 type runCallRecorder struct {

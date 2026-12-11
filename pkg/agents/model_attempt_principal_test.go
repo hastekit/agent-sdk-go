@@ -7,20 +7,18 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
-	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
 // streamingProvider answers every call with one text delta and a completed
-// response, and records who the call's context says it is for.
+// response.
 type streamingProvider struct {
 	llm.Provider
-	who   principal.Principal
-	named bool
+	calls int
 }
 
-func (p *streamingProvider) NewStreamingResponses(ctx context.Context, _ *responses.Request) (chan *responses.ResponseChunk, error) {
-	p.who, p.named = principal.FromContext(ctx)
+func (p *streamingProvider) NewStreamingResponses(context.Context, *responses.Request) (chan *responses.ResponseChunk, error) {
+	p.calls++
 	stream := make(chan *responses.ResponseChunk, 2)
 	stream <- &responses.ResponseChunk{OfOutputTextDelta: &responses.ChunkOutputText[constants.ChunkTypeOutputTextDelta]{Delta: "hi"}}
 	stream <- completedChunk(responses.OutputMessageUnion{OfOutputMessage: &responses.OutputMessage{
@@ -31,20 +29,47 @@ func (p *streamingProvider) NewStreamingResponses(ctx context.Context, _ *respon
 	return stream, nil
 }
 
-// The provider call is where the run's principal goes onto the context, for
-// the gateway and its config store.
-func TestInvokeModelCall_PutsThePrincipalOnTheProvidersContext(t *testing.T) {
-	who := Principal{Tenant: "acme", Subject: "ada@acme.io"}
-	fakeLLM := &streamingProvider{}
+// bindableProvider is a streamingProvider that can be bound to a call, and
+// records each one it was bound to.
+type bindableProvider struct {
+	*streamingProvider
+	bound *[]llm.Call
+}
 
-	_, err := InvokeModelCall(t.Context(), fakeLLM, &ModelCall{Principal: who}, &responses.Request{}, func(*responses.ResponseChunk) {})
+func (p bindableProvider) For(call llm.Call) llm.Provider {
+	*p.bound = append(*p.bound, call)
+	return p
+}
+
+// The provider call is where the run's principal is handed to the provider, as
+// a value: nothing about who the call is for travels on the context.
+func TestInvokeModelCall_BindsTheProviderToThePrincipal(t *testing.T) {
+	who := Principal{Tenant: "acme", Subject: "ada@acme.io"}
+	var bound []llm.Call
+	fakeLLM := bindableProvider{streamingProvider: &streamingProvider{}, bound: &bound}
+
+	_, err := InvokeModelCall(t.Context(), fakeLLM, &ModelCall{Principal: who, Target: "Anthropic/backup"}, &responses.Request{}, func(*responses.ResponseChunk) {})
 	require.NoError(t, err)
-	require.True(t, fakeLLM.named)
-	require.Equal(t, who, fakeLLM.who)
+	require.Equal(t, []llm.Call{{Principal: who, Target: "Anthropic/backup"}}, bound)
 
 	_, err = InvokeModelCall(t.Context(), fakeLLM, &ModelCall{}, &responses.Request{}, func(*responses.ResponseChunk) {})
 	require.NoError(t, err)
-	require.False(t, fakeLLM.named, "a run for nobody names nobody")
+	require.Len(t, bound, 1, "a run for nobody binds nothing")
+	require.Equal(t, 2, fakeLLM.calls)
+}
+
+// A provider that cannot be bound is called as it is; only a target, which it
+// could not honour, is refused.
+func TestInvokeModelCall_APlainProviderIsCalledAsItIs(t *testing.T) {
+	plain := &streamingProvider{}
+
+	_, err := InvokeModelCall(t.Context(), plain, &ModelCall{Principal: Principal{Tenant: "acme"}}, &responses.Request{}, func(*responses.ResponseChunk) {})
+	require.NoError(t, err)
+	require.Equal(t, 1, plain.calls)
+
+	_, err = InvokeModelCall(t.Context(), plain, &ModelCall{Target: "Anthropic/backup"}, &responses.Request{}, func(*responses.ResponseChunk) {})
+	require.ErrorContains(t, err, "does not support explicit target")
+	require.Equal(t, 1, plain.calls)
 }
 
 // Only the loop's own calls stream: a call with a purpose is answered in full

@@ -39,7 +39,7 @@ func (w *AgentWorkflow) Run(restateCtx restate.WorkflowContext, input *WorkflowI
 	// key is the run's execution, not a channel.
 	streamID := input.StreamID
 
-	agent := w.newRestateAgentProxy(restateCtx, agentOptions, input.ProviderConfigKey, streamID)
+	agent := w.newRestateAgentProxy(restateCtx, agentOptions, streamID)
 
 	// The proxy agent receives the broker via AgentOptions and publishes
 	// chunks itself using StreamID. ExecuteLocal owns both stream closure
@@ -63,8 +63,8 @@ func (w *AgentWorkflow) Run(restateCtx restate.WorkflowContext, input *WorkflowI
 	})
 }
 
-func (w *AgentWorkflow) newRestateAgentProxy(restateCtx restate.WorkflowContext, agentOptions *agents.AgentOptions, providerConfigKey string, streamID string) *agents.Agent {
-	return w.proxyAgent(restateCtx, agentOptions, providerConfigKey, streamID, map[string]*agents.Agent{})
+func (w *AgentWorkflow) newRestateAgentProxy(restateCtx restate.WorkflowContext, agentOptions *agents.AgentOptions, streamID string) *agents.Agent {
+	return w.proxyAgent(restateCtx, agentOptions, streamID, map[string]*agents.Agent{})
 }
 
 // proxyAgent builds the workflow-side agent, reusing any it has already built
@@ -79,7 +79,6 @@ func (w *AgentWorkflow) newRestateAgentProxy(restateCtx restate.WorkflowContext,
 func (w *AgentWorkflow) proxyAgent(
 	restateCtx restate.WorkflowContext,
 	agentOptions *agents.AgentOptions,
-	providerConfigKey string,
 	streamID string,
 	built map[string]*agents.Agent,
 ) *agents.Agent {
@@ -89,12 +88,12 @@ func (w *AgentWorkflow) proxyAgent(
 
 	promptProxy := NewRestatePrompt(restateCtx, agentOptions.Instruction, agents.PromptMiddlewaresOf(agentOptions.Middlewares)...)
 
-	llmProxy := NewRestateLLM(restateCtx, agentOptions.LLM, providerConfigKey, w.broker, streamID, agents.ModelCallMiddlewaresOf(agentOptions.Middlewares)...)
+	llmProxy := NewRestateLLM(restateCtx, agentOptions.LLM, w.broker, streamID, agents.ModelCallMiddlewaresOf(agentOptions.Middlewares)...)
 
 	conversationPersistenceProxy := NewRestateConversationPersistence(restateCtx, agentOptions.History.ConversationPersistenceAdapter, agents.HistoryMiddlewaresOf(agentOptions.Middlewares)...)
 	var options []history.ConversationManagerOptions
 	if agentOptions.History.Summarizer != nil {
-		conversationSummarizerProxy := NewRestateConversationSummarizer(restateCtx, agentOptions.History.Summarizer, agentOptions.LLM, providerConfigKey, agents.ModelCallMiddlewaresOf(agentOptions.Middlewares)...)
+		conversationSummarizerProxy := NewRestateConversationSummarizer(restateCtx, agentOptions.History.Summarizer, agentOptions.LLM, agents.ModelCallMiddlewaresOf(agentOptions.Middlewares)...)
 		options = append(options, history.WithSummarizer(conversationSummarizerProxy))
 	}
 	if agentOptions.History.MessageFilter != nil {
@@ -141,7 +140,7 @@ func (w *AgentWorkflow) proxyAgent(
 		DurableStep:  NewRestateDurableStep(restateCtx),
 		// A task's wait outlives this run, so it goes to an invocation of its
 		// own rather than a goroutine that would die with the step.
-		BackgroundRunner: NewRestateBackgroundRunner(restateCtx, agentOptions.Name, providerConfigKey),
+		BackgroundRunner: NewRestateBackgroundRunner(restateCtx, agentOptions.Name),
 	}
 
 	// Built before its edges are wired, and recorded straight away: a target
@@ -163,7 +162,7 @@ func (w *AgentWorkflow) proxyAgent(
 		}
 		agent.AddHandoffs(agents.NewHandoff(
 			h.Name, h.Description,
-			w.proxyAgent(restateCtx, agentOption, providerConfigKey, streamID, built),
+			w.proxyAgent(restateCtx, agentOption, streamID, built),
 		))
 	}
 

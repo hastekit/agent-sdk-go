@@ -8,9 +8,15 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/speech"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/transcription"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
+// Request is one gateway request: a body for one modality, and who it is for.
 type Request struct {
+	// Principal is who the request is made for. Middleware and the config
+	// store read it here; it is never sent to the provider.
+	Principal principal.Principal
+
 	OfEmbeddingsInput     *embeddings.Request
 	OfResponsesInput      *responses.Request
 	OfChatCompletionInput *chat_completion.Request

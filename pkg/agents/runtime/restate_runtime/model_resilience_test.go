@@ -34,7 +34,7 @@ func (p *resilienceProvider) NewStreamingResponses(context.Context, *responses.R
 func TestModelResilienceReturnsTerminalStepOutcome(t *testing.T) {
 	for _, committed := range []bool{false, true} {
 		p := &resilienceProvider{committed: committed}
-		worker := NewRestateLLM(nil, p, "", nil, "stream", agentmiddleware.NewRetry(agentmiddleware.RetryConfig{MaxAttempts: 2, InitialBackoff: time.Nanosecond})).(*RestateLLM)
+		worker := NewRestateLLM(nil, p, nil, "stream", agentmiddleware.NewRetry(agentmiddleware.RetryConfig{MaxAttempts: 2, InitialBackoff: time.Nanosecond})).(*RestateLLM)
 		_, err := worker.invoke(t.Context(), &agents.ModelCall{}, &responses.Request{}, func(*responses.ResponseChunk) {})
 		require.Error(t, err)
 		require.EqualValues(t, 597, restate.ErrorCode(err))
