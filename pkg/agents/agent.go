@@ -493,12 +493,6 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 	// Add the incoming message to the run, with what the turn tells the model.
 	run.AddMessages(ctx, withContextBlock(in.Message, in.Context), history.AsInput())
 
-	// Threads saved before RunState recorded activations kept them in State.
-	if legacy := run.State[legacyActivatedDeferredToolsKey]; legacy != "" {
-		run.RunState.ActivateDeferredTools(strings.Split(legacy, ",")...)
-		delete(run.State, legacyActivatedDeferredToolsKey)
-	}
-
 	// A turn made only of tool outputs that answer nothing — a client tool's
 	// result arriving after its run moved on — leaves the model nothing to
 	// respond to, so the run ends without calling it.

@@ -130,10 +130,6 @@ func (t *ToolSearchTool) hasDeferred(name string) bool {
 	return false
 }
 
-// legacyActivatedDeferredToolsKey is where threads saved before
-// RunState.ActivatedDeferredTools kept a ToolSearch's activations.
-const legacyActivatedDeferredToolsKey = "activated_deferred_tools"
-
 // Field weights for the BM25 index. A query word that is part of a tool's
 // name says more about the tool than one in its description, and parameter
 // text is the weakest signal: it says what a tool takes, not what it does.

@@ -8,7 +8,6 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
-	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"github.com/stretchr/testify/require"
@@ -331,19 +330,4 @@ func TestDeferredActivationsLastForTheThread(t *testing.T) {
 
 	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-activation", Message: userMessage("and again")}), agentstate.RunStatusCompleted)
 	require.Equal(t, []string{"send_email"}, deferredToolNames(llm.request(3).Tools), "the next turn still offers it")
-}
-
-// A thread saved when activations lived in the run's state keeps them: the
-// next run moves them into RunState and offers the tools.
-func TestDeferredActivationsMoveFromTheOldStateKey(t *testing.T) {
-	store := history.NewInMemoryConversationPersistence()
-	require.NoError(t, store.SaveMessages(t.Context(), "test", "", "", false, "run-0", "", "thread-legacy", "c1",
-		[]history.Message{userMessage("earlier")},
-		map[string]any{"state": map[string]any{"activated_deferred_tools": "send_email"}, "run_state": map[string]any{"current_step": "complete"}}))
-	llm := &scriptedLLM{script: []*responses.Response{textResponse("done")}}
-	tools := []agents.Tool{deferredTool("get_user_name_by_id", "Look up a user's name"), deferredTool("send_email", "Send an email")}
-	agent := newScriptedAgent("main", llm, history.NewConversationManager(store), nil, tools, nil)
-
-	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-legacy", Message: userMessage("now")}), agentstate.RunStatusCompleted)
-	require.Equal(t, []string{"send_email"}, deferredToolNames(llm.request(0).Tools))
 }
