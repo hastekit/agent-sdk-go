@@ -232,7 +232,10 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		var lastAgent string
 		var contextTokens, pendingContextTokens int
 		var backgroundTasks map[string]agentstate.BackgroundTask
+		var activated []string
 		if cr.RunState != nil {
+			// Deferred tools a search made available stay so for the thread.
+			activated = cr.RunState.ActivatedDeferredTools
 			lastAgent = cr.RunState.LastAgentName
 			backgroundTasks = cr.RunState.BackgroundTasks
 			contextTokens = cr.RunState.ContextTokens
@@ -251,6 +254,7 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		cr.RunState.ContextTokens = contextTokens
 		cr.RunState.PendingContextTokens = pendingContextTokens
 		cr.RunState.BackgroundTasks = backgroundTasks
+		cr.RunState.ActivatedDeferredTools = activated
 	} else {
 		// Continuing the previous run
 		runID = cr.previousRunId

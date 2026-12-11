@@ -493,6 +493,12 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 	// Add the incoming message to the run, with what the turn tells the model.
 	run.AddMessages(ctx, withContextBlock(in.Message, in.Context), history.AsInput())
 
+	// Threads saved before RunState recorded activations kept them in State.
+	if legacy := run.State[legacyActivatedDeferredToolsKey]; legacy != "" {
+		run.RunState.ActivateDeferredTools(strings.Split(legacy, ",")...)
+		delete(run.State, legacyActivatedDeferredToolsKey)
+	}
+
 	// A turn made only of tool outputs that answer nothing — a client tool's
 	// result arriving after its run moved on — leaves the model nothing to
 	// respond to, so the run ends without calling it.
@@ -843,14 +849,13 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			}
 
 			var activatedDeferredToolsDef []responses.ToolUnion
-			if str, ok := run.State["activated_deferred_tools"]; ok {
-				activatedToolNames := strings.Split(str, ",")
+			if activated := run.RunState.ActivatedDeferredTools; len(activated) > 0 {
 				for _, tool := range deferredTools {
 					descriptor := tool.GetToolDescriptor()
 					if descriptor == nil || descriptor.ToolUnion.OfFunction == nil {
 						continue
 					}
-					if slices.Contains(activatedToolNames, descriptor.ToolUnion.OfFunction.Name) {
+					if slices.Contains(activated, descriptor.ToolUnion.OfFunction.Name) {
 						activatedDeferredToolsDef = append(activatedDeferredToolsDef, descriptor.ToolUnion)
 					}
 				}
@@ -1086,6 +1091,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							Context:             in.Context,
 							Principal:           in.Principal,
 							State:               maps.Clone(run.State),
+							RunState:            run.RunState.Clone(),
 							ShouldResume:        resuming,
 							ResumeMessages:      resumeMessages,
 							Progress:            e.progressReporter(in.StreamID, toolCall.CallID, toolCall.Name),
@@ -1165,6 +1171,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 				if toolResult.StateUpdates != nil {
 					maps.Copy(run.State, toolResult.StateUpdates)
 				}
+				run.RunState.ActivateDeferredTools(toolResult.ActivatedDeferredTools...)
 
 				// Tool had interrupts, don't count it as completed
 				if len(toolResult.Interrupts) > 0 {

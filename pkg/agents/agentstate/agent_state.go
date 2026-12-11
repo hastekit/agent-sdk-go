@@ -2,6 +2,7 @@ package agentstate
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"time"
 
@@ -62,6 +63,11 @@ type RunState struct {
 	QueuedRejections []string           `json:"queued_rejections,omitempty"`
 	QueuedMessages   []messages.Message `json:"queued_messages,omitempty"`
 	TraceID          string             `json:"traceid"`
+
+	// ActivatedDeferredTools are the deferred tools a ToolSearch call made
+	// available, in the order they were activated. They stay available for
+	// the rest of the thread.
+	ActivatedDeferredTools []string `json:"activated_deferred_tools,omitempty"`
 
 	// PendingTools is a work list of tools to be executed immediately
 	PendingToolCalls []responses.FunctionCallMessage `json:"pending_tool_calls,omitempty"`
@@ -146,6 +152,33 @@ func (s *RunState) AddBackgroundTask(task BackgroundTask) {
 // The list is what the thread is still waiting on, carried from run to run, so
 // something has to take entries out of it or a thread would report a task as
 // working forever.
+// ActivateDeferredTools adds names to ActivatedDeferredTools, skipping any
+// already there.
+func (s *RunState) ActivateDeferredTools(names ...string) {
+	for _, name := range names {
+		if name != "" && !slices.Contains(s.ActivatedDeferredTools, name) {
+			s.ActivatedDeferredTools = append(s.ActivatedDeferredTools, name)
+		}
+	}
+}
+
+// Clone returns a copy of s that shares nothing with it, for code that may
+// read it but must not change the run's.
+func (s *RunState) Clone() *RunState {
+	if s == nil {
+		return nil
+	}
+	data, err := json.Marshal(s)
+	if err != nil {
+		return nil
+	}
+	var clone RunState
+	if err := json.Unmarshal(data, &clone); err != nil {
+		return nil
+	}
+	return &clone
+}
+
 func (s *RunState) CompleteBackgroundTask(taskID string) {
 	if s == nil || taskID == "" {
 		return
@@ -398,6 +431,10 @@ func (s *RunState) ToMeta(opts ...MetaOption) map[string]any {
 		runStateMap["background_tasks"] = s.BackgroundTasks
 	}
 
+	if len(s.ActivatedDeferredTools) > 0 {
+		runStateMap["activated_deferred_tools"] = s.ActivatedDeferredTools
+	}
+
 	meta := map[string]any{"run_state": runStateMap}
 	if !s.StartedAt.IsZero() {
 		meta[StartedAtMetaKey] = s.StartedAt.UTC().Format(time.RFC3339Nano)
@@ -590,6 +627,12 @@ func LoadRunStateFromMeta(meta map[string]any) *RunState {
 
 	if lastAgentName, ok := runStateData["last_agent_name"].(string); ok {
 		state.LastAgentName = lastAgentName
+	}
+
+	if activated, ok := runStateData["activated_deferred_tools"]; ok {
+		if data, err := sonic.Marshal(activated); err == nil {
+			_ = sonic.Unmarshal(data, &state.ActivatedDeferredTools)
+		}
 	}
 
 	return state

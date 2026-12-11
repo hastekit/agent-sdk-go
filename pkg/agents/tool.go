@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
 
@@ -31,6 +32,11 @@ type ToolCall struct {
 	// to it on the far side reach nothing; it is copied locally too, so that
 	// mistake fails the same way in both places instead of only in production.
 	State map[string]string `json:"state,omitempty"`
+
+	// RunState is a copy of the run's bookkeeping when the call was made: its
+	// step, usage, background tasks, activated deferred tools. Read it; the
+	// loop alone changes the run's.
+	RunState *agentstate.RunState `json:"run_state,omitempty"`
 
 	// ShouldResume tells Execute to continue an in-flight call
 	// instead of starting a fresh one. The tool implementation reads
@@ -77,6 +83,10 @@ type ToolCallResponse struct {
 	*responses.FunctionCallOutputMessage
 	StateUpdates map[string]string     `json:"state_updates,omitempty"`
 	Interrupts   []responses.Interrupt `json:"interrupts,omitempty"`
+
+	// ActivatedDeferredTools names deferred tools to make available from the
+	// next model call on; the loop records them in RunState.
+	ActivatedDeferredTools []string `json:"activated_deferred_tools,omitempty"`
 
 	// TaskID says the tool has started work that outlives this call, and
 	// names it. The Output alongside it is what the model reads now — "started
