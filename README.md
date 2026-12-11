@@ -558,6 +558,36 @@ is left unanswered if the run has used up `MaxLoops` or is a `SingleTurn` agent,
 arrives after that last check, as the run is finishing. Clients should treat a
 message as delivered only once the run announces taking it in.
 
+#### Turn context
+
+`AgentInput.Context` is what a turn tells the model about where it was sent
+from: the page on screen, the selected text, the channel being edited.
+
+```go
+handle, err := agent.Execute(ctx, &agents.AgentInput{
+    ThreadID: "thread", Principal: who,
+    Message:  hastekit.UserTurn("Fill the gaps."),
+    Context: []agents.ContextItem{
+        {Description: "channelId", Value: "ch-1"},
+        {Description: "page", Value: "/schedule"},
+    },
+})
+```
+
+The agent renders it as a `<context>` block on the turn's user message, one
+`description: value` line each, so every caller gets the same block: an AG-UI
+request, a scheduled job, your own code. The block is saved with the message;
+AG-UI strips it when it reads a thread back for a client.
+
+The run's tool calls carry it as `call.Context`, and templates read an item by
+its description: `{{Context.channelId}}` in a prompt
+(`prompts.ResolveTemplate`) or in per-call MCP metadata.
+
+A run a turn starts is not a turn of its own: a sub-agent's, or one a
+background result woke. It gets the turn's context as
+`AgentInput.InheritedContext`, which its tool calls carry and its model is not
+shown again.
+
 ### AG-UI
 
 Agents are served to the browser over the [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui) — the standard event-stream protocol that frontend agent frameworks (CopilotKit, raw `@ag-ui/client`, etc.) speak. The `pkg/agui` package translates the SDK's streaming chunks into canonical AG-UI events (text messages, reasoning, tool calls, steps, human-in-the-loop interrupts) over SSE:
@@ -878,9 +908,9 @@ contract, selection, caching, and connector management APIs.
 #### Per-call MCP metadata
 
 `ServerConfig.Meta` supports nested `{{key}}` string templates resolved
-immediately before execution, from the call's scope over its
-`ToolCall.RunContext`: the scope keys above, plus whatever the turn put in its
-run context. The scope's keys win. Use it for what belongs to one call of one
+immediately before execution, from `ToolCall.TemplateData()`: the scope keys
+above, over the turn's context as `{{Context.x}}`, over the call's run context.
+The scope's keys win. Use it for what belongs to one call of one
 turn, such as a run ID, instead of headers: metadata does not affect connection
 or schema cache keys. The MCP server reads `req.Params.Meta`. Resolution
 happens inside Temporal activities or Restate steps, so retries use the
@@ -1321,7 +1351,7 @@ Notes:
 
 - **Answering is a return, not an error.** Return a result without calling `next` and the real call never happens; the model reads what you returned. An error of your own ends the run, and under Temporal or Restate it is not retried — what you refused once you would refuse again (`agents.IsToolCallAborted`, `agents.IsModelCallAborted`). An error `next` hands back is the tool's or the provider's — pass it through as it came, wrapped or not, and it keeps the classification the runtime gives that kind of failure.
 - **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: a `map[string]string` of your own named facts about the caller, such as `{"tenant": "acme", "user": "ada@acme.io"}`. The SDK reads no key itself; it is saved and traced with the run (one `principal.<key>` span attribute per fact), so keep secrets out of it. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. With AG-UI, name it per request with `agui.WithPrincipalResolver`; a routine's with `routines.AgentExecutor.PrincipalResolver`.
-- **Run context comes along too.** `call.RunContext` is the per-run map you set on `AgentInput`: data for prompts and per-call MCP metadata. It is not identity and no connection depends on it; use `Principal` for that.
+- **Run context comes along too.** `call.RunContext` is the per-run map you set on `AgentInput`: data for prompts and per-call MCP metadata. `call.Context` is the turn's context. Neither is identity and no connection depends on them; use `Principal` for that.
 - **Every model call a run makes goes through `WrapModelCall`.** The loop's calls have an empty `call.Purpose`. A summary of older history is the run's call as well, marked `agents.ModelCallPurposeSummary`: the summarizer owns no provider, and makes its call through the run. Calls with a purpose never stream to the client. To make a one-off call outside any run through the same middleware, use `agent.CallModel(ctx, &agents.ModelCall{Principal: who, Purpose: "..."}, request)`.
 - **The tool arrives as plain data.** `tool` is the same `*agents.BaseTool` its `GetToolDescriptor` returns — name, schema, annotations, meta — because the real tool may be a proxy for one running in another process. It is always non-nil.
 - **Middlewares nest in registration order, the first outermost.** The first registered sees a request first and a result last. A middleware that answers without calling `next` skips every middleware inside it.
@@ -1461,6 +1491,18 @@ where they took a namespace and a run context.
 - Temporal: the MCP and skill activities take a scope, so their argument lists
   changed. Let in-flight workflows drain before deploying, or an activity
   scheduled by the old code fails to decode under the new.
+
+Migration: a turn's context is `AgentInput.Context`, and the agent renders it.
+
+- The AG-UI handler no longer appends the `<context>` block to the message or
+  copies the request's `context` into `RunContext["Context"]`. A tool that
+  read `call.RunContext["Context"]` reads `call.Context`
+  (`agents.ContextValues(call.Context)` for the same map). `{{Context.x}}` in
+  prompts and per-call metadata resolves as before.
+- A caller that built the `<context>` block itself sets `AgentInput.Context`
+  instead.
+- `agui.InputContext` is an alias of `agents.ContextItem`.
+- `Scope.CallTemplateData(runContext)` is `ToolCall.TemplateData()`.
 
 #### Limiting tool response size
 

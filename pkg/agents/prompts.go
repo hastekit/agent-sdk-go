@@ -16,7 +16,9 @@ type DeferredToolInfo struct {
 }
 
 type Dependencies struct {
-	RunContext    map[string]any
+	RunContext map[string]any
+	// Context is the turn's context, which a template reads as {{Context.x}}.
+	Context       []ContextItem
 	Handoffs      []*Handoff
 	DeferredTools []DeferredToolInfo
 

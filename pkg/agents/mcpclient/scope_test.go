@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -57,4 +58,23 @@ func TestConnectionRefusesATemplateOutsideTheScope(t *testing.T) {
 			require.ErrorContains(t, err, "not available")
 		})
 	}
+}
+
+// Per-call metadata reads the turn's typed context as {{Context.x}}; an item
+// the turn did not send reads as empty.
+func TestMetaReadsTheTurnsContext(t *testing.T) {
+	call := &agents.ToolCall{
+		Principal: agents.Principal{"tenant": "amg1"},
+		Context:   []agents.ContextItem{{Description: "channelId", Value: "ch-1"}},
+	}
+	meta := resolveMeta(mcp.Meta{
+		"x-channel-id":           "{{Context.channelId}}",
+		"x-websocket-session-id": "{{Context.sessionId}}",
+		"tenant":                 "{{Principal.tenant}}",
+	}, call.TemplateData())
+	require.Equal(t, mcp.Meta{"x-channel-id": "ch-1", "x-websocket-session-id": "", "tenant": "amg1"}, meta)
+
+	// A call with no context at all still resolves, to nothing.
+	meta = resolveMeta(mcp.Meta{"x-channel-id": "{{Context.channelId}}"}, (&agents.ToolCall{}).TemplateData())
+	require.Equal(t, mcp.Meta{"x-channel-id": ""}, meta)
 }

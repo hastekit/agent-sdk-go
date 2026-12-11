@@ -19,7 +19,6 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
-	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/routines"
 )
@@ -776,11 +775,6 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		sdkMessages = input.ToSDKMessages()
 	}
 
-	// Surface the AG-UI grounding context to the model as a content
-	// block on the user message, wrapped in <context></context>, in
-	// addition to exposing it to prompt templates via RunContext below.
-	appendContextBlock(sdkMessages, input.Context)
-
 	// A thread always streams on the same channel, so a client that
 	// reconnects can find the run without having kept the id.
 	streamID := agents.StreamIDForThread(requestNamespace(r), input.ThreadID)
@@ -843,12 +837,13 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		StreamID:    streamID,
 		Message:     turn,
 		Principal:   requestPrincipal(r),
-		// Fold AG-UI context into the prompt RunContext. forwardedProps
-		// and state land at top-level keys so prompt templates can
-		// reach them via {{State.x}} / {{ForwardedProps.y}}.
+		// The AG-UI grounding context is the turn's context: the agent
+		// renders it on the user message and hands it to tool calls.
+		Context: input.Context,
+		// forwardedProps and state land at top-level keys so prompt
+		// templates can reach them via {{State.x}} / {{ForwardedProps.y}}.
 		GroupID: history.DefaultGroupID,
 		RunContext: map[string]any{
-			"Context":        contextFromAGUI(input.Context),
 			"ForwardedProps": input.ForwardedProps,
 			"State":          input.State,
 			"Header":         collectHeaders(r.Header),
@@ -878,64 +873,6 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		_, err := handle.Wait(ctx)
 		return err
 	})
-}
-
-// appendContextBlock renders the AG-UI grounding context as a
-// <context></context> text block and appends it to the last user
-// message's content, so the model sees it inline with the turn. It is
-// a no-op when there is no context or no user message to attach it to.
-func appendContextBlock(msgs []responses.InputMessageUnion, items []InputContext) {
-	block := contextBlock(items)
-	if block == "" {
-		return
-	}
-	for i := len(msgs) - 1; i >= 0; i-- {
-		im := msgs[i].OfInputMessage
-		if im == nil || im.Role != constants.RoleUser {
-			continue
-		}
-		im.Content = append(im.Content, responses.InputContentUnion{
-			OfInputText: &responses.InputTextContent{Text: block},
-		})
-		return
-	}
-}
-
-// contextBlock formats the AG-UI context list as a single
-// <context></context> string, one "description: value" line per item.
-// Returns "" when there is nothing to render.
-func contextBlock(items []InputContext) string {
-	var b strings.Builder
-	for _, c := range items {
-		if c.Description == "" && c.Value == "" {
-			continue
-		}
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		if c.Description != "" {
-			b.WriteString(c.Description)
-			b.WriteString(": ")
-		}
-		b.WriteString(c.Value)
-	}
-	if b.Len() == 0 {
-		return ""
-	}
-	return "<context>\n" + b.String() + "\n</context>"
-}
-
-// contextFromAGUI turns the AG-UI context list into a description→value
-// map suitable for prompt template substitution.
-func contextFromAGUI(items []InputContext) map[string]any {
-	out := make(map[string]any, len(items))
-	for _, c := range items {
-		if c.Description == "" {
-			continue
-		}
-		out[c.Description] = c.Value
-	}
-	return out
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {

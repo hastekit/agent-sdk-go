@@ -105,7 +105,7 @@ func (c *McpTool) Execute(ctx context.Context, params *agents.ToolCall) (*agents
 	// Call the MCP tool. When the run wired a progress sink, attach a
 	// progress token so the server streams notifications/progress back
 	// through handleProgressNotification for the duration of the call.
-	callParams, cleanup := newCallToolParams(resolveMeta(c.Meta, params.Scope().CallTemplateData(params.RunContext)), params.Name, args, params)
+	callParams, cleanup := newCallToolParams(resolveMeta(c.Meta, params.TemplateData()), params.Name, args, params)
 	defer cleanup()
 
 	// When resuming, carry the user's answer to the question the server asked
@@ -208,7 +208,7 @@ func (c *LazyMcpTool) Execute(ctx context.Context, params *agents.ToolCall) (_ *
 		}
 	}
 
-	meta := resolveMeta(c.meta, params.Scope().CallTemplateData(params.RunContext))
+	meta := resolveMeta(c.meta, params.TemplateData())
 
 	cli, release, checkoutErr := checkoutSession(ctx, c.conn)
 	if checkoutErr != nil {

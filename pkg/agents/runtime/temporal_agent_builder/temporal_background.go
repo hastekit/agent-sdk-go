@@ -117,16 +117,17 @@ func (a *AgentBuilder) BackgroundTask(ctx workflow.Context, in *BackgroundTaskIn
 		ParentClosePolicy: enums.PARENT_CLOSE_POLICY_ABANDON,
 	})
 	run := workflow.ExecuteChildWorkflow(runCtx, WorkflowName, in.Snapshot, &agents.AgentInput{
-		Namespace:   in.Ref.Namespace,
-		ThreadID:    in.Ref.ThreadID,
-		SessionID:   in.Ref.SessionID,
-		StreamID:    in.Ref.ThreadStreamID,
-		RunContext:  in.Ref.RunContext,
-		Principal:   in.Ref.Principal,
-		Skills:      in.Ref.Skills,
-		MCP:         in.Ref.MCP,
-		ClientTools: in.Ref.ClientTools,
-		Message:     decision.Message,
+		Namespace:        in.Ref.Namespace,
+		ThreadID:         in.Ref.ThreadID,
+		SessionID:        in.Ref.SessionID,
+		StreamID:         in.Ref.ThreadStreamID,
+		RunContext:       in.Ref.RunContext,
+		InheritedContext: in.Ref.Context,
+		Principal:        in.Ref.Principal,
+		Skills:           in.Ref.Skills,
+		MCP:              in.Ref.MCP,
+		ClientTools:      in.Ref.ClientTools,
+		Message:          decision.Message,
 	})
 	return run.GetChildWorkflowExecution().Get(runCtx, nil)
 }

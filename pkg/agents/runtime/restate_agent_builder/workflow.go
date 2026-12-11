@@ -72,21 +72,23 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 		return nil, err
 	}
 	return agent.ExecuteWithoutTrace(ctx, &agents.AgentInput{
-		Namespace:      input.Namespace,
-		GroupID:        input.GroupID,
-		ParentThreadID: input.ParentThreadID,
-		Hidden:         input.Hidden,
-		RunID:          input.RunID,
-		ThreadID:       input.ThreadID,
-		SessionID:      input.SessionID,
-		PreviousRunID:  input.PreviousRunID,
-		Message:        input.Message,
-		RunContext:     input.RunContext,
-		Principal:      input.Principal,
-		Skills:         input.Skills,
-		MCP:            input.MCP,
-		ClientTools:    input.ClientTools,
-		StreamID:       streamID,
+		Namespace:        input.Namespace,
+		GroupID:          input.GroupID,
+		ParentThreadID:   input.ParentThreadID,
+		Hidden:           input.Hidden,
+		RunID:            input.RunID,
+		ThreadID:         input.ThreadID,
+		SessionID:        input.SessionID,
+		PreviousRunID:    input.PreviousRunID,
+		Message:          input.Message,
+		RunContext:       input.RunContext,
+		Context:          input.Context,
+		InheritedContext: input.InheritedContext,
+		Principal:        input.Principal,
+		Skills:           input.Skills,
+		MCP:              input.MCP,
+		ClientTools:      input.ClientTools,
+		StreamID:         streamID,
 	})
 }
 

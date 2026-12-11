@@ -52,16 +52,25 @@ func TestScopeTemplateData(t *testing.T) {
 	}
 }
 
-// Per-call templates see the run context too, and the scope's keys win.
-func TestScopeCallTemplateData(t *testing.T) {
-	scope := agents.Scope{Principal: agents.Principal{"tenant": "acme"}, ThreadID: "thread"}
-	runContext := map[string]any{
-		"run_id":    "run-1",
-		"Principal": map[string]any{"tenant": "spoofed"},
-		"Thread":    map[string]any{"ID": "spoofed"},
-		"Namespace": "spoofed",
+// Per-call templates see the turn's context and the run context too, and the
+// scope's keys win.
+func TestToolCallTemplateData(t *testing.T) {
+	call := &agents.ToolCall{
+		Principal: agents.Principal{"tenant": "acme"}, ThreadID: "thread",
+		Context: []agents.ContextItem{{Description: "channelId", Value: "ch-1"}},
+		RunContext: map[string]any{
+			"run_id":    "run-1",
+			"Context":   map[string]any{"channelId": "from the run context"},
+			"Principal": map[string]any{"tenant": "spoofed"},
+			"Thread":    map[string]any{"ID": "spoofed"},
+			"Namespace": "spoofed",
+		},
 	}
-	data := scope.CallTemplateData(runContext)
-	require.Equal(t, "run-1/acme/thread/", utils.TryAndParseAsTemplate("{{run_id}}/{{Principal.tenant}}/{{Thread.ID}}/{{Namespace}}", data))
-	require.Equal(t, "spoofed", runContext["Namespace"], "the run context is left as it was")
+	data := call.TemplateData()
+	require.Equal(t, "run-1/ch-1/acme/thread/", utils.TryAndParseAsTemplate("{{run_id}}/{{Context.channelId}}/{{Principal.tenant}}/{{Thread.ID}}/{{Namespace}}", data))
+	require.Equal(t, "spoofed", call.RunContext["Namespace"], "the run context is left as it was")
+
+	// A call without a typed context reads whatever its run context carries.
+	call.Context = nil
+	require.Equal(t, "from the run context", utils.TryAndParseAsTemplate("{{Context.channelId}}", call.TemplateData()))
 }

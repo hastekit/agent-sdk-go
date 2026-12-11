@@ -66,6 +66,10 @@ type BackgroundTaskRef struct {
 	// run started by its completion carries the same per-tenant data.
 	RunContext map[string]any `json:"run_context,omitempty"`
 
+	// Context is the context of the turn that started the task; the task's
+	// wait and the run its completion starts carry it.
+	Context []ContextItem `json:"context,omitempty"`
+
 	// Principal is who the run that started the task acts for; the task's
 	// wait and the run its completion starts act for the same.
 	Principal Principal `json:"principal,omitzero"`
@@ -384,16 +388,18 @@ func (s *backgroundSupervisor) deliver(ctx context.Context, agent *Agent, ref Ba
 	}
 
 	handle, err := agent.Execute(ctx, &AgentInput{
-		Namespace:   ref.Namespace,
-		ThreadID:    ref.ThreadID,
-		SessionID:   ref.SessionID,
-		StreamID:    ref.ThreadStreamID,
-		RunContext:  ref.RunContext,
-		Principal:   ref.Principal,
-		Skills:      ref.Skills,
-		MCP:         ref.MCP,
-		ClientTools: ref.ClientTools,
-		Message:     msg,
+		Namespace:  ref.Namespace,
+		ThreadID:   ref.ThreadID,
+		SessionID:  ref.SessionID,
+		StreamID:   ref.ThreadStreamID,
+		RunContext: ref.RunContext,
+		// The model read this context when the task was started.
+		InheritedContext: ref.Context,
+		Principal:        ref.Principal,
+		Skills:           ref.Skills,
+		MCP:              ref.MCP,
+		ClientTools:      ref.ClientTools,
+		Message:          msg,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to start a run for a background task result",
@@ -502,6 +508,7 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 		ThreadStreamID: in.StreamID,
 		RunID:          runID,
 		RunContext:     in.RunContext,
+		Context:        in.turnContext(),
 		Principal:      in.Principal,
 		ClientTools:    slices.Clone(in.ClientTools),
 		MCP:            in.MCP.Clone(),

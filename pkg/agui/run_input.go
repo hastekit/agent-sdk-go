@@ -79,15 +79,10 @@ type InputTool struct {
 	Parameters  map[string]any `json:"parameters"`
 }
 
-// InputContext is the AG-UI "additional grounding context" field —
-// short string snippets the agent should treat as authoritative
-// background (current page URL, selected text, etc.). The handler
-// flattens these into the run's RunContext so prompt templates can
-// reference them via {{Context.X}} macros.
-type InputContext struct {
-	Description string `json:"description"`
-	Value       string `json:"value"`
-}
+// InputContext is one item of the AG-UI "additional grounding context"
+// field: what the turn tells the model about where it was sent from (the
+// current page, the selected text). It becomes the run's AgentInput.Context.
+type InputContext = agents.ContextItem
 
 // Validate sanity-checks the input shape before we burn an agent
 // invocation on it. Returns a structured error so the handler can

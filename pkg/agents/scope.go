@@ -39,11 +39,11 @@ func (s Scope) TemplateData() map[string]any {
 	return s.overlay(nil)
 }
 
-// CallTemplateData is TemplateData over the turn's run context, for templates
-// that belong to one tool call rather than to a connection. The scope's keys
-// win.
-func (s Scope) CallTemplateData(runContext map[string]any) map[string]any {
-	return s.overlay(runContext)
+// TemplateData is what a template that belongs to one tool call reads, such
+// as an MCP server's per-call metadata: the call's scope, over its turn's
+// context as {{Context.x}}, over its run context. The scope's keys win.
+func (c *ToolCall) TemplateData() map[string]any {
+	return c.Scope().overlay(TemplateData(c.RunContext, c.Context))
 }
 
 func (s Scope) overlay(base map[string]any) map[string]any {

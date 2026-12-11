@@ -149,16 +149,17 @@ func DefaultResolver(prompt string, data map[string]any) (string, error) {
 	return utils.ExecuteTemplate(tmpl, data)
 }
 
-// ResolveTemplate fills the prompt's {{ placeholders }} from the run context.
-// A run that carries no context leaves the prompt alone, so a prompt that
-// happens to contain braces is not a startup failure for runs that never
-// meant to template it.
+// ResolveTemplate fills the prompt's {{ placeholders }} from the run context
+// and the turn's context ({{Context.x}}). A run that carries neither leaves
+// the prompt alone, so a prompt that happens to contain braces is not a
+// startup failure for runs that never meant to template it.
 func ResolveTemplate(prompt string, deps *agents.Dependencies) (string, error) {
-	if deps.RunContext == nil {
+	data := agents.TemplateData(deps.RunContext, deps.Context)
+	if data == nil {
 		return prompt, nil
 	}
 
-	return DefaultResolver(prompt, deps.RunContext)
+	return DefaultResolver(prompt, data)
 }
 
 // ResolveSkills appends the catalogue of skills the agent was given: the

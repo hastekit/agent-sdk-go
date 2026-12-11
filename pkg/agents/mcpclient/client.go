@@ -205,8 +205,9 @@ func withSchemaCache(cache SchemaCache) serverOption {
 
 // withMeta configures tools/call metadata. String values (including nested maps
 // and arrays) are {{key}} templates resolved per call, against the call's scope
-// over its RunContext (agents.Scope.CallTemplateData): metadata belongs to one
-// call of one turn, where headers belong to the connection. Non-string values
+// over its turn's context and run context (agents.ToolCall.TemplateData):
+// metadata belongs to one call of one turn, where headers belong to the
+// connection. Non-string values
 // retain their types.
 // Resolved values never enter schema caches, tool descriptors, or connection keys.
 func withMeta(m map[string]any) serverOption {
