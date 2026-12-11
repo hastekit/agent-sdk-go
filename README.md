@@ -1393,8 +1393,8 @@ referring to gateway middleware.
 Migration: `history.HistorySummarizer.Summarize` takes a `history.ModelCaller`
 as its last argument, and `LLMHistorySummarizerOptions.LLM` is gone: the LLM
 summarizer calls the agent's model through the run. Set
-`LLMHistorySummarizerOptions.Model` (`"Provider/model"`) to summarize with a
-different one. `ConversationRunManager.GetMessages` takes the caller too.
+`LLMHistorySummarizerOptions.ModelName` (`"Provider/model"`) to summarize with
+a different one. `ConversationRunManager.GetMessages` takes the caller too.
 
 #### Limiting tool response size
 

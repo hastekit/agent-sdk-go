@@ -120,30 +120,30 @@ func TestPrincipal_BackgroundTaskAndItsWakeActForTheSame(t *testing.T) {
 // middleware, for the run's principal, marked as a summary.
 func TestSummary_IsTheRunsOwnModelCall(t *testing.T) {
 	recorded := &modelCalls{}
-	llm := &scriptedLLM{script: []*responses.Response{textResponse("notes so far"), textResponse("done")}}
+	agentLLM := &scriptedLLM{script: []*responses.Response{textResponse("notes so far"), textResponse("done")}}
 	manager := history.NewConversationManager(history.NewInMemoryConversationPersistence())
 	summarized := false
-	manager.Summarizer = eventSummarizer{enabled: true, runWith: func(ctx context.Context, messages []history.Message, model history.ModelCaller) (*history.SummaryResult, error) {
+	manager.Summarizer = eventSummarizer{enabled: true, runWith: func(ctx context.Context, messages []history.Message, llm history.ModelCaller) (*history.SummaryResult, error) {
 		if summarized {
 			return nil, nil
 		}
 		summarized = true
-		require.NotNil(t, model, "the loop hands the summarizer its model caller")
-		_, err := model.CallModel(ctx, "", &responses.Request{})
+		require.NotNil(t, llm, "the loop hands the summarizer its model caller")
+		_, err := llm.CallModel(ctx, "", &responses.Request{})
 		require.NoError(t, err)
 		return &history.SummaryResult{MessagesToKeep: messages}, nil
 	}}
 	agent := agents.NewAgent(&agents.AgentOptions{
 		Name: "main", History: manager, StreamBroker: streambroker.NewMemoryStreamBroker(),
 		Middlewares: []agents.Middleware{recorded},
-	}).WithLLM(llm)
+	}).WithLLM(agentLLM)
 
 	_, err := agent.ExecuteLocal(t.Context(), &agents.AgentInput{
 		Namespace: "test", ThreadID: "thread-summary", StreamID: "stream", Message: userMessage("hello"), Principal: ada,
 	})
 	require.NoError(t, err)
 
-	require.Equal(t, 2, llm.callCount(), "the summary went to the agent's model")
+	require.Equal(t, 2, agentLLM.callCount(), "the summary went to the agent's model")
 	calls := recorded.calls()
 	require.Len(t, calls, 2)
 	require.Equal(t, agents.ModelCallPurposeSummary, calls[0].Purpose)

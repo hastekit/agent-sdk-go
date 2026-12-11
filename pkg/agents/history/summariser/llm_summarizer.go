@@ -21,7 +21,7 @@ import (
 // It owns no provider: the call is the run's, made through the ModelCaller
 // Summarize is handed, so it carries the run's identity and middleware.
 type LLMHistorySummarizer struct {
-	model           string
+	modelName       string
 	instruction     agents.SystemPromptProvider
 	tokenThreshold  int
 	keepRecentCount int // Number of recent messages to keep unsummarized
@@ -29,9 +29,9 @@ type LLMHistorySummarizer struct {
 }
 
 type LLMHistorySummarizerOptions struct {
-	// Model routes the summary to another model than the agent's, as
+	// ModelName routes the summary to another model than the agent's, as
 	// "Provider/model". Empty uses the agent's.
-	Model           string
+	ModelName       string
 	Instruction     agents.SystemPromptProvider
 	TokenThreshold  int
 	KeepRecentCount int // Optional: defaults to 5
@@ -45,7 +45,7 @@ func NewLLMHistorySummarizer(opts *LLMHistorySummarizerOptions) *LLMHistorySumma
 	}
 
 	return &LLMHistorySummarizer{
-		model:           opts.Model,
+		modelName:       opts.ModelName,
 		instruction:     opts.Instruction,
 		tokenThreshold:  opts.TokenThreshold,
 		keepRecentCount: keepRecentCount,
@@ -114,7 +114,7 @@ func groupIntoRuns(msgIdToRunId map[string]string, msgs []messages.Message) []Ru
 	return runs
 }
 
-func (s *LLMHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int, model history.ModelCaller) (*history.SummaryResult, error) {
+func (s *LLMHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int, llm history.ModelCaller) (*history.SummaryResult, error) {
 	runs := groupIntoRuns(msgIdToRunId, msgs)
 
 	shouldSummarize, keepFromIndex := s.shouldSummarize(ctx, runs, contextTokens)
@@ -187,11 +187,11 @@ func (s *LLMHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[s
 		},
 	}}
 
-	if model == nil {
+	if llm == nil {
 		return nil, errors.New("summarizer has no model caller: it runs only as part of an agent's run")
 	}
 	// The run's call, through its middleware, which may decline the summary.
-	resp, err := model.CallModel(ctx, s.model, &responses.Request{
+	resp, err := llm.CallModel(ctx, s.modelName, &responses.Request{
 		Instructions: utils.Ptr(instruction),
 		Input: responses.InputUnion{
 			OfInputMessageList: responses.InputMessageList{userMsg},

@@ -11,10 +11,10 @@ import (
 )
 
 // callerFunc is a history.ModelCaller made of one function.
-type callerFunc func(ctx context.Context, target string, in *responses.Request) (*responses.Response, error)
+type callerFunc func(ctx context.Context, modelName string, in *responses.Request) (*responses.Response, error)
 
-func (f callerFunc) CallModel(ctx context.Context, target string, in *responses.Request) (*responses.Response, error) {
-	return f(ctx, target, in)
+func (f callerFunc) CallModel(ctx context.Context, modelName string, in *responses.Request) (*responses.Response, error) {
+	return f(ctx, modelName, in)
 }
 
 func fourRuns() (map[string]string, []messages.Message) {
@@ -24,24 +24,24 @@ func fourRuns() (map[string]string, []messages.Message) {
 // The summarizer owns no provider: its call goes to the run's caller, routed
 // to the configured model when there is one.
 func TestSummaryCallGoesThroughTheRunsCaller(t *testing.T) {
-	for _, model := range []string{"", "OpenAI/gpt-4o-mini"} {
+	for _, modelName := range []string{"", "OpenAI/gpt-4o-mini"} {
 		s := NewLLMHistorySummarizer(&LLMHistorySummarizerOptions{
-			Model: model, Instruction: fakePrompt("summarize this"), TokenThreshold: 1000, KeepRecentCount: 2,
+			ModelName: modelName, Instruction: fakePrompt("summarize this"), TokenThreshold: 1000, KeepRecentCount: 2,
 		})
-		provider := &capturingProvider{summary: "a summary"}
-		var target string
+		llm := &capturingProvider{summary: "a summary"}
+		var calledWith string
 		calls := 0
 		runOf, msgs := fourRuns()
 
 		result, err := s.Summarize(t.Context(), runOf, msgs, 50000, callerFunc(func(ctx context.Context, to string, in *responses.Request) (*responses.Response, error) {
 			calls++
-			target = to
-			return provider.NewResponses(ctx, in)
+			calledWith = to
+			return llm.NewResponses(ctx, in)
 		}))
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		require.Equal(t, 1, calls)
-		require.Equal(t, model, target)
+		require.Equal(t, modelName, calledWith)
 	}
 }
 

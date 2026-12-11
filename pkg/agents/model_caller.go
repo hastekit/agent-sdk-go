@@ -49,20 +49,20 @@ func ModelCallOf(caller history.ModelCaller) *ModelCall {
 	return &call
 }
 
-func (c *modelCaller) CallModel(ctx context.Context, target string, request *responses.Request) (*responses.Response, error) {
+func (c *modelCaller) CallModel(ctx context.Context, modelName string, request *responses.Request) (*responses.Response, error) {
 	call := c.call
 	call.Model = request.Model
-	if target != "" {
-		call.Target, call.Model = target, target
+	if modelName != "" {
+		call.Target, call.Model = modelName, modelName
 	}
 	return ExecuteModelCallWithMiddleware(ctx, c.middlewares, &call, request, func(ctx context.Context, call *ModelCall, request *responses.Request) (*responses.Response, error) {
 		return c.llm.NewStreamingResponses(ctx, call, request, func(*responses.ResponseChunk) {})
 	})
 }
 
-// WrapLLM is provider as the loop calls it.
-func WrapLLM(provider llm.Provider) LLM {
-	return &WrappedLLM{provider}
+// WrapLLM is llm as the loop calls it.
+func WrapLLM(llm llm.Provider) LLM {
+	return &WrappedLLM{llm}
 }
 
 // CallModel makes one model call for the agent outside any run, through its

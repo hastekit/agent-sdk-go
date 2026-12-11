@@ -46,7 +46,7 @@ func summarizeWith(t *testing.T, provider *capturingProvider, msgs []messages.Me
 	for _, m := range msgs {
 		runOf[m.ID] = m.ID
 	}
-	result, err := s.Summarize(t.Context(), runOf, msgs, 1000, providerCaller{provider})
+	result, err := s.Summarize(t.Context(), runOf, msgs, 1000, llmCaller{provider})
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.NotNil(t, result.Summary)
@@ -118,7 +118,7 @@ func TestSummaryIsRecognisable(t *testing.T) {
 	s := NewLLMHistorySummarizer(&LLMHistorySummarizerOptions{
 		Instruction: fakePrompt("summarize"), TokenThreshold: 10, KeepRecentCount: 1,
 	})
-	result, err := s.Summarize(t.Context(), map[string]string{"a": "a", "b": "b"}, []messages.Message{msg("a"), msg("b")}, 1000, providerCaller{provider})
+	result, err := s.Summarize(t.Context(), map[string]string{"a": "a", "b": "b"}, []messages.Message{msg("a"), msg("b")}, 1000, llmCaller{provider})
 	require.NoError(t, err)
 	require.True(t, history.IsSummaryMessage(*result.Summary))
 	require.False(t, history.IsSummaryMessage(msg("a")))

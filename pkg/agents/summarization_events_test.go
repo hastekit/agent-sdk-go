@@ -26,9 +26,9 @@ func (s eventSummarizer) ShouldSummarize(context.Context, map[string]string, []h
 	return s.enabled, s.decisionError
 }
 
-func (s eventSummarizer) Summarize(ctx context.Context, _ map[string]string, messages []history.Message, _ int, model history.ModelCaller) (*history.SummaryResult, error) {
+func (s eventSummarizer) Summarize(ctx context.Context, _ map[string]string, messages []history.Message, _ int, llm history.ModelCaller) (*history.SummaryResult, error) {
 	if s.runWith != nil {
-		return s.runWith(ctx, messages, model)
+		return s.runWith(ctx, messages, llm)
 	}
 	return s.run(ctx, messages)
 }

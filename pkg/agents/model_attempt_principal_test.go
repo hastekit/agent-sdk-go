@@ -35,16 +35,16 @@ func (p *streamingProvider) NewStreamingResponses(ctx context.Context, _ *respon
 // the gateway and its config store.
 func TestInvokeModelCall_PutsThePrincipalOnTheProvidersContext(t *testing.T) {
 	who := Principal{Tenant: "acme", Subject: "ada@acme.io"}
-	provider := &streamingProvider{}
+	fakeLLM := &streamingProvider{}
 
-	_, err := InvokeModelCall(t.Context(), provider, &ModelCall{Principal: who}, &responses.Request{}, func(*responses.ResponseChunk) {})
+	_, err := InvokeModelCall(t.Context(), fakeLLM, &ModelCall{Principal: who}, &responses.Request{}, func(*responses.ResponseChunk) {})
 	require.NoError(t, err)
-	require.True(t, provider.named)
-	require.Equal(t, who, provider.who)
+	require.True(t, fakeLLM.named)
+	require.Equal(t, who, fakeLLM.who)
 
-	_, err = InvokeModelCall(t.Context(), provider, &ModelCall{}, &responses.Request{}, func(*responses.ResponseChunk) {})
+	_, err = InvokeModelCall(t.Context(), fakeLLM, &ModelCall{}, &responses.Request{}, func(*responses.ResponseChunk) {})
 	require.NoError(t, err)
-	require.False(t, provider.named, "a run for nobody names nobody")
+	require.False(t, fakeLLM.named, "a run for nobody names nobody")
 }
 
 // Only the loop's own calls stream: a call with a purpose is answered in full

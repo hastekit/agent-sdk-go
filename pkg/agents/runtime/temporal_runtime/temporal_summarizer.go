@@ -14,25 +14,25 @@ import (
 // summarizer activity, which makes it there.
 type SummaryCall struct {
 	Call *agents.ModelCall `json:"call"`
-	// Model is the config's model id, for a worker that resolves its model
-	// per run. Empty for an agent with one model.
-	Model string `json:"model,omitempty"`
+	// ModelName is the config's model, for a worker that resolves its LLM
+	// per run. Empty for an agent with one LLM.
+	ModelName string `json:"model_name,omitempty"`
 }
 
-// SummaryModel resolves the provider a summary's call goes to. model is
-// SummaryCall.Model.
-type SummaryModel func(model string) (llm.Provider, error)
+// SummaryLLM resolves the LLM a summary's call goes to, from
+// SummaryCall.ModelName.
+type SummaryLLM func(modelName string) (llm.Provider, error)
 
 type TemporalConversationSummarizer struct {
 	wrappedSummarizer history.HistorySummarizer
-	model             SummaryModel
+	llm               SummaryLLM
 	middlewares       []agents.ModelCallMiddleware
 }
 
 // NewTemporalConversationSummarizer runs the summarizer as an activity. Its
-// model call is the run's: to model's provider, through middlewares.
-func NewTemporalConversationSummarizer(wrappedSummarizer history.HistorySummarizer, model SummaryModel, middlewares ...agents.ModelCallMiddleware) *TemporalConversationSummarizer {
-	return &TemporalConversationSummarizer{wrappedSummarizer: wrappedSummarizer, model: model, middlewares: middlewares}
+// model call is the run's: to the LLM llm resolves, through middlewares.
+func NewTemporalConversationSummarizer(wrappedSummarizer history.HistorySummarizer, llm SummaryLLM, middlewares ...agents.ModelCallMiddleware) *TemporalConversationSummarizer {
+	return &TemporalConversationSummarizer{wrappedSummarizer: wrappedSummarizer, llm: llm, middlewares: middlewares}
 }
 
 // Summarize is the activity. call is nil from a workflow started before the
@@ -45,12 +45,12 @@ func (t *TemporalConversationSummarizer) Summarize(ctx context.Context, msgIdToR
 		call.Call = &agents.ModelCall{Purpose: agents.ModelCallPurposeSummary}
 	}
 	var caller history.ModelCaller
-	if t.model != nil {
-		provider, err := t.model(call.Model)
+	if t.llm != nil {
+		resolved, err := t.llm(call.ModelName)
 		if err != nil {
 			return nil, err
 		}
-		caller = agents.NewModelCaller(agents.WrapLLM(provider), t.middlewares, call.Call)
+		caller = agents.NewModelCaller(agents.WrapLLM(resolved), t.middlewares, call.Call)
 	}
 	return t.wrappedSummarizer.Summarize(ctx, msgIdToRunId, msgs, contextTokens, caller)
 }
@@ -58,25 +58,25 @@ func (t *TemporalConversationSummarizer) Summarize(ctx context.Context, msgIdToR
 type TemporalConversationSummarizerProxy struct {
 	workflowCtx       workflow.Context
 	prefix            string
-	model             string
+	modelName         string
 	wrappedSummarizer history.HistorySummarizer
 }
 
 // NewTemporalConversationSummarizerProxy schedules the summarizer activity.
-// model is the config's model id where the worker resolves one per run, and
-// empty otherwise.
-func NewTemporalConversationSummarizerProxy(workflowCtx workflow.Context, prefix string, summarizer history.HistorySummarizer, model string) history.HistorySummarizer {
+// modelName is the config's model where the worker resolves its LLM per run,
+// and empty otherwise.
+func NewTemporalConversationSummarizerProxy(workflowCtx workflow.Context, prefix string, summarizer history.HistorySummarizer, modelName string) history.HistorySummarizer {
 	return &TemporalConversationSummarizerProxy{
 		workflowCtx:       workflowCtx,
 		prefix:            prefix,
-		model:             model,
+		modelName:         modelName,
 		wrappedSummarizer: summarizer,
 	}
 }
 
-func (t *TemporalConversationSummarizerProxy) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int, model history.ModelCaller) (*history.SummaryResult, error) {
+func (t *TemporalConversationSummarizerProxy) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int, llm history.ModelCaller) (*history.SummaryResult, error) {
 	var summaryResult *history.SummaryResult
-	call := &SummaryCall{Call: agents.ModelCallOf(model), Model: t.model}
+	call := &SummaryCall{Call: agents.ModelCallOf(llm), ModelName: t.modelName}
 	err := workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_SummarizerActivity", msgIdToRunId, msgs, contextTokens, call).Get(t.workflowCtx, &summaryResult)
 	if err != nil {
 		return nil, err

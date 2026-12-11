@@ -28,8 +28,8 @@ func (callingSummarizer) ShouldSummarize(context.Context, map[string]string, []m
 	return true, nil
 }
 
-func (callingSummarizer) Summarize(ctx context.Context, _ map[string]string, _ []messages.Message, _ int, model history.ModelCaller) (*history.SummaryResult, error) {
-	_, err := model.CallModel(ctx, "", &responses.Request{})
+func (callingSummarizer) Summarize(ctx context.Context, _ map[string]string, _ []messages.Message, _ int, llm history.ModelCaller) (*history.SummaryResult, error) {
+	_, err := llm.CallModel(ctx, "", &responses.Request{})
 	return nil, err
 }
 
@@ -63,17 +63,17 @@ func (r callRecorder) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallF
 // was sent still gets its summary, for nobody in particular.
 func TestSummarizerActivityMakesTheRunsModelCall(t *testing.T) {
 	who := agents.Principal{Tenant: "acme", Subject: "ada@acme.io"}
-	provider := &summaryProvider{}
+	fakeLLM := &summaryProvider{}
 	var seen []agents.ModelCall
 	var resolved []string
-	activity := NewTemporalConversationSummarizer(callingSummarizer{}, func(model string) (llm.Provider, error) {
-		resolved = append(resolved, model)
-		return provider, nil
+	activity := NewTemporalConversationSummarizer(callingSummarizer{}, func(modelName string) (llm.Provider, error) {
+		resolved = append(resolved, modelName)
+		return fakeLLM, nil
 	}, callRecorder{&seen})
 
 	_, err := activity.Summarize(t.Context(), nil, nil, 0, &SummaryCall{
-		Call:  &agents.ModelCall{ThreadID: "thread", Principal: who, Purpose: agents.ModelCallPurposeSummary},
-		Model: "OpenAI/gpt-4o-mini",
+		Call:      &agents.ModelCall{ThreadID: "thread", Principal: who, Purpose: agents.ModelCallPurposeSummary},
+		ModelName: "OpenAI/gpt-4o-mini",
 	})
 	require.NoError(t, err)
 	_, err = activity.Summarize(t.Context(), nil, nil, 0, nil)
@@ -85,7 +85,7 @@ func TestSummarizerActivityMakesTheRunsModelCall(t *testing.T) {
 	require.Equal(t, "thread", seen[0].ThreadID)
 	require.Equal(t, agents.ModelCallPurposeSummary, seen[0].Purpose)
 	require.Equal(t, agents.ModelCallPurposeSummary, seen[1].Purpose)
-	require.Equal(t, []principal.Principal{who, {}}, provider.who)
+	require.Equal(t, []principal.Principal{who, {}}, fakeLLM.who)
 }
 
 type runCallRecorder struct {
@@ -109,9 +109,9 @@ func (r *runCallRecorder) WrapModelCall(next agents.ModelCallFunc) agents.ModelC
 func TestWorkflowSummaryIsTheRunsModelCall(t *testing.T) {
 	who := agents.Principal{Tenant: "acme", Subject: "ada@acme.io"}
 	recorder := &runCallRecorder{}
-	provider := testutil.NewScriptedProvider(testutil.Step{Text: "notes so far"}, testutil.Step{Text: "the answer"})
+	agentLLM := testutil.NewScriptedProvider(testutil.Step{Text: "notes so far"}, testutil.Step{Text: "the answer"})
 	options := &agents.AgentOptions{
-		Name: "Root", LLM: provider, Instruction: prompts.New("You work."),
+		Name: "Root", LLM: agentLLM, Instruction: prompts.New("You work."),
 		History:     history.NewConversationManager(history.NewInMemoryConversationPersistence(), history.WithSummarizer(callingSummarizer{})),
 		Middlewares: []agents.Middleware{recorder},
 	}
