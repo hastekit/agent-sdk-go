@@ -24,6 +24,7 @@ function backgroundTask(value: unknown): BackgroundTask | null {
     toolCallId: str("toolCallId") ?? str("callId"),
     toolName: str("toolName"),
     streamId: str("streamId"),
+    agentThreadId: str("agentThreadId"),
     startedAt: str("startedAt"),
   };
 }

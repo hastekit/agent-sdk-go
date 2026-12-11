@@ -504,11 +504,12 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 	}
 
 	state.AddBackgroundTask(agentstate.BackgroundTask{
-		TaskID:    taskID,
-		CallID:    ref.CallID,
-		ToolName:  ref.ToolName,
-		StreamID:  ref.TaskStreamID,
-		StartedAt: time.Now().UTC(),
+		TaskID:        taskID,
+		CallID:        ref.CallID,
+		ToolName:      ref.ToolName,
+		StreamID:      ref.TaskStreamID,
+		AgentThreadID: resp.TaskAgentThreadID,
+		StartedAt:     time.Now().UTC(),
 	})
 
 	// Bind while the producing agent and tool are already in hand, including
@@ -527,10 +528,11 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 	e.durableStep.Do(func() {
 		publish(&responses.ResponseChunk{
 			OfBackgroundTaskStarted: &responses.ChunkBackgroundTask[constants.ChunkTypeBackgroundTaskStarted]{
-				TaskID:   ref.TaskID,
-				CallID:   ref.CallID,
-				ToolName: ref.ToolName,
-				StreamID: ref.TaskStreamID,
+				TaskID:        ref.TaskID,
+				CallID:        ref.CallID,
+				ToolName:      ref.ToolName,
+				StreamID:      ref.TaskStreamID,
+				AgentThreadID: resp.TaskAgentThreadID,
 			},
 		})
 	})

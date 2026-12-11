@@ -122,6 +122,10 @@ type BackgroundTask struct {
 	// a task without deriving anything.
 	StreamID string `json:"stream_id,omitempty"`
 
+	// AgentThreadID is the thread a sub-agent task runs in. Empty for any
+	// other task.
+	AgentThreadID string `json:"agent_thread_id,omitempty"`
+
 	// StartedAt is when the call that started it returned.
 	StartedAt time.Time `json:"started_at"`
 }

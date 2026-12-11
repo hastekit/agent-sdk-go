@@ -2,6 +2,12 @@
 export { useChat, ChatProvider, useChatContext } from "./react.js";
 export type { UseChatResult } from "./react.js";
 export { ChatController } from "./controller.js";
+export { followBackgroundTask, useBackgroundTask } from "./tasks.js";
+export type {
+  BackgroundTaskActivity,
+  FollowTaskOptions,
+  TaskProgress,
+} from "./tasks.js";
 export { createAGUITransport } from "./transport.js";
 export type { AGUITransportOptions } from "./transport.js";
 export {

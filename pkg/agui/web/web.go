@@ -35,6 +35,7 @@
 //	GET  /api/agui/agents/{name}/threads                   → the agent's own conversations
 //	GET  /api/agui/agents/{name}/threads/{thread}/messages → thread history
 //	GET  /api/agui/agents/{name}/threads/{thread}/stream   → rejoin a run in flight
+//	GET  /api/agui/agents/{name}/threads/{thread}/tasks/{task}/stream → a background task's progress
 //
 // A thread streams on the same channel every turn, so the stream endpoint
 // finds a run without the client having kept anything: it replays the run
