@@ -35,8 +35,9 @@ func TestRoutineToolsRecordWhoDefinedIt(t *testing.T) {
 
 	body, _ := json.Marshal(definition())
 	call := &agents.ToolCall{Namespace: "tenant", Principal: ada, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"routine":%s}`, body)}}
-	_, err = factory.CreateRoutineTool().Execute(ctx, call)
+	created, err := factory.CreateRoutineTool().Execute(ctx, call)
 	require.NoError(t, err)
+	require.NotContains(t, *created.FunctionCallOutputMessage.Output.OfString, "ada@acme.io", "the model is not shown the principal")
 	listed, err := svc.List(ctx, "tenant")
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
@@ -49,8 +50,13 @@ func TestRoutineToolsRecordWhoDefinedIt(t *testing.T) {
 
 	call.Principal = grace
 	call.Arguments = fmt.Sprintf(`{"id":%q,"routine":%s}`, listed[0].ID, body)
-	_, err = factory.UpdateRoutineTool().Execute(ctx, call)
+	updated, err := factory.UpdateRoutineTool().Execute(ctx, call)
 	require.NoError(t, err)
+	require.NotContains(t, *updated.FunctionCallOutputMessage.Output.OfString, `"principal"`)
+	call.Arguments = "{}"
+	all, err := factory.ListRoutinesTool().Execute(ctx, call)
+	require.NoError(t, err)
+	require.NotContains(t, *all.FunctionCallOutputMessage.Output.OfString, `"principal"`)
 
 	// The principal is saved with the routine, not held in memory.
 	require.NoError(t, store.Close())
@@ -62,8 +68,8 @@ func TestRoutineToolsRecordWhoDefinedIt(t *testing.T) {
 	require.Equal(t, grace, got.Principal)
 }
 
-// Routes record the requester's principal; one that cannot be resolved is
-// refused before anything is saved.
+// Routes record the requester's principal, without showing it back; one that
+// cannot be resolved is refused before anything is saved.
 func TestRoutineRoutesRecordTheRequestersPrincipal(t *testing.T) {
 	svc := NewService(testStore(t), &fakeExecutor{})
 	handler := NewHTTPHandler(svc, HTTPConfig{
@@ -89,11 +95,21 @@ func TestRoutineRoutesRecordTheRequestersPrincipal(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, send("POST", "/routines", "").Code)
 	created := send("POST", "/routines", "ada@acme.io")
 	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	require.NotContains(t, created.Body.String(), `"principal"`)
 	var r Routine
 	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &r))
-	require.Equal(t, ada, r.Principal)
+	stored, err := svc.Get(context.Background(), "tenant", r.ID)
+	require.NoError(t, err)
+	require.Equal(t, ada, stored.Principal)
 
-	require.Equal(t, http.StatusOK, send("PUT", "/routines/"+r.ID, "grace@acme.io").Code)
+	for _, path := range []string{"/routines", "/routines/" + r.ID} {
+		w := send("GET", path, "ada@acme.io")
+		require.Equal(t, http.StatusOK, w.Code, path)
+		require.NotContains(t, w.Body.String(), `"principal"`, path)
+	}
+	updated := send("PUT", "/routines/"+r.ID, "grace@acme.io")
+	require.Equal(t, http.StatusOK, updated.Code)
+	require.NotContains(t, updated.Body.String(), `"principal"`)
 	got, err := svc.Get(context.Background(), "tenant", r.ID)
 	require.NoError(t, err)
 	require.Equal(t, grace, got.Principal)

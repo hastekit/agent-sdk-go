@@ -80,6 +80,24 @@ type Routine struct {
 	UpdatedAt time.Time           `json:"updated_at"`
 }
 
+// shown is v as a client or a model may see it: routines without their
+// principal, which is the application's to show, not the SDK's.
+func shown(v any) any {
+	switch v := v.(type) {
+	case Routine:
+		v.Principal = nil
+		return v
+	case []Routine:
+		out := make([]Routine, len(v))
+		for i, r := range v {
+			r.Principal = nil
+			out[i] = r
+		}
+		return out
+	}
+	return v
+}
+
 // Store updates must atomically compare Version, durably commit, and increment
 // Version. Create uses expected=0. List with an empty namespace lists all tenants
 // for the scheduler; services must supply a nonempty authorized namespace.

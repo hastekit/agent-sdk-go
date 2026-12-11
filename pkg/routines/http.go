@@ -165,5 +165,5 @@ func respond(w http.ResponseWriter, status int, v any, err error) {
 		writeJSON(w, status, map[string]string{"error": message})
 		return
 	}
-	writeJSON(w, status, v)
+	writeJSON(w, status, shown(v))
 }
