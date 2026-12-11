@@ -156,9 +156,6 @@ type ConversationRunManager struct {
 	// AsInput).
 	staleToolOutputs int
 
-	// runContext
-	runContext map[string]any
-
 	// agentName is the agent the run entered at (see WithAgentName).
 	agentName string
 
@@ -344,8 +341,9 @@ func WithConversationID(cid string) RunOption {
 	}
 }
 
-// RunContextMetaKey is the saved row meta entry under which
-// SaveMessages records the run's RunContext (see WithRunContext).
+// RunContextMetaKey is the meta entry under which rows saved before runs
+// recorded their agent (AgentMetaKey) kept the run's RunContext. Nothing
+// writes it now; thread listing still reads it from those rows.
 const RunContextMetaKey = "run_context"
 
 // AgentMetaKey is the saved row meta entry under which SaveMessages records
@@ -361,16 +359,6 @@ const AgentMetaKey = "agent_name"
 func WithAgentName(name string) RunOption {
 	return func(cm *ConversationRunManager) {
 		cm.agentName = name
-	}
-}
-
-// WithRunContext records the run's RunContext, which SaveMessages
-// stores in the saved row's meta under RunContextMetaKey. It is
-// persistence-only — never sent to the provider — so later reads can
-// recover the context a turn ran under (e.g. the inbound sender).
-func WithRunContext(rc map[string]any) RunOption {
-	return func(cm *ConversationRunManager) {
-		cm.runContext = rc
 	}
 }
 
@@ -694,11 +682,6 @@ func (cm *ConversationRunManager) SaveMessages(ctx context.Context) error {
 
 	meta["state"] = cm.State
 
-	// Record the run's RunContext (persistence-only; never sent to the
-	// provider) so later reads recover the turn's context.
-	if len(cm.runContext) > 0 {
-		meta[RunContextMetaKey] = cm.runContext
-	}
 	if cm.agentName != "" {
 		meta[AgentMetaKey] = cm.agentName
 	}

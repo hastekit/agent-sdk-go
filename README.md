@@ -1478,6 +1478,10 @@ Migration: nothing about who a model call is for travels on a
   `HTTPConfig.PrincipalResolver` names. Without a `PrincipalResolver`,
   `AgentExecutor` runs a routine for its recorded principal; routines saved
   before this have none.
+- A run no longer saves its `RunContext` in each row's meta
+  (`history.RunContextMetaKey`), and `history.WithRunContext` is gone. Rows
+  record the entry agent as `agent_name`; thread listing still reads routine
+  rows saved before that.
 - `AgentInput.SessionID` is `ConversationID` (JSON `conversation_id`, was
   `shared_session_id`), as are `ToolCall`'s, `ModelCall`'s,
   `BackgroundTaskRef`'s and `Scope`'s; templates read `{{Thread.ConversationID}}`.

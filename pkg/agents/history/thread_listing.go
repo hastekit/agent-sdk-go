@@ -107,6 +107,8 @@ func runAgent(m *inMemoryMessage) string {
 	if name, _ := m.Meta[AgentMetaKey].(string); name != "" {
 		return name
 	}
+	// Saved before runs recorded their agent: a routine's run kept it in its
+	// run context.
 	if rc, ok := m.Meta[RunContextMetaKey].(map[string]any); ok {
 		if name, _ := rc[RoutineAgentContextKey].(string); name != "" {
 			return name
