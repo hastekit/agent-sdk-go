@@ -14,8 +14,8 @@ func TestInputAndToolCallShareAScope(t *testing.T) {
 		Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}},
 		Namespace: "acme-ada", ThreadID: "thread", ConversationID: "session",
 	}
-	in := &agents.AgentInput{Principal: want.Principal, Namespace: "acme-ada", ThreadID: "thread", ConversationID: "session", RunContext: map[string]any{"x": 1}}
-	call := &agents.ToolCall{Principal: want.Principal, Namespace: "acme-ada", ThreadID: "thread", ConversationID: "session", RunContext: map[string]any{"x": 1}}
+	in := &agents.AgentInput{Principal: want.Principal, Namespace: "acme-ada", ThreadID: "thread", ConversationID: "session"}
+	call := &agents.ToolCall{Principal: want.Principal, Namespace: "acme-ada", ThreadID: "thread", ConversationID: "session"}
 	require.Equal(t, want, in.Scope())
 	require.Equal(t, want, call.Scope())
 }
@@ -52,25 +52,21 @@ func TestScopeTemplateData(t *testing.T) {
 	}
 }
 
-// Per-call templates see the turn's context and the run context too, and the
-// scope's keys win.
+// Per-call templates see the turn's context, the forwarded props and the
+// app's state, each under its own name, beside the scope.
 func TestToolCallTemplateData(t *testing.T) {
 	call := &agents.ToolCall{
 		Principal: agents.Principal{Attributes: map[string]string{"tenant": "acme"}}, ThreadID: "thread",
-		Context: []agents.ContextItem{{Description: "channelId", Value: "ch-1"}},
-		RunContext: map[string]any{
-			"run_id":    "run-1",
-			"Context":   map[string]any{"channelId": "from the run context"},
-			"Principal": map[string]any{"tenant": "spoofed"},
-			"Thread":    map[string]any{"ID": "spoofed"},
-			"Namespace": "spoofed",
-		},
+		Context:        []agents.ContextItem{{Description: "channelId", Value: "ch-1"}},
+		ForwardedProps: map[string]any{"run_id": "run-1", "Thread": map[string]any{"ID": "spoofed"}},
+		AppState:       map[string]any{"selected": "asset-7"},
 	}
 	data := call.TemplateData()
-	require.Equal(t, "run-1/ch-1/acme/thread/", utils.TryAndParseAsTemplate("{{run_id}}/{{Context.channelId}}/{{Principal.Attributes.tenant}}/{{Thread.ID}}/{{Namespace}}", data))
-	require.Equal(t, "spoofed", call.RunContext["Namespace"], "the run context is left as it was")
+	require.Equal(t, "run-1/ch-1/asset-7/acme/thread/", utils.TryAndParseAsTemplate("{{ForwardedProps.run_id}}/{{Context.channelId}}/{{AppState.selected}}/{{Principal.Attributes.tenant}}/{{Thread.ID}}/{{Namespace}}", data))
 
-	// A call without a typed context reads whatever its run context carries.
-	call.Context = nil
-	require.Equal(t, "from the run context", utils.TryAndParseAsTemplate("{{Context.channelId}}", call.TemplateData()))
+	// A call with none of them still has each, empty, for templates to read.
+	empty := (&agents.ToolCall{ThreadID: "thread"}).TemplateData()
+	for _, key := range []string{"ForwardedProps", "AppState", "Context"} {
+		require.Equal(t, map[string]any{}, empty[key], key)
+	}
 }

@@ -39,7 +39,7 @@ func testWorkflowHandler(t *testing.T, config HTTPConfig) *HTTPHandler {
 	return NewHTTPHandler(registry, config)
 }
 func TestWorkflowHTTPStartStatusResumeAndIsolation(t *testing.T) {
-	h := testWorkflowHandler(t, HTTPConfig{RunContextResolver: func(*http.Request) (map[string]any, error) { return map[string]any{"token": "private-token"}, nil }})
+	h := testWorkflowHandler(t, HTTPConfig{ForwardedPropsResolver: func(*http.Request) (map[string]any, error) { return map[string]any{"token": "private-token"}, nil }})
 	list := requestWorkflow(h, "GET", "/workflows", "a", "")
 	require.Equal(t, 200, list.Code)
 	require.JSONEq(t, `{"workflows":["review"]}`, list.Body.String())

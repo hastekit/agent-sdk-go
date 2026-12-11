@@ -51,7 +51,7 @@ func main() {
 		ToolFilter:            mcpclient.ToolFilter{Include: []string{"read_file", "list_directory"}},
 		ApprovalRequiredTools: []string{"read_file"},
 		Env: map[string]string{
-			"WORKSPACE": "{{workspace}}",
+			"WORKSPACE": "{{Principal.Attributes.workspace}}",
 		}}))
 
 	agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
@@ -68,7 +68,7 @@ func main() {
 			},
 		},
 		// Whatever the env templates above refer to.
-		RunContext: map[string]any{"workspace": "/tmp"},
+		Principal: agents.Principal{Attributes: map[string]string{"workspace": "/tmp"}},
 	})
 	if err != nil {
 		log.Fatal(err)

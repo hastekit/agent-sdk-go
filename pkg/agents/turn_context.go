@@ -1,7 +1,6 @@
 package agents
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -50,16 +49,20 @@ func ContextValues(items []ContextItem) map[string]any {
 	return values
 }
 
-// TemplateData is runContext with items readable as {{Context.x}}. Items, when
-// there are any, replace a "Context" the run context carries itself.
-func TemplateData(runContext map[string]any, items []ContextItem) map[string]any {
-	if len(items) == 0 {
-		return runContext
+// TemplateData is what a template reads of a run: {{ForwardedProps.x}},
+// {{AppState.x}} and the turn's {{Context.x}}. It is nil when the run has
+// none of them; each is empty, not missing, when another is set.
+func TemplateData(forwardedProps, appState map[string]any, items []ContextItem) map[string]any {
+	if len(forwardedProps) == 0 && len(appState) == 0 && len(items) == 0 {
+		return nil
 	}
-	data := make(map[string]any, len(runContext)+1)
-	maps.Copy(data, runContext)
-	data["Context"] = ContextValues(items)
-	return data
+	if forwardedProps == nil {
+		forwardedProps = map[string]any{}
+	}
+	if appState == nil {
+		appState = map[string]any{}
+	}
+	return map[string]any{"ForwardedProps": forwardedProps, "AppState": appState, "Context": ContextValues(items)}
 }
 
 // withContextBlock is message with the turn's context appended to its last

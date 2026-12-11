@@ -114,7 +114,7 @@ func (s *BackgroundTaskService) Await(ctx restate.Context, in *BackgroundTaskInp
 		ThreadID:       in.Ref.ThreadID,
 		ConversationID: in.Ref.ConversationID,
 		Message:        decision.Message,
-		RunContext:     in.Ref.RunContext,
+		ForwardedProps: in.Ref.ForwardedProps,
 		Context:        in.Ref.Context,
 		Principal:      in.Ref.Principal,
 		Skills:         in.Ref.Skills,

@@ -860,14 +860,11 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		// The AG-UI grounding context is the turn's context: the agent
 		// renders it on the user message and hands it to tool calls.
 		Context: input.Context,
-		// forwardedProps and state land at top-level keys so prompt
-		// templates can reach them via {{State.x}} / {{ForwardedProps.y}}.
 		GroupID: history.DefaultGroupID,
-		RunContext: map[string]any{
-			"ForwardedProps": input.ForwardedProps,
-			"State":          input.State,
-			"Header":         collectHeaders(r.Header),
-		},
+		// forwardedProps are this request's; state is the app's state, laid
+		// over what the thread's earlier runs left.
+		ForwardedProps: asObject(input.ForwardedProps),
+		AppState:       asObject(input.State),
 	}
 
 	ctx := r.Context()
@@ -901,14 +898,24 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": msg})
 }
 
-func collectHeaders(headers http.Header) map[string]string {
-	out := make(map[string]string, len(headers))
-	for k, v := range headers {
-		if name, ok := agents.RunContextHeaderName(k); ok && len(v) > 0 {
-			out[name] = v[0]
-		}
+// asObject is v as a JSON object, nil when it is none: AG-UI's state and
+// forwardedProps are objects by convention, not by type.
+func asObject(v any) map[string]any {
+	switch v := v.(type) {
+	case map[string]any:
+		return v
+	case nil:
+		return nil
 	}
-	return out
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	var object map[string]any
+	if json.Unmarshal(data, &object) != nil {
+		return nil
+	}
+	return object
 }
 
 // AgentSkill is one of an agent's skills, as /agents/{agent}/skills lists it.

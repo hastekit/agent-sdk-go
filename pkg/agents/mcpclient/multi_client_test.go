@@ -99,10 +99,10 @@ func TestCallToolRoutesByServerNameAndExecutionNamespace(t *testing.T) {
 	require.Equal(t, "docs", descriptor.MCPServerName)
 	require.Equal(t, "docs", descriptor.Meta["server_name"])
 
-	// Routing uses the explicit server field and call namespace, never metadata or run context.
+	// Routing uses the explicit server field and call namespace, never metadata or forwarded props.
 	descriptor.Meta["server_name"] = "metadata-only"
 	call := &agents.ToolCall{
-		Namespace: "bob", RunContext: map[string]any{"namespace": "alice"},
+		Namespace: "bob", ForwardedProps: map[string]any{"namespace": "alice"},
 		FunctionCallMessage: &responses.FunctionCallMessage{Name: "docs__read", Arguments: "{}"},
 	}
 	result, err := tools[0].Execute(t.Context(), call)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/bytedance/sonic"
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/sandbox"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
@@ -76,13 +76,13 @@ func TestSandboxToolsUseGenericInterface(t *testing.T) {
 	ctx := context.Background()
 	call := &agents.ToolCall{Namespace: "project", ConversationID: "session", FunctionCallMessage: &responses.FunctionCallMessage{}}
 	call.Arguments = `{"code":"printf hello","workdir":"project"}`
-	call.State = map[string]string{"sandbox_cwd": "obsolete-directory"}
+	call.RunState = &agentstate.RunState{ToolState: map[string]string{"sandbox_cwd": "obsolete-directory"}}
 	result, err := NewBashTool(m, "base", nil).Execute(ctx, call)
 	if err != nil {
 		t.Fatal(err)
 	}
-	maps.Copy(call.State, result.StateUpdates)
-	if call.State[sandbox.StateKey] == "" {
+	call.RunState.ApplyToolState(result.ToolStateUpdates)
+	if call.ToolState(sandbox.StateKey) == "" {
 		t.Fatal("reference not mirrored")
 	}
 
@@ -97,7 +97,7 @@ func TestSandboxToolsUseGenericInterface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.sb.workdir != "" || result.StateUpdates["sandbox_cwd"] != "" {
+	if m.sb.workdir != "" || result.ToolStateUpdates["sandbox_cwd"] != "" {
 		t.Fatal("shell cwd persisted across calls")
 	}
 	output := func(tool agents.Tool, arguments string) string {
@@ -184,13 +184,13 @@ func TestSequentialSandboxToolsRetainReferenceAfterOperationFailure(t *testing.T
 	if !strings.Contains(*results[0].Response.Output.OfString, "context deadline exceeded") {
 		t.Fatal("failure not reported")
 	}
-	if results[0].Response.StateUpdates[sandbox.StateKey] == "" {
+	if results[0].Response.ToolStateUpdates[sandbox.StateKey] == "" {
 		t.Fatal("reference lost on operation failure")
 	}
 	if !strings.Contains(*results[1].Response.Output.OfString, "context deadline exceeded") || backend.sb.argv[0] != "sh" {
 		t.Fatal("next tool did not run")
 	}
-	if calls[1].ToolCall.State != nil {
+	if calls[1].ToolCall.RunState != nil {
 		t.Fatal("executor mutated caller snapshot")
 	}
 }

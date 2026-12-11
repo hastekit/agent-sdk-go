@@ -112,12 +112,10 @@ func TestYAMLCancellation(t *testing.T) {
 }
 
 func workflowCall() *agents.ToolCall {
-	return &agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: "call", CallID: "call", Name: "process", Arguments: `{"amount":10}`}, Namespace: "tenant", State: map[string]string{}}
+	return &agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: "call", CallID: "call", Name: "process", Arguments: `{"amount":10}`}, Namespace: "tenant", RunState: agentstate.NewRunState()}
 }
 func continueTool(call *agents.ToolCall, result *agents.ToolCallResponse, action string) {
-	for k, v := range result.StateUpdates {
-		call.State[k] = v
-	}
+	call.RunState.ApplyToolState(result.ToolStateUpdates)
 	call.ShouldResume = true
 	call.ResumeMessages = []responses.InputMessageUnion{{OfFunctionCallInterruptResolution: &responses.FunctionCallInterruptResolutionMessage{Resolutions: []responses.InterruptResolution{{CallID: result.Interrupts[0].FunctionCallMessage.CallID, Action: action, Content: json.RawMessage(`{"name":"Ada"}`)}}}}}
 }
@@ -195,9 +193,9 @@ type workflowMCPTool struct {
 func (t *workflowMCPTool) Execute(_ context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	t.calls++
 	if !call.ShouldResume {
-		return &agents.ToolCallResponse{StateUpdates: map[string]string{"request": "saved"}, Interrupts: []responses.Interrupt{{FunctionCallMessage: *call.FunctionCallMessage, Mode: responses.InterruptModeApproval}}}, nil
+		return &agents.ToolCallResponse{ToolStateUpdates: map[string]string{"request": "saved"}, Interrupts: []responses.Interrupt{{FunctionCallMessage: *call.FunctionCallMessage, Mode: responses.InterruptModeApproval}}}, nil
 	}
-	if call.State["request"] != "saved" {
+	if call.ToolState("request") != "saved" {
 		return nil, fmt.Errorf("lost MCP continuation")
 	}
 	text := "mcp complete"
@@ -303,7 +301,7 @@ nodes:
 	tool, err := NewTool("process", "", map[string]any{"type": "object", "required": []string{"amount"}, "properties": map[string]any{"amount": map[string]any{"type": "number"}}}, compiled)
 	require.NoError(t, err)
 	call := workflowCall()
-	call.RunContext = map[string]any{"token": "secret-credential"}
+	call.ForwardedProps = map[string]any{"token": "secret-credential"}
 	out, err := tool.Execute(context.Background(), call)
 	require.NoError(t, err)
 	require.NotContains(t, *out.Output.OfString, "secret-credential")

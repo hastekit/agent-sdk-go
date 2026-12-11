@@ -288,8 +288,8 @@ func TestA2AJSONContentAndOutput(t *testing.T) {
 		if *in.Message.Messages[0].OfEasyInput.Content.OfString != `{"question":"hello"}` {
 			return nil, errors.New("lost JSON input")
 		}
-		if in.RunContext["Header"].(map[string]string)["X_Tenant"] != "alice" {
-			return nil, errors.New("missing caller header")
+		if _, ok := in.ForwardedProps["A2A"]; !ok {
+			return nil, errors.New("missing the A2A request's details")
 		}
 		return a2aOutput(`{"answer":"world"}`), nil
 	})})

@@ -34,7 +34,7 @@ func attachmentResult() *agents.ToolCallResponse {
 			{OfInputImage: &responses.InputImageContent{ImageURL: &image, Detail: "high"}},
 			{OfInputFile: &responses.InputFileContent{FileData: &pdf, FileName: utils.Ptr("report.pdf")}},
 		}},
-	}, StateUpdates: map[string]string{"status": "ready"}}
+	}, ToolStateUpdates: map[string]string{"status": "ready"}}
 }
 
 func middlewareStore(t *testing.T) *attachments.FileStore {

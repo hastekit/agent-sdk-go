@@ -12,21 +12,22 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
 
 // HTTPConfig controls independently invoked workflows. PrincipalResolver names
 // who a run acts for and their namespace, from the request's authentication;
 // an error refuses the request, and an empty namespace, or no resolver, uses
-// "default". RunContextResolver supplies
-// trusted data for prompts and per-call metadata.
+// "default". ForwardedPropsResolver supplies the run's ForwardedProps:
+// trusted data for prompts, tools and per-call metadata.
 // Checkpoints are held by this handler instance, bounded by RunTTL and MaxRuns.
 type HTTPConfig struct {
-	PrincipalResolver  func(*http.Request) (agents.Principal, error)
-	RunContextResolver func(*http.Request) (map[string]any, error)
-	MaxBodyBytes       int64         // zero: 1 MiB
-	RunTTL             time.Duration // zero: one hour after the latest execution finishes
-	MaxRuns            int           // zero: 1000; running executions are never evicted
+	PrincipalResolver      func(*http.Request) (agents.Principal, error)
+	ForwardedPropsResolver func(*http.Request) (map[string]any, error)
+	MaxBodyBytes           int64         // zero: 1 MiB
+	RunTTL                 time.Duration // zero: one hour after the latest execution finishes
+	MaxRuns                int           // zero: 1000; running executions are never evicted
 }
 
 // HTTPHandler exposes /workflows and /workflows/{name}/runs routes. It keeps
@@ -169,11 +170,11 @@ func (h *HTTPHandler) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var runContext map[string]any
-	if h.config.RunContextResolver != nil {
+	if h.config.ForwardedPropsResolver != nil {
 		var err error
-		runContext, err = h.config.RunContextResolver(r)
+		runContext, err = h.config.ForwardedPropsResolver(r)
 		if err != nil {
-			httpError(w, http.StatusForbidden, "run context access denied")
+			httpError(w, http.StatusForbidden, "forwarded props access denied")
 			return
 		}
 	}
@@ -188,7 +189,7 @@ func (h *HTTPHandler) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := uuid.NewString()
-	run := &httpRun{namespace: ns, name: r.PathValue("name"), id: id, status: "running", updated: time.Now(), tool: tool, call: agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: id, CallID: id, Name: r.PathValue("name"), Arguments: string(args)}, Namespace: ns, Principal: who, RunContext: runContext, State: map[string]string{}}}
+	run := &httpRun{namespace: ns, name: r.PathValue("name"), id: id, status: "running", updated: time.Now(), tool: tool, call: agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: id, CallID: id, Name: r.PathValue("name"), Arguments: string(args)}, Namespace: ns, Principal: who, ForwardedProps: runContext}}
 	h.mu.Lock()
 	h.pruneLocked()
 	if len(h.runs) >= h.config.MaxRuns {
@@ -252,9 +253,10 @@ func (h *HTTPHandler) execute(w http.ResponseWriter, r *http.Request, run *httpR
 	} else {
 		run.result = result
 		run.status = "completed"
-		for k, v := range result.StateUpdates {
-			run.call.State[k] = v
+		if run.call.RunState == nil {
+			run.call.RunState = agentstate.NewRunState()
 		}
+		run.call.RunState.ApplyToolState(result.ToolStateUpdates)
 		if len(result.Interrupts) > 0 {
 			run.status = "paused"
 		}

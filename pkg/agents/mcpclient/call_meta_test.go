@@ -38,14 +38,14 @@ func TestMetaTemplatesCachedAndDirectCalls(t *testing.T) {
 	cache := newMemCache()
 	client, err := newServer(t.Context(), t.Name(), httpServer.URL,
 		withTransport(TransportStreamableHTTP), withSchemaCache(cache), withCacheTTL(time.Minute),
-		withMeta(map[string]any{"static": "kept", "thread_id": "{{Thread.ID}}", "tenant": "{{Principal.Attributes.tenant}}", "run_id": "{{run_id}}", "progressToken": "configured-token"}))
+		withMeta(map[string]any{"static": "kept", "thread_id": "{{Thread.ID}}", "tenant": "{{Principal.Attributes.tenant}}", "run_id": "{{ForwardedProps.run_id}}", "progressToken": "configured-token"}))
 	require.NoError(t, err)
 	conn, err := client.connFor(t.Context(), agents.Scope{Namespace: "default"})
 	require.NoError(t, err)
 	t.Cleanup(func() { globalPool.Remove(conn) })
 	var pooled *mcp.ClientSession
 	for i := range 3 {
-		// The thread and tenant come from the call's scope; a run context posing as either is ignored.
+		// The thread and tenant come from the call's scope; forwarded props posing as either are ignored.
 		rc := map[string]any{"run_id": fmt.Sprintf("run-%d", i), "Thread": map[string]any{"ID": "spoofed"}}
 		tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "default"})
 		require.NoError(t, err)
@@ -55,7 +55,7 @@ func TestMetaTemplatesCachedAndDirectCalls(t *testing.T) {
 		call := echoCall("echo")
 		call.ThreadID = fmt.Sprintf("thread-%d", i)
 		call.Principal = agents.Principal{Attributes: map[string]string{"tenant": fmt.Sprintf("tenant-%d", i)}}
-		call.RunContext = rc
+		call.ForwardedProps = rc
 		call.Progress = discardMetaProgress{}
 		require.NotContains(t, string(descriptorJSON), call.ThreadID)
 		var result *agents.ToolCallResponse
@@ -102,7 +102,7 @@ func TestMetaTemplatesCachedAndDirectCalls(t *testing.T) {
 			call := echoCall("echo")
 			call.ThreadID = fmt.Sprintf("concurrent-thread-%d", i)
 			runID := fmt.Sprintf("concurrent-run-%d", i)
-			call.RunContext = map[string]any{"run_id": runID}
+			call.ForwardedProps = map[string]any{"run_id": runID}
 			result, err := client.CallToolDirect(t.Context(), &agents.BaseTool{Name: "echo"}, call)
 			require.NoError(t, err)
 			require.NotNil(t, result.Output.OfString)

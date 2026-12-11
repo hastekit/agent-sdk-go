@@ -10,31 +10,29 @@ import (
 
 type ToolCall struct {
 	*responses.FunctionCallMessage
-	AgentName      string         `json:"agent_name"`
-	AgentVersion   string         `json:"agent_version"`
-	Namespace      string         `json:"namespace"`
-	ConversationID string         `json:"conversation_id"`
-	ThreadID       string         `json:"thread_id"`
-	GroupID        string         `json:"group_id,omitempty"` // the calling thread's group (a routine's, say), which threads started from this call join
-	StreamID       string         `json:"stream_id,omitempty"`
-	RunContext     map[string]any `json:"run_context"`
+	AgentName      string `json:"agent_name"`
+	AgentVersion   string `json:"agent_version"`
+	Namespace      string `json:"namespace"`
+	ConversationID string `json:"conversation_id"`
+	ThreadID       string `json:"thread_id"`
+	GroupID        string `json:"group_id,omitempty"` // the calling thread's group (a routine's, say), which threads started from this call join
+	StreamID       string `json:"stream_id,omitempty"`
+	// ForwardedProps are the run's; see AgentInput.ForwardedProps.
+	ForwardedProps map[string]any `json:"forwarded_props,omitempty"`
 	// Context is the context of the turn the call belongs to.
 	Context []ContextItem `json:"context,omitempty"`
 	// Principal is who the run making the call acts for.
 	Principal Principal `json:"principal,omitzero"`
 
-	// State is the run's key-value scratchpad: whatever earlier tools and
-	// middlewares have written, and whatever survived from earlier runs on this
-	// thread.
-	//
-	// Write with ToolCallResponse.StateUpdates, not by assigning here. A
-	// durable runtime rebuilds this map from a serialized payload, so writes
-	// to it on the far side reach nothing; it is copied locally too, so that
-	// mistake fails the same way in both places instead of only in production.
-	State map[string]string `json:"state,omitempty"`
+	// AppState is a copy of the application's state for the thread when the
+	// call was made. Write with ToolCallResponse.AppStateUpdates, not by
+	// assigning here: a durable runtime rebuilds it from a serialized payload,
+	// so writes on the far side reach nothing.
+	AppState map[string]any `json:"app_state,omitempty"`
 
 	// RunState is a copy of the run's bookkeeping when the call was made: its
-	// step, usage, background tasks, activated deferred tools. Read it; the
+	// step, usage, background tasks, activated deferred tools, and the records
+	// the SDK's tools keep (ToolState; see ToolCall.ToolState). Read it; the
 	// loop alone changes the run's.
 	RunState *agentstate.RunState `json:"run_state,omitempty"`
 
@@ -81,8 +79,13 @@ func IsSubAgentTool(tool Tool) bool {
 
 type ToolCallResponse struct {
 	*responses.FunctionCallOutputMessage
-	StateUpdates map[string]string     `json:"state_updates,omitempty"`
-	Interrupts   []responses.Interrupt `json:"interrupts,omitempty"`
+	// ToolStateUpdates writes the tool's records into RunState.ToolState; an
+	// empty value removes its key. For the SDK's own tools.
+	ToolStateUpdates map[string]string `json:"tool_state_updates,omitempty"`
+	// AppStateUpdates writes keys of the application's state; a nil value
+	// removes its key.
+	AppStateUpdates map[string]any        `json:"app_state_updates,omitempty"`
+	Interrupts      []responses.Interrupt `json:"interrupts,omitempty"`
 
 	// ActivatedDeferredTools names deferred tools to make available from the
 	// next model call on; the loop records them in RunState.
@@ -208,4 +211,13 @@ func findTool(tools []Tool, toolName string) Tool {
 		}
 	}
 	return nil
+}
+
+// ToolState is the record the run keeps under key for its tools, "" when
+// there is none.
+func (c *ToolCall) ToolState(key string) string {
+	if c == nil || c.RunState == nil {
+		return ""
+	}
+	return c.RunState.ToolState[key]
 }

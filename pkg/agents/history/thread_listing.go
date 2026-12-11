@@ -7,12 +7,6 @@ import (
 	"time"
 )
 
-// Routine context keys are persisted with each scheduler-triggered turn.
-const (
-	RoutineIDContextKey    = "routine_id"
-	RoutineAgentContextKey = "routine_agent"
-)
-
 // ThreadInfo summarizes a stored thread for listing UIs.
 //
 // ParentThreadID is empty for user-started threads and the spawning thread for
@@ -106,13 +100,6 @@ func (p *InMemoryConversationPersistence) ListThreads(ctx context.Context, names
 func runAgent(m *inMemoryMessage) string {
 	if name, _ := m.Meta[AgentMetaKey].(string); name != "" {
 		return name
-	}
-	// Saved before runs recorded their agent: a routine's run kept it in its
-	// run context.
-	if rc, ok := m.Meta[RunContextMetaKey].(map[string]any); ok {
-		if name, _ := rc[RoutineAgentContextKey].(string); name != "" {
-			return name
-		}
 	}
 	// Saved before runs recorded their agent: a run opens with the message it
 	// was started with, and the loop saves what the model wrote after it,

@@ -22,15 +22,15 @@ func TestRequestContextBecomesTheTurnsContext(t *testing.T) {
 		return &agents.AgentOutput{}, nil
 	})})
 	body := `{"threadId":"thread","messages":[{"id":"m","role":"user","content":"hello"}],
-		"context":[{"description":"channelId","value":"ch-1"}],"forwardedProps":{"threadId":"thread"}}`
+		"context":[{"description":"channelId","value":"ch-1"}],"forwardedProps":{"threadId":"thread"},"state":{"channel":"ch-1"}}`
 	w := httptest.NewRecorder()
 	AgentHandler(a).ServeHTTP(w, httptest.NewRequest("POST", "/custom", strings.NewReader(body)))
 	require.Equal(t, 200, w.Code, w.Body.String())
 
 	in := <-received
 	require.Equal(t, []agents.ContextItem{{Description: "channelId", Value: "ch-1"}}, in.Context)
-	require.NotContains(t, in.RunContext, "Context")
-	require.Contains(t, in.RunContext, "ForwardedProps")
+	require.Equal(t, map[string]any{"threadId": "thread"}, in.ForwardedProps)
+	require.Equal(t, map[string]any{"channel": "ch-1"}, in.AppState, "AG-UI state seeds the app's state")
 	turn := in.Message.Messages[0].OfInputMessage
 	require.NotNil(t, turn)
 	require.Len(t, turn.Content, 1, "the agent renders the context block, not the handler")

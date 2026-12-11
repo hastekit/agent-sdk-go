@@ -31,9 +31,9 @@ func TestConversationGroups(t *testing.T) {
 			save("tenant", "fork", "routine", "routine", "routine-conv", "")
 			save("tenant", "related", "", "related", "routine-conv", "")
 			save("other", "other", "", "other", "other-conv", "routine-1")
-			// A metadata-only routine marker must not classify a normal conversation.
+			// A row's meta alone must not classify a normal conversation.
 			require.NoError(t, p.SaveMessages(ctx, "tenant", "default", "", false, "metadata", "", "metadata", "", nil, map[string]any{
-				RunContextMetaKey: map[string]any{RoutineIDContextKey: "routine-1"},
+				"routine_id": "routine-1",
 			}))
 			if f, ok := p.(*FileConversationPersistence); ok {
 				require.NoError(t, f.Close())

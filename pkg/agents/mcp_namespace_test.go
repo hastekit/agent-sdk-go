@@ -43,7 +43,7 @@ func TestMCPListingIsMadeForTheRunsScope(t *testing.T) {
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "agent", MCPClient: testutil.NewMCPClient([]agents.MCPToolset{server}...)}).WithLLM(model)
 	out := runAgent(t, agent, &agents.AgentInput{
 		Principal: ada, Namespace: "authenticated-user", ThreadID: "thread", ConversationID: "session",
-		RunContext: map[string]any{"namespace": "spoofed"}, Message: userMessage("hello"),
+		ForwardedProps: map[string]any{"namespace": "spoofed"}, Message: userMessage("hello"),
 	})
 
 	requireStatus(t, out, agentstate.RunStatusCompleted)

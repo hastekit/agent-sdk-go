@@ -33,13 +33,6 @@ func deferredTool(name, description string) agents.Tool {
 
 func runToolSearch(t *testing.T, tools []agents.Tool, args string) *agents.ToolCallResponse {
 	t.Helper()
-	return runToolSearchWithState(t, tools, args, nil)
-}
-
-// runToolSearchWithState runs ToolSearch with state as the run's state
-// snapshot, the way the loop hands it what earlier calls wrote.
-func runToolSearchWithState(t *testing.T, tools []agents.Tool, args string, state map[string]string) *agents.ToolCallResponse {
-	t.Helper()
 	search := agents.NewToolSearchTool(tools)
 	resp, err := search.Execute(context.Background(), &agents.ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{
@@ -48,7 +41,6 @@ func runToolSearchWithState(t *testing.T, tools []agents.Tool, args string, stat
 			Name:      "ToolSearch",
 			Arguments: args,
 		},
-		State: state,
 	})
 	if err != nil {
 		t.Fatalf("ToolSearch execute failed: %v", err)

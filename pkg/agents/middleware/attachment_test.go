@@ -35,7 +35,7 @@ func attachmentResult() *agents.ToolCallResponse {
 			{OfInputImage: &responses.InputImageContent{ImageURL: &image, Detail: "high"}},
 			{OfInputFile: &responses.InputFileContent{FileData: &pdf, FileName: utils.Ptr("report.pdf")}},
 		}},
-	}, StateUpdates: map[string]string{"status": "ready"}}
+	}, ToolStateUpdates: map[string]string{"status": "ready"}}
 }
 
 // externalized runs result through the middleware's wrap as if a tool had returned
@@ -148,7 +148,7 @@ func TestAttachmentMiddlewareRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotSame(t, original, changed)
 	result := changed
-	require.Equal(t, original.StateUpdates, result.StateUpdates)
+	require.Equal(t, original.ToolStateUpdates, result.ToolStateUpdates)
 	require.Equal(t, "call", result.CallID)
 	require.Equal(t, "Two files", result.Output.OfList[0].OfInputText.Text)
 	require.Equal(t, "high", result.Output.OfList[1].OfInputImage.Detail)

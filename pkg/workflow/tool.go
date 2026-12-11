@@ -46,10 +46,10 @@ func (t *Tool) Execute(ctx context.Context, call *agents.ToolCall) (*agents.Tool
 	key := "workflow:" + t.ToolUnion.OfFunction.Name + ":" + call.CallID
 	var in Input
 	if call.ShouldResume {
-		if call.State[key] == "" {
+		if call.ToolState(key) == "" {
 			return nil, fmt.Errorf("workflow checkpoint missing for call %q", call.CallID)
 		}
-		if err := json.Unmarshal([]byte(call.State[key]), &in); err != nil {
+		if err := json.Unmarshal([]byte(call.ToolState(key)), &in); err != nil {
 			return nil, fmt.Errorf("workflow checkpoint: %w", err)
 		}
 		if in.Pause == nil {
@@ -103,10 +103,11 @@ func (t *Tool) Execute(ctx context.Context, call *agents.ToolCall) (*agents.Tool
 		if err := t.parameters.Validate(args); err != nil {
 			return nil, fmt.Errorf("workflow arguments: %w", err)
 		}
-		in = Input{RunID: uuid.NewString(), RunContext: map[string]any{"input": args, "context": call.RunContext}, Metadata: map[string]any{"namespace": call.Namespace, "thread_id": call.ThreadID, "session_id": call.ConversationID}}
+		in = Input{RunID: uuid.NewString(), RunContext: map[string]any{"input": args}, Metadata: map[string]any{"namespace": call.Namespace, "thread_id": call.ThreadID, "session_id": call.ConversationID}}
 	}
 	// The workflow acts for whoever called it, also when it resumes.
 	in.Principal = call.Principal.Clone()
+	in.ForwardedProps, in.AppState = call.ForwardedProps, call.AppState
 	result, err := t.compiled.Execute(ctx, &in, t.options...)
 	if err != nil {
 		return nil, err
@@ -120,21 +121,16 @@ func (t *Tool) Execute(ctx context.Context, call *agents.ToolCall) (*agents.Tool
 		if err != nil {
 			return nil, err
 		}
-		return &agents.ToolCallResponse{StateUpdates: map[string]string{key: string(data)}, Interrupts: interrupts}, nil
+		return &agents.ToolCallResponse{ToolStateUpdates: map[string]string{key: string(data)}, Interrupts: interrupts}, nil
 	}
-	// Application run context may contain credentials; do not return it to the model.
-	output := make(map[string]any, len(result.RunContext))
-	for k, v := range result.RunContext {
-		if k != "context" {
-			output[k] = v
-		}
-	}
-	data, err := json.Marshal(output)
+	// The caller's forwarded props and app state are not in it: they never
+	// reach the model through the result.
+	data, err := json.Marshal(result.RunContext)
 	if err != nil {
 		return nil, err
 	}
 	text := string(data)
-	return &agents.ToolCallResponse{StateUpdates: map[string]string{key: ""}, FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{CallID: call.CallID, Output: responses.FunctionCallOutputContentUnion{OfString: &text}}}, nil
+	return &agents.ToolCallResponse{ToolStateUpdates: map[string]string{key: ""}, FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{CallID: call.CallID, Output: responses.FunctionCallOutputContentUnion{OfString: &text}}}, nil
 }
 func pauseInterrupts(pause *PauseState, in *Input) ([]responses.Interrupt, error) {
 	var interrupts []responses.Interrupt

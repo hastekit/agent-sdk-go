@@ -59,7 +59,7 @@ func TestRunsInParallel(t *testing.T) {
 func batchCall(tool Tool, i int) ExecutableToolCall {
 	return ExecutableToolCall{Index: i, Tool: tool, ToolName: "test", ToolCall: &ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{Name: "test", CallID: fmt.Sprint(i)},
-		RunContext:          map[string]any{"id": i},
+		ForwardedProps:      map[string]any{"id": i},
 	}}
 }
 
@@ -68,15 +68,22 @@ func TestRunToolCallBatchesSplitsAtWrites(t *testing.T) {
 	calls := []ExecutableToolCall{batchCall(read, 0), batchCall(read, 1), batchCall(write, 2), batchCall(read, 3), batchCall(read, 4), batchCall(write, 5), batchCall(write, 6)}
 	var batches [][]int
 	var states []map[string]string
+	var apps []map[string]any
 	results := RunToolCallBatches(calls, func(batch []ExecutableToolCall) []ToolExecutionResult {
 		ids := []int{}
 		out := make([]ToolExecutionResult, len(batch))
 		for i, ex := range batch {
-			id := ex.ToolCall.RunContext["id"].(int)
+			id := ex.ToolCall.ForwardedProps["id"].(int)
 			ids = append(ids, id)
-			states = append(states, ex.ToolCall.State)
+			var toolState map[string]string
+			if ex.ToolCall.RunState != nil {
+				toolState = ex.ToolCall.RunState.ToolState
+			}
+			states = append(states, toolState)
+			apps = append(apps, ex.ToolCall.AppState)
 			resp := ToolCallResult(ex.ToolCall, "ok")
-			resp.StateUpdates = map[string]string{"last": fmt.Sprint(id), fmt.Sprint(id): "done"}
+			resp.ToolStateUpdates = map[string]string{"last": fmt.Sprint(id), fmt.Sprint(id): "done"}
+			resp.AppStateUpdates = map[string]any{"seen": id}
 			out[i] = ToolExecutionResult{Response: resp}
 		}
 		batches = append(batches, ids)
@@ -97,8 +104,11 @@ func TestRunToolCallBatchesSplitsAtWrites(t *testing.T) {
 	if states[2]["0"] != "done" || states[2]["1"] != "done" || states[2]["last"] != "1" {
 		t.Fatalf("call 2 state = %v", states[2])
 	}
+	if apps[1]["seen"] != nil || apps[2]["seen"] != 1 {
+		t.Fatalf("app state seen by calls 1 and 2 = %v, %v", apps[1], apps[2])
+	}
 	for _, call := range calls {
-		if call.ToolCall.State != nil {
+		if call.ToolCall.RunState != nil || call.ToolCall.AppState != nil {
 			t.Fatal("caller snapshot mutated")
 		}
 	}
@@ -151,7 +161,7 @@ type overlapTool struct {
 }
 
 func (t *overlapTool) Execute(_ context.Context, call *ToolCall) (*ToolCallResponse, error) {
-	id := call.RunContext["id"].(int)
+	id := call.ForwardedProps["id"].(int)
 	t.log.record("start", id)
 	defer t.log.record("end", id)
 	close(t.log.started[id])

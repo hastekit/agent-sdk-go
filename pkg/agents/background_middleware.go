@@ -30,7 +30,7 @@ func (t *backgroundToolMiddleware) AwaitTask(ctx context.Context, ref Background
 		GroupID:             ref.GroupID, // as the loop set it for the call that started the task
 		ConversationID:      ref.ConversationID,
 		StreamID:            ref.TaskStreamID,
-		RunContext:          ref.RunContext,
+		ForwardedProps:      ref.ForwardedProps,
 		Context:             ref.Context,
 		Principal:           ref.Principal,
 		Progress:            progress,
@@ -39,7 +39,7 @@ func (t *backgroundToolMiddleware) AwaitTask(ctx context.Context, ref Background
 		return ExecuteToolCallWithMiddleware(ctx, t.middlewares, serializeTool(ExecutableToolCall{Tool: t.BackgroundTool, ToolCall: call}), call,
 			func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
 				waitRef := ref
-				waitRef.RunContext = call.RunContext
+				waitRef.ForwardedProps = call.ForwardedProps
 				result, err := t.BackgroundTool.AwaitTask(ctx, waitRef, call.Progress)
 				return &ToolCallResponse{FunctionCallOutputMessage: result.Output}, err
 			})

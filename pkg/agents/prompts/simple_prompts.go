@@ -132,7 +132,8 @@ func (sp *SimplePrompt) GetPrompt(ctx context.Context, deps *agents.Dependencies
 }
 
 func stringToTemplate(promptStr string) (*template.Template, error) {
-	re := regexp.MustCompile(`{{(\w.+)}}`)
+	// One placeholder at a time: a greedy match would join two on a line.
+	re := regexp.MustCompile(`{{\s*(\w[\w.]*)\s*}}`)
 	promptStr = re.ReplaceAllString(promptStr, "{{ .$1 }}")
 
 	return template.New("file_prompt").Parse(promptStr)
@@ -149,12 +150,12 @@ func DefaultResolver(prompt string, data map[string]any) (string, error) {
 	return utils.ExecuteTemplate(tmpl, data)
 }
 
-// ResolveTemplate fills the prompt's {{ placeholders }} from the run context
-// and the turn's context ({{Context.x}}). A run that carries neither leaves
+// ResolveTemplate fills the prompt's {{ placeholders }} from the run's
+// {{ForwardedProps.x}}, {{AppState.x}} and turn {{Context.x}}. A run that carries neither leaves
 // the prompt alone, so a prompt that happens to contain braces is not a
 // startup failure for runs that never meant to template it.
 func ResolveTemplate(prompt string, deps *agents.Dependencies) (string, error) {
-	data := agents.TemplateData(deps.RunContext, deps.Context)
+	data := agents.TemplateData(deps.ForwardedProps, deps.AppState, deps.Context)
 	if data == nil {
 		return prompt, nil
 	}

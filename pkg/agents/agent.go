@@ -406,8 +406,13 @@ type AgentInput struct {
 	PreviousRunID string          `json:"previous_run_id"`
 	Message       history.Message `json:"messages"`
 
-	// Carries ForwardedProps and State
-	RunContext map[string]any `json:"run_context"`
+	// ForwardedProps is what the request passes along for this run only, such
+	// as AG-UI's forwardedProps. Prompts and per-call MCP metadata read it as
+	// {{ForwardedProps.x}}, and tool calls carry it. It is not saved.
+	ForwardedProps map[string]any `json:"forwarded_props,omitempty"`
+	// AppState seeds the application's state for the thread, over what earlier
+	// runs left (see ConversationRunManager.AppState), such as AG-UI's state.
+	AppState map[string]any `json:"app_state,omitempty"`
 
 	// Context is what the turn tells the model about where it was sent from.
 	// The agent renders it as a <context> block on the turn's user message,
@@ -489,6 +494,9 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: ""}, err
 	}
+
+	// What the caller sends of the app's state lies over what earlier runs left.
+	run.AppState = applyAppState(run.AppState, in.AppState)
 
 	// Add the incoming message to the run, with what the turn tells the model.
 	run.AddMessages(ctx, withContextBlock(in.Message, in.Context), history.AsInput())
@@ -691,13 +699,14 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		}
 
 		prompt, err := e.instruction.GetPrompt(ctx, &Dependencies{
-			RunContext:    in.RunContext,
-			Context:       in.Context,
-			Handoffs:      e.handoffs,
-			DeferredTools: deferredToolInfos,
-			Skills:        skills,
-			SkillHint:     skillHint,
-			Connectors:    connectorStatus,
+			ForwardedProps: in.ForwardedProps,
+			AppState:       maps.Clone(run.AppState),
+			Context:        in.Context,
+			Handoffs:       e.handoffs,
+			DeferredTools:  deferredToolInfos,
+			Skills:         skills,
+			SkillHint:      skillHint,
+			Connectors:     connectorStatus,
 		})
 		if err != nil {
 			return &AgentOutput{Status: agentstate.RunStatusError, RunID: runId}, err
@@ -1081,10 +1090,10 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							ThreadID:            in.ThreadID,
 							GroupID:             run.GetGroupID(), // the calling thread's group, which threads this call starts join
 							StreamID:            in.StreamID,
-							RunContext:          in.RunContext,
+							ForwardedProps:      in.ForwardedProps,
 							Context:             in.Context,
 							Principal:           in.Principal,
-							State:               maps.Clone(run.State),
+							AppState:            maps.Clone(run.AppState),
 							RunState:            run.RunState.Clone(),
 							ShouldResume:        resuming,
 							ResumeMessages:      resumeMessages,
@@ -1161,10 +1170,10 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 					continue
 				}
 
-				// Merge sub-agent context if present
-				if toolResult.StateUpdates != nil {
-					maps.Copy(run.State, toolResult.StateUpdates)
-				}
+				// The tool's records, the app's state, and the tools it made
+				// available, for the rest of the run and the thread.
+				run.RunState.ApplyToolState(toolResult.ToolStateUpdates)
+				run.AppState = applyAppState(run.AppState, toolResult.AppStateUpdates)
 				run.RunState.ActivateDeferredTools(toolResult.ActivatedDeferredTools...)
 
 				// Tool had interrupts, don't count it as completed
@@ -1288,13 +1297,13 @@ func (e *Agent) modelCall(in *AgentInput, runID string, run *history.Conversatio
 		ConversationID: in.ConversationID,
 		StreamID:       in.StreamID,
 		RunID:          runID,
-		RunContext:     in.RunContext,
+		ForwardedProps: in.ForwardedProps,
 		Principal:      in.Principal,
 		LoopIteration:  run.RunState.LoopIteration,
 		ContextTokens:  run.ContextTokens(),
 		Usage:          run.RunState.Usage,
-		// A snapshot: a wrap reads the run's state and never writes it.
-		State: maps.Clone(run.State),
+		// A snapshot: a wrap reads the app's state and never writes it.
+		AppState: maps.Clone(run.AppState),
 	}
 }
 
@@ -1411,4 +1420,20 @@ func (e *Agent) findHandoffAgent(name string, visited map[string]bool) *Agent {
 		}
 	}
 	return nil
+}
+
+// applyAppState writes updates into state, a nil value removing its key, and
+// returns it.
+func applyAppState(state, updates map[string]any) map[string]any {
+	for key, value := range updates {
+		if value == nil {
+			delete(state, key)
+			continue
+		}
+		if state == nil {
+			state = map[string]any{}
+		}
+		state[key] = value
+	}
+	return state
 }

@@ -920,8 +920,8 @@ contract, selection, caching, and connector management APIs.
 
 `ServerConfig.Meta` supports nested `{{key}}` string templates resolved
 immediately before execution, from `ToolCall.TemplateData()`: the scope keys
-above, over the turn's context as `{{Context.x}}`, over the call's run context.
-The scope's keys win. Use it for what belongs to one call of one
+above, plus the turn's context as `{{Context.x}}`, the request's
+`{{ForwardedProps.x}}` and the app's `{{AppState.x}}`. Use it for what belongs to one call of one
 turn, such as a run ID, instead of headers: metadata does not affect connection
 or schema cache keys. The MCP server reads `req.Params.Meta`. Resolution
 happens inside Temporal activities or Restate steps, so retries use the
@@ -1347,12 +1347,12 @@ type policy struct {
 
 func (p *policy) WrapToolCall(next agents.ToolCallFunc) agents.ToolCallFunc {
     return func(ctx context.Context, tool *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
-        if tool.Annotations.IsDestructive() && !allowed(call.RunContext, call.Name) {
+        if tool.Annotations.IsDestructive() && !allowed(call.Principal, call.Name) {
             // The tool never runs, and this stands in as its output.
             return agents.ToolCallResult(call, "Denied by policy."), nil
         }
         resp, err := next(ctx, tool, call)
-        audit(call.Name, call.RunContext, err)
+        audit(call.Name, call.Principal, err)
         return resp, err
     }
 }
@@ -1362,13 +1362,14 @@ Notes:
 
 - **Answering is a return, not an error.** Return a result without calling `next` and the real call never happens; the model reads what you returned. An error of your own ends the run, and under Temporal or Restate it is not retried — what you refused once you would refuse again (`agents.IsToolCallAborted`, `agents.IsModelCallAborted`). An error `next` hands back is the tool's or the provider's — pass it through as it came, wrapped or not, and it keeps the classification the runtime gives that kind of failure.
 - **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: `agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}`. `ID` names who it is: AG-UI records their turns as sent by it, and traces carry it as `principal.id`. `Attributes` are your own facts about them, which the SDK reads none of; each is traced as `principal.<key>`. It is saved and traced with the run, so keep secrets out of it. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. Name it from your authentication, never from a request body: per request with `agui.WithPrincipalResolver` (which also covers AG-UI's connector and routine routes), `mcpclient.WithPrincipalResolver` for a standalone connector handler, and `sdk.WithHTTPPrincipalResolver` for `NewHTTPHandler`, which ignores a principal in the body; `agents.WithA2APrincipalResolver` for a standalone A2A adapter; `workflow.HTTPConfig.PrincipalResolver` for workflow routes. A workflow called as a tool acts for its caller: its agent and MCP steps carry the caller's principal. A routine acts for whoever last created or redefined it, recorded as `Routine.Principal` (saved with the routine, never shown by the routine routes or tools); `routines.AgentExecutor.PrincipalResolver` sees that record when the routine fires, and can check that they may still act, refresh their facts, or refuse.
-- **Run context comes along too.** `call.RunContext` is the per-run map you set on `AgentInput`: data for prompts and per-call MCP metadata. `call.Context` is the turn's context. Neither is identity and no connection depends on them; use `Principal` for that.
+- **What the run was sent with comes along too.** `call.ForwardedProps` is the request's own data (AG-UI's `forwardedProps`), for this run only and never saved. `call.AppState` is the application's state for the thread: seeded by the caller (AG-UI's `state`), written by tools through `ToolCallResponse.AppStateUpdates`, and saved with each run. `call.Context` is the turn's context. None of them is identity and no connection depends on them; use `Principal` for that.
+- **The run's bookkeeping is `RunState`.** `call.RunState` is a copy of it: step, usage, background tasks, activated deferred tools, and `ToolState`, where the SDK's own tools keep what they need for the thread (a sub-agent's thread, a sandbox, a paused workflow, an elicitation) through `ToolCallResponse.ToolStateUpdates`. Nothing a client sends reaches it. A handoff continues the same run, so its `RunState` and `AppState`; a sub-agent runs on its own thread with its own `RunState`, given the caller's `ForwardedProps` and `AppState` to start from.
 - **Every model call a run makes goes through `WrapModelCall`.** The loop's calls have an empty `call.Purpose`. A summary of older history is the run's call as well, marked `agents.ModelCallPurposeSummary`: the summarizer owns no provider, and makes its call through the run. Calls with a purpose never stream to the client. To make a one-off call outside any run through the same middleware, use `agent.CallModel(ctx, &agents.ModelCall{Principal: who, Purpose: "..."}, request)`.
 - **The tool arrives as plain data.** `tool` is the same `*agents.BaseTool` its `GetToolDescriptor` returns — name, schema, annotations, meta — because the real tool may be a proxy for one running in another process. It is always non-nil.
 - **Middlewares nest in registration order, the first outermost.** The first registered sees a request first and a result last. A middleware that answers without calling `next` skips every middleware inside it.
 - **Wraps run inside the step that makes the call, never as steps of their own.** Under Temporal and Restate that is the tool activity or run step and the LLM activity or run step; locally it is the loop. What a wrap hands `next` is what the tool or provider sees, and what it returns is what the loop keeps — so `WrapToolCall` can rewrite a result before it is journaled, which is how the attachment middleware keeps file bytes out of every journal and transcript. Because a wrap is not journaled, it may run again if its step retries: keep it idempotent, and never write to the request or result you were handed.
 - **A note for this call only.** To put something in front of the model once, hand `next` a copy of the request with a message appended. The loop keeps its own request, so the note is never stored and does not accumulate — the same treatment the loop gives its own "one turn left" reminder.
-- **State is read-only here.** `call.State` is a snapshot of the run's scratchpad, on model calls and tool calls alike. Tools write to it through `ToolCallResponse.StateUpdates`; a wrap reads what they wrote.
+- **State is read-only here.** `call.AppState` and `call.RunState` are snapshots, on model calls and tool calls alike. Tools change them only through their response; a wrap reads what they wrote.
 
 The SDK installs `agents.StopMiddleware` outside the configured tool and model
 middleware. It watches the call's stream while the entire chain runs, including
@@ -1479,10 +1480,21 @@ Migration: nothing about who a model call is for travels on a
   `HTTPConfig.PrincipalResolver` names. Without a `PrincipalResolver`,
   `AgentExecutor` runs a routine for its recorded principal; routines saved
   before this have none.
-- A run no longer saves its `RunContext` in each row's meta
-  (`history.RunContextMetaKey`), and `history.WithRunContext` is gone. Rows
-  record the entry agent as `agent_name`; thread listing still reads routine
-  rows saved before that.
+- `RunContext` is gone, from `AgentInput`, `ToolCall`, `ModelCall`,
+  `BackgroundTaskRef` and prompt `Dependencies`. Per-request data is
+  `ForwardedProps` (`{{ForwardedProps.x}}`); the application's state for the
+  thread is `AppState` (`{{AppState.x}}`), which replaces `run.State`,
+  `ToolCall.State` and `ModelCall.State`. AG-UI maps `forwardedProps` and
+  `state` onto them and no longer captures request headers; A2A requests put
+  their details in `ForwardedProps["A2A"]`.
+- What the SDK's own tools keep is `RunState.ToolState`, written through
+  `ToolCallResponse.ToolStateUpdates` (was `StateUpdates`) and read with
+  `call.ToolState(key)`. Application tools write `AppStateUpdates`.
+- `routines.AgentExecutor.ContextResolver` is `ForwardedPropsResolver`, and a
+  routine's runs no longer carry `routine_id`, `routine_agent` or
+  `routine_occurrence_id`: those are the run's `GroupID`, its saved
+  `agent_name`, and its thread. `workflow.HTTPConfig.RunContextResolver` is
+  `ForwardedPropsResolver`.
 - `AgentInput.SessionID` is `ConversationID` (JSON `conversation_id`, was
   `shared_session_id`), as are `ToolCall`'s, `ModelCall`'s,
   `BackgroundTaskRef`'s and `Scope`'s; templates read `{{Thread.ConversationID}}`.
@@ -1511,7 +1523,8 @@ where they took a namespace and a run context.
   the like to `{{Principal.ID}}`, `{{Principal.Attributes.<key>}}` or
   `{{Thread.ID}}`, and set those on
   `AgentInput.Principal`. A value that is only known per turn belongs in
-  `ServerConfig.Meta`, which still reads the run context.
+  `ServerConfig.Meta`, which reads the turn's context, forwarded props and app
+  state.
 - `agents.MCPClient.ListTools(ctx, scope, selection...)`,
   `agents.MCPToolset.ListTools(ctx, scope)`,
   `agents.SkillClient.ListSkills(ctx, scope)` and `GetSkillTools(scope, skills)`.
@@ -1528,11 +1541,9 @@ where they took a namespace and a run context.
 
 Migration: a turn's context is `AgentInput.Context`, and the agent renders it.
 
-- The AG-UI handler no longer appends the `<context>` block to the message or
-  copies the request's `context` into `RunContext["Context"]`. A tool that
-  read `call.RunContext["Context"]` reads `call.Context`
-  (`agents.ContextValues(call.Context)` for the same map). `{{Context.x}}` in
-  prompts and per-call metadata resolves as before.
+- The AG-UI handler no longer appends the `<context>` block to the message. A
+  tool reads `call.Context` (`agents.ContextValues(call.Context)` as a map).
+  `{{Context.x}}` in prompts and per-call metadata resolves as before.
 - A caller that built the `<context>` block itself sets `AgentInput.Context`
   instead.
 - `agui.InputContext` is an alias of `agents.ContextItem`.

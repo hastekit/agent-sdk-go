@@ -47,9 +47,15 @@ func (s Scope) TemplateData() map[string]any {
 
 // TemplateData is what a template that belongs to one tool call reads, such
 // as an MCP server's per-call metadata: the call's scope, over its turn's
-// context as {{Context.x}}, over its run context. The scope's keys win.
+// context as {{Context.x}}, its forwarded props as {{ForwardedProps.x}} and
+// the app's state as {{AppState.x}}.
 func (c *ToolCall) TemplateData() map[string]any {
-	return c.Scope().overlay(TemplateData(c.RunContext, c.Context))
+	data := TemplateData(c.ForwardedProps, c.AppState, c.Context)
+	if data == nil {
+		// A call without any still reads each as empty.
+		data = map[string]any{"ForwardedProps": map[string]any{}, "AppState": map[string]any{}, "Context": map[string]any{}}
+	}
+	return c.Scope().overlay(data)
 }
 
 func (s Scope) overlay(base map[string]any) map[string]any {

@@ -22,9 +22,13 @@ type sandboxHelper struct {
 func (t *sandboxHelper) getClient(ctx context.Context, params *agents.ToolCall) (sandbox.Sandbox, map[string]string, error) {
 	env := map[string]string{}
 	for k, v := range t.env {
-		env[k] = utils.TryAndParseAsTemplate(v, params.RunContext)
+		env[k] = utils.TryAndParseAsTemplate(v, params.TemplateData())
 	}
-	return sandbox.Acquire(ctx, t.provider, params.State, sandbox.CreateRequest{Profile: t.profile, Env: env, AgentName: params.AgentName, Session: sandbox.SessionKey{Namespace: params.Namespace, SessionID: params.ConversationID}})
+	var toolState map[string]string
+	if params.RunState != nil {
+		toolState = params.RunState.ToolState
+	}
+	return sandbox.Acquire(ctx, t.provider, toolState, sandbox.CreateRequest{Profile: t.profile, Env: env, AgentName: params.AgentName, Session: sandbox.SessionKey{Namespace: params.Namespace, SessionID: params.ConversationID}})
 }
 
 type BashTool struct {
@@ -88,7 +92,7 @@ func (t *BashTool) Execute(ctx context.Context, params *agents.ToolCall) (*agent
 	txt, _ := sonic.Marshal(res)
 
 	return &agents.ToolCallResponse{
-		StateUpdates: updates,
+		ToolStateUpdates: updates,
 		FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
 			ID:     params.ID,
 			CallID: params.CallID,
@@ -170,7 +174,7 @@ func (t *ReadFileTool) Execute(ctx context.Context, params *agents.ToolCall) (*a
 	txt, _ := sonic.Marshal(res)
 
 	return &agents.ToolCallResponse{
-		StateUpdates: updates,
+		ToolStateUpdates: updates,
 		FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
 			ID:     params.ID,
 			CallID: params.CallID,
@@ -236,7 +240,7 @@ func (t *DeleteFileTool) Execute(ctx context.Context, params *agents.ToolCall) (
 	}
 
 	return &agents.ToolCallResponse{
-		StateUpdates: updates,
+		ToolStateUpdates: updates,
 		FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
 			ID:     params.ID,
 			CallID: params.CallID,
@@ -307,7 +311,7 @@ func (t *WriteFileTool) Execute(ctx context.Context, params *agents.ToolCall) (*
 	}
 
 	return &agents.ToolCallResponse{
-		StateUpdates: updates,
+		ToolStateUpdates: updates,
 		FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
 			ID:     params.ID,
 			CallID: params.CallID,
@@ -325,6 +329,6 @@ func sandboxToolError(ctx context.Context, call *agents.ToolCall, updates map[st
 		return nil, err
 	}
 	result := agents.ToolCallResult(call, fmt.Sprintf("Tool execution failed: %v", err))
-	result.StateUpdates = updates
+	result.ToolStateUpdates = updates
 	return result, nil
 }

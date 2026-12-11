@@ -72,8 +72,8 @@ func TestToolResponseOffloadRoundTrip(t *testing.T) {
 				FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
 					ID: "result", CallID: "call", Output: responses.FunctionCallOutputContentUnion{OfString: &content},
 				},
-				StateUpdates: map[string]string{"status": "ready"},
-				Interrupts:   []responses.Interrupt{{}}, TaskID: "task", TaskPayload: json.RawMessage(`{"cursor":"next"}`),
+				ToolStateUpdates: map[string]string{"status": "ready"},
+				Interrupts:       []responses.Interrupt{{}}, TaskID: "task", TaskPayload: json.RawMessage(`{"cursor":"next"}`),
 			}
 
 			// The replacement fits the budget and points at the original, immutable bytes.
@@ -94,7 +94,7 @@ func TestToolResponseOffloadRoundTrip(t *testing.T) {
 			require.NotSame(t, original.FunctionCallOutputMessage, result.FunctionCallOutputMessage)
 			require.Equal(t, original.ID, result.ID)
 			require.Equal(t, original.CallID, result.CallID)
-			require.Equal(t, original.StateUpdates, result.StateUpdates)
+			require.Equal(t, original.ToolStateUpdates, result.ToolStateUpdates)
 			require.Equal(t, original.Interrupts, result.Interrupts)
 			require.Equal(t, original.TaskID, result.TaskID)
 			require.Equal(t, original.TaskPayload, result.TaskPayload)
@@ -145,7 +145,7 @@ func TestToolResponseWithoutStore(t *testing.T) {
 			FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
 				ID: "result", CallID: "call", Output: responses.FunctionCallOutputContentUnion{OfString: &content},
 			},
-			StateUpdates: map[string]string{"status": "ready"}, TaskID: "task",
+			ToolStateUpdates: map[string]string{"status": "ready"}, TaskID: "task",
 		}
 		result, err := limiter.WrapToolCall(func(context.Context, *agents.BaseTool, *agents.ToolCall) (*agents.ToolCallResponse, error) {
 			return original, nil
@@ -168,7 +168,7 @@ func TestToolResponseWithoutStore(t *testing.T) {
 		// Control fields and the original response survive the replacement unchanged.
 		require.Equal(t, original.ID, result.ID)
 		require.Equal(t, original.CallID, result.CallID)
-		require.Equal(t, original.StateUpdates, result.StateUpdates)
+		require.Equal(t, original.ToolStateUpdates, result.ToolStateUpdates)
 		require.Equal(t, original.TaskID, result.TaskID)
 		require.Equal(t, content, *original.Output.OfString)
 	}

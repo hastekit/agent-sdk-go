@@ -95,7 +95,7 @@ func TestRoutineConversationHistoryAcrossAgents(t *testing.T) {
 		require.NoError(t, persistence.SaveMessages(ctx, ns,
 
 			routineID, "", false, run, previous, thread, "", nil, map[string]any{
-				history.RunContextMetaKey: map[string]any{history.RoutineIDContextKey: routineID, history.RoutineAgentContextKey: agent},
+				history.AgentMetaKey: agent,
 			}))
 	}
 	save("tenant", "old", "", "old-thread", routine.ID, "OldAgent")

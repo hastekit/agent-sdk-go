@@ -1,6 +1,10 @@
 package agents
 
-import "maps"
+import (
+	"maps"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
+)
 
 // ToolWrapper is a tool that runs another one, such as a durable runtime's
 // proxy. Unwrap returns the tool it runs.
@@ -34,13 +38,14 @@ func RunsInParallel(tool Tool) bool {
 // every other call is a batch of its own, so a write separates the reads
 // around it.
 //
-// Each batch's State has the StateUpdates of every earlier batch. Calls in
-// one batch see the same State, and their updates are applied in call order.
+// Each batch sees the ToolStateUpdates and AppStateUpdates of every earlier
+// batch, in its RunState and AppState. Calls in one batch see the same, and
+// their updates are applied in call order.
 // After a cancelled call, every later batch is reported cancelled without
 // running. run must return one result per call, in order.
 func RunToolCallBatches(executions []ExecutableToolCall, run func(batch []ExecutableToolCall) []ToolExecutionResult) []ToolExecutionResult {
 	results := make([]ToolExecutionResult, 0, len(executions))
-	updates := map[string]string{}
+	toolUpdates, appUpdates := map[string]string{}, map[string]any{}
 	for start := 0; start < len(executions); {
 		end := start + 1
 		if RunsInParallel(executions[start].Tool) {
@@ -51,13 +56,14 @@ func RunToolCallBatches(executions []ExecutableToolCall, run func(batch []Execut
 
 		batch := make([]ExecutableToolCall, 0, end-start)
 		for _, ex := range executions[start:end] {
-			batch = append(batch, withState(ex, updates))
+			batch = append(batch, withState(ex, toolUpdates, appUpdates))
 		}
 
 		cancelled := false
 		for _, result := range run(batch) {
 			if result.Err == nil && result.Response != nil {
-				maps.Copy(updates, result.Response.StateUpdates)
+				maps.Copy(toolUpdates, result.Response.ToolStateUpdates)
+				maps.Copy(appUpdates, result.Response.AppStateUpdates)
 			}
 			cancelled = cancelled || result.Cancelled
 			results = append(results, result)
@@ -74,18 +80,19 @@ func RunToolCallBatches(executions []ExecutableToolCall, run func(batch []Execut
 	return results
 }
 
-// withState gives the call its own copy of State with updates applied, so the
-// caller's snapshot is never changed.
-func withState(ex ExecutableToolCall, updates map[string]string) ExecutableToolCall {
-	if ex.ToolCall == nil {
+// withState gives the call its own copies of RunState and AppState with
+// updates applied, so the caller's snapshots are never changed.
+func withState(ex ExecutableToolCall, toolUpdates map[string]string, appUpdates map[string]any) ExecutableToolCall {
+	if ex.ToolCall == nil || (len(toolUpdates) == 0 && len(appUpdates) == 0) {
 		return ex
 	}
 	call := *ex.ToolCall
-	call.State = maps.Clone(call.State)
-	if call.State == nil {
-		call.State = map[string]string{}
+	call.RunState = call.RunState.Clone()
+	if call.RunState == nil {
+		call.RunState = agentstate.NewRunState()
 	}
-	maps.Copy(call.State, updates)
+	call.RunState.ApplyToolState(toolUpdates)
+	call.AppState = applyAppState(maps.Clone(call.AppState), appUpdates)
 	ex.ToolCall = &call
 	return ex
 }

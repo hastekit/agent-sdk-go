@@ -222,7 +222,7 @@ func TestCallToolDirectResolvesCredentialsForTheCallsScope(t *testing.T) {
 	call := echoCall("echo")
 	call.Principal = agents.Principal{ID: "ada", Attributes: map[string]string{"tenant": "acme"}}
 	call.Namespace, call.ThreadID, call.ConversationID = "authenticated-user", "thread", "session"
-	call.RunContext = map[string]any{"namespace": "spoofed", "Principal": map[string]any{"tenant": "spoofed"}}
+	call.ForwardedProps = map[string]any{"namespace": "spoofed", "Principal": map[string]any{"tenant": "spoofed"}}
 	_, err := client.CallToolDirect(t.Context(), &agents.BaseTool{Name: "echo"}, call)
 	require.ErrorIs(t, err, ErrCredentialNotFound)
 	require.Equal(t, agents.Scope{Principal: call.Principal, Namespace: "authenticated-user", ThreadID: "thread", ConversationID: "session"}, received)

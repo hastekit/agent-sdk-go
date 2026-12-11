@@ -67,7 +67,7 @@ func run(listen string) error {
 	}
 	if listen != "" {
 		handler := hastekit.NewWorkflowHTTPHandler(registry, workflow.HTTPConfig{
-			RunContextResolver: func(*http.Request) (map[string]any, error) {
+			ForwardedPropsResolver: func(*http.Request) (map[string]any, error) {
 				return map[string]any{"policy_url": policyAPI.URL}, nil
 			},
 		})

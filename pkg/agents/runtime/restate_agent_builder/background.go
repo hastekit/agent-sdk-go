@@ -75,7 +75,7 @@ func (b *Background) Await(ctx restate.Context, in *BackgroundInput) (restate.Vo
 			ThreadID:       in.Ref.ThreadID,
 			ConversationID: in.Ref.ConversationID,
 			Message:        decision.Message,
-			RunContext:     in.Ref.RunContext,
+			ForwardedProps: in.Ref.ForwardedProps,
 			Context:        in.Ref.Context,
 			Principal:      in.Ref.Principal,
 			Skills:         in.Ref.Skills,

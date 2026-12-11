@@ -28,7 +28,8 @@ type WorkflowInput struct {
 	ConversationID string
 	PreviousRunID  string
 	Message        history.Message
-	RunContext     map[string]any
+	ForwardedProps map[string]any
+	AppState       map[string]any
 	// Context is the run's turn context; see agents.AgentInput.
 	Context []agents.ContextItem
 	// Principal is who the run acts for.
@@ -80,7 +81,8 @@ func (r *RestateRuntime) Run(ctx context.Context, agent *agents.Agent, in *agent
 		ConversationID: in.ConversationID,
 		PreviousRunID:  in.PreviousRunID,
 		Message:        in.Message,
-		RunContext:     in.RunContext,
+		ForwardedProps: in.ForwardedProps,
+		AppState:       in.AppState,
 		Context:        in.Context,
 		Principal:      in.Principal,
 		Skills:         in.Skills,

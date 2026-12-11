@@ -62,9 +62,9 @@ type BackgroundTaskRef struct {
 	// is usually finished by the time the task is.
 	RunID string `json:"run_id,omitempty"`
 
-	// RunContext is the run context of the call that started the task, so a
-	// run started by its completion carries the same per-tenant data.
-	RunContext map[string]any `json:"run_context,omitempty"`
+	// ForwardedProps are those of the call that started the task, so a run
+	// started by its completion carries the same per-request data.
+	ForwardedProps map[string]any `json:"forwarded_props,omitempty"`
 
 	// Context is the context of the turn that started the task; the task's
 	// wait and the run its completion starts carry it.
@@ -392,7 +392,7 @@ func (s *backgroundSupervisor) deliver(ctx context.Context, agent *Agent, ref Ba
 		ThreadID:       ref.ThreadID,
 		ConversationID: ref.ConversationID,
 		StreamID:       ref.ThreadStreamID,
-		RunContext:     ref.RunContext,
+		ForwardedProps: ref.ForwardedProps,
 		Context:        ref.Context,
 		Principal:      ref.Principal,
 		Skills:         ref.Skills,
@@ -506,7 +506,7 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 		TaskStreamID:   StreamIDForTask(in.Namespace, in.ThreadID, taskID),
 		ThreadStreamID: in.StreamID,
 		RunID:          runID,
-		RunContext:     in.RunContext,
+		ForwardedProps: in.ForwardedProps,
 		Context:        in.Context,
 		Principal:      in.Principal,
 		ClientTools:    slices.Clone(in.ClientTools),

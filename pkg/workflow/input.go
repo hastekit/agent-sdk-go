@@ -26,6 +26,10 @@ type Input struct {
 	// Principal is who the run acts for: the caller of the workflow. Its agent
 	// and tool nodes act for the same.
 	Principal agents.Principal `json:"principal,omitzero"`
+	// ForwardedProps and AppState are the caller's, which its agent and tool
+	// nodes are given in turn.
+	ForwardedProps map[string]any `json:"forwarded_props,omitempty"`
+	AppState       map[string]any `json:"app_state,omitempty"`
 
 	// Pause is set by the walker when a node suspends the run. Nil
 	// means the run is not suspended. When set, the run stopped at

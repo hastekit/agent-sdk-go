@@ -159,8 +159,9 @@ type ConversationRunManager struct {
 	// agentName is the agent the run entered at (see WithAgentName).
 	agentName string
 
-	// State is used to store any key-value pairs that need to be persisted along with the run
-	State map[string]string
+	// AppState is the application's state for the thread: seeded from what a
+	// run's caller sends, written by its tools, and saved with each run.
+	AppState map[string]any
 
 	// RunState is used to store the state of the run, such as the current step and the usage of the run
 	RunState *agentstate.RunState
@@ -196,7 +197,7 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		steeringNotices:                cm.SteeringNotices,
 		msgIdToRunId:                   make(map[string]string),
 		groupID:                        DefaultGroupID,
-		State:                          make(map[string]string),
+		AppState:                       map[string]any{},
 	}
 
 	// Load messages
@@ -233,9 +234,12 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		var contextTokens, pendingContextTokens int
 		var backgroundTasks map[string]agentstate.BackgroundTask
 		var activated []string
+		var toolState map[string]string
 		if cr.RunState != nil {
-			// Deferred tools a search made available stay so for the thread.
+			// Deferred tools a search made available stay so for the thread,
+			// and so do the records the SDK's tools keep.
 			activated = cr.RunState.ActivatedDeferredTools
+			toolState = cr.RunState.ToolState
 			lastAgent = cr.RunState.LastAgentName
 			backgroundTasks = cr.RunState.BackgroundTasks
 			contextTokens = cr.RunState.ContextTokens
@@ -255,6 +259,7 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		cr.RunState.PendingContextTokens = pendingContextTokens
 		cr.RunState.BackgroundTasks = backgroundTasks
 		cr.RunState.ActivatedDeferredTools = activated
+		cr.RunState.ToolState = toolState
 	} else {
 		// Continuing the previous run
 		runID = cr.previousRunId
@@ -344,11 +349,6 @@ func WithConversationID(cid string) RunOption {
 		cm.conversationId = cid
 	}
 }
-
-// RunContextMetaKey is the meta entry under which rows saved before runs
-// recorded their agent (AgentMetaKey) kept the run's RunContext. Nothing
-// writes it now; thread listing still reads it from those rows.
-const RunContextMetaKey = "run_context"
 
 // AgentMetaKey is the saved row meta entry under which SaveMessages records
 // the agent the run entered at (see WithAgentName).
@@ -684,7 +684,7 @@ func (cm *ConversationRunManager) SaveMessages(ctx context.Context) error {
 		meta = map[string]any{}
 	}
 
-	meta["state"] = cm.State
+	meta["app_state"] = cm.AppState
 
 	if cm.agentName != "" {
 		meta[AgentMetaKey] = cm.agentName
@@ -796,7 +796,7 @@ func (cm *ConversationRunManager) accumulateUsage(usage *responses.Usage) {
 }
 
 func (cm *ConversationRunManager) loadSubAgentContext(ctx context.Context) {
-	data := cm.lastMessageMeta["state"]
+	data := cm.lastMessageMeta["app_state"]
 
 	if data == nil {
 		return
@@ -808,7 +808,7 @@ func (cm *ConversationRunManager) loadSubAgentContext(ctx context.Context) {
 		return
 	}
 
-	if err = sonic.Unmarshal(buf, &cm.State); err != nil {
+	if err = sonic.Unmarshal(buf, &cm.AppState); err != nil {
 		slog.ErrorContext(ctx, "failed to unmarshal state", "error", err)
 		return
 	}

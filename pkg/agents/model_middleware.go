@@ -46,7 +46,7 @@ type ModelCall struct {
 	ConversationID string         `json:"conversation_id,omitempty"`
 	StreamID       string         `json:"stream_id,omitempty"`
 	RunID          string         `json:"run_id,omitempty"`
-	RunContext     map[string]any `json:"run_context,omitempty"`
+	ForwardedProps map[string]any `json:"forwarded_props,omitempty"`
 
 	// Principal is who the run acts for.
 	Principal Principal `json:"principal,omitzero"`
@@ -73,11 +73,9 @@ type ModelCall struct {
 	// Usage is what the run has consumed so far, across all its calls.
 	Usage responses.Usage `json:"usage"`
 
-	// State is a snapshot of the run's key-value scratchpad, the same one
-	// tools read through ToolCall.State and write through
-	// ToolCallResponse.StateUpdates. A wrap reads it; writes to the copy
-	// reach nothing.
-	State map[string]string `json:"state,omitempty"`
+	// AppState is a copy of the application's state for the thread; tools
+	// write it through ToolCallResponse.AppStateUpdates.
+	AppState map[string]any `json:"app_state,omitempty"`
 }
 
 // ModelCallText builds a reply of a single assistant message and no tool

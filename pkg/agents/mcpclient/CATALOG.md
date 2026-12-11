@@ -149,7 +149,7 @@ A namespace's own definitions cannot contain `{{` template delimiters, including
 in headers or nested metadata. `ValidateServerConfig` rejects them, and client
 discovery validates the same rule. Only definitions no namespace owns can
 resolve templates: headers and env against the scope, metadata against the
-scope over the call's run context.
+scope plus the call's turn context, forwarded props and app state.
 Literal user-supplied headers and metadata remain supported.
 
 A namespace's endpoints must use public HTTP(S) addresses. Private, loopback, link-local,

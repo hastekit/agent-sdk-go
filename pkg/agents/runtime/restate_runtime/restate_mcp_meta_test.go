@@ -26,10 +26,10 @@ func TestMCPMetaTemplatesInsideStepBody(t *testing.T) {
 	client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: t.Name(),
 		Endpoint:  hs.URL,
 		Transport: mcpclient.TransportStreamableHTTP,
-		Meta:      map[string]any{"thread_id": "{{Thread.ID}}", "run_id": "{{run_id}}"}}))
+		Meta:      map[string]any{"thread_id": "{{Thread.ID}}", "run_id": "{{ForwardedProps.run_id}}"}}))
 	wrapper := NewRestateMCPClient(nil, client, nil)
 	result, err := wrapper.executeTool(t.Context(), &agents.BaseTool{Name: "echo", MCPServerName: t.Name()}, &agents.ToolCall{
-		ThreadID: "thread", RunContext: map[string]any{"run_id": "run"},
+		ThreadID: "thread", ForwardedProps: map[string]any{"run_id": "run"},
 		FunctionCallMessage: &responses.FunctionCallMessage{Name: "echo", Arguments: "{}"},
 	})
 	require.NoError(t, err)

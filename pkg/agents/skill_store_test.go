@@ -135,7 +135,7 @@ func TestSkillStoreGetsTheRunsScope(t *testing.T) {
 				},
 			}
 			agent := NewAgent(&AgentOptions{Name: "helper", SkillClient: newTestSkillClient(client)})
-			in := &AgentInput{Principal: want.Principal, Namespace: ns, ThreadID: "thread", ConversationID: "session", RunContext: map[string]any{"Namespace": "untrusted"}}
+			in := &AgentInput{Principal: want.Principal, Namespace: ns, ThreadID: "thread", ConversationID: "session", ForwardedProps: map[string]any{"Namespace": "untrusted"}}
 			tools, _, _, err := agent.prepareSkills(context.Background(), in, nil)
 			require.NoError(t, err)
 			result, err := tools[0].Execute(context.Background(), skillCall(`{"name":"review"}`))

@@ -32,7 +32,7 @@ func TestAgentExecutorDispatchesUserMessageAndTrustedContext(t *testing.T) {
 		return &agents.AgentOutput{Status: agentstate.RunStatusCompleted}, nil
 	})})
 	trusted := map[string]any{"credential": "trusted"}
-	ex := &AgentExecutor{Registry: static(agent), ContextResolver: func(_ context.Context, r Routine) (map[string]any, error) {
+	ex := &AgentExecutor{Registry: static(agent), ForwardedPropsResolver: func(_ context.Context, r Routine) (map[string]any, error) {
 		if r.Namespace != "tenant" {
 			t.Fatal("wrong namespace")
 		}
@@ -50,8 +50,8 @@ func TestAgentExecutorDispatchesUserMessageAndTrustedContext(t *testing.T) {
 	if message.Role != "user" || message.Content[0].OfInputText.Text != r.Instruction {
 		t.Fatalf("%+v", message)
 	}
-	if input.RunContext["routine_id"] != "routine" || input.RunContext["routine_agent"] != "assistant" || input.RunContext["routine_occurrence_id"] != "occurrence" || input.RunContext["credential"] != "trusted" {
-		t.Fatal(input.RunContext)
+	if input.ForwardedProps["credential"] != "trusted" || len(input.ForwardedProps) != 1 {
+		t.Fatal(input.ForwardedProps)
 	}
 	if len(trusted) != 1 {
 		t.Fatal("mutated trusted context")

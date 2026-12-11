@@ -69,6 +69,12 @@ type RunState struct {
 	// the rest of the thread.
 	ActivatedDeferredTools []string `json:"activated_deferred_tools,omitempty"`
 
+	// ToolState holds what the SDK's own tools keep for the thread, by a key
+	// each tool owns: a sub-agent's thread, a sandbox, a paused workflow, an
+	// elicitation. Tools write it through ToolCallResponse.ToolStateUpdates.
+	// Nothing a client sends reaches it.
+	ToolState map[string]string `json:"tool_state,omitempty"`
+
 	// PendingTools is a work list of tools to be executed immediately
 	PendingToolCalls []responses.FunctionCallMessage `json:"pending_tool_calls,omitempty"`
 
@@ -152,6 +158,20 @@ func (s *RunState) AddBackgroundTask(task BackgroundTask) {
 // The list is what the thread is still waiting on, carried from run to run, so
 // something has to take entries out of it or a thread would report a task as
 // working forever.
+// ApplyToolState writes updates into ToolState; an empty value removes its key.
+func (s *RunState) ApplyToolState(updates map[string]string) {
+	for key, value := range updates {
+		if value == "" {
+			delete(s.ToolState, key)
+			continue
+		}
+		if s.ToolState == nil {
+			s.ToolState = map[string]string{}
+		}
+		s.ToolState[key] = value
+	}
+}
+
 // ActivateDeferredTools adds names to ActivatedDeferredTools, skipping any
 // already there.
 func (s *RunState) ActivateDeferredTools(names ...string) {
@@ -435,6 +455,10 @@ func (s *RunState) ToMeta(opts ...MetaOption) map[string]any {
 		runStateMap["activated_deferred_tools"] = s.ActivatedDeferredTools
 	}
 
+	if len(s.ToolState) > 0 {
+		runStateMap["tool_state"] = s.ToolState
+	}
+
 	meta := map[string]any{"run_state": runStateMap}
 	if !s.StartedAt.IsZero() {
 		meta[StartedAtMetaKey] = s.StartedAt.UTC().Format(time.RFC3339Nano)
@@ -632,6 +656,12 @@ func LoadRunStateFromMeta(meta map[string]any) *RunState {
 	if activated, ok := runStateData["activated_deferred_tools"]; ok {
 		if data, err := sonic.Marshal(activated); err == nil {
 			_ = sonic.Unmarshal(data, &state.ActivatedDeferredTools)
+		}
+	}
+
+	if toolState, ok := runStateData["tool_state"]; ok {
+		if data, err := sonic.Marshal(toolState); err == nil {
+			_ = sonic.Unmarshal(data, &state.ToolState)
 		}
 	}
 

@@ -321,17 +321,9 @@ func (a *A2A) input(ec *a2asrv.ExecutorContext) (*AgentInput, error) {
 		}
 		input = append(input, responses.InputMessageUnion{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: &text}}})
 	}
-	in := &AgentInput{Namespace: a.namespace, Principal: a2aPrincipal(ec.User), ThreadID: a.threadID(ec.ContextID), StreamID: a.streamID(ec), Message: messages.NewWithID(ec.Message.ID, "a2a", input), RunContext: map[string]any{"A2A": map[string]any{"task_id": ec.TaskID, "context_id": ec.ContextID, "metadata": ec.Metadata}}}
-
-	headers := map[string]string{}
-	if ec.ServiceParams != nil {
-		for key, values := range ec.ServiceParams.List() {
-			if name, ok := RunContextHeaderName(key); ok && len(values) > 0 {
-				headers[name] = values[0]
-			}
-		}
-	}
-	in.RunContext["Header"] = headers
+	in := &AgentInput{Namespace: a.namespace, Principal: a2aPrincipal(ec.User), ThreadID: a.threadID(ec.ContextID), StreamID: a.streamID(ec), Message: messages.NewWithID(ec.Message.ID, "a2a", input),
+		// What the A2A request says of itself, for prompts and tools.
+		ForwardedProps: map[string]any{"A2A": map[string]any{"task_id": ec.TaskID, "context_id": ec.ContextID, "metadata": ec.Metadata}}}
 
 	return in, nil
 }

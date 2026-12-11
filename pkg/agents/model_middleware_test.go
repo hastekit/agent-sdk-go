@@ -29,7 +29,7 @@ type budgetMiddleware struct {
 	note   string
 
 	seen    []*agents.ModelCall
-	states  []map[string]string
+	states  []map[string]any
 	charged []responses.Usage
 }
 
@@ -39,7 +39,7 @@ func (h *budgetMiddleware) WrapModelCall(next agents.ModelCallFunc) agents.Model
 			*h.log = append(*h.log, "wrap:"+h.name)
 		}
 		h.seen = append(h.seen, call)
-		h.states = append(h.states, maps.Clone(call.State))
+		h.states = append(h.states, maps.Clone(call.AppState))
 		if h.fail != nil {
 			return nil, h.fail
 		}
@@ -102,10 +102,10 @@ func TestModelCallMiddlewares_SeeTheCallAndItsRun(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace:  "test",
-		ThreadID:   "thread-model-identity",
-		Message:    userMessage("go"),
-		RunContext: map[string]any{"tenant": "acme"},
+		Namespace:      "test",
+		ThreadID:       "thread-model-identity",
+		Message:        userMessage("go"),
+		ForwardedProps: map[string]any{"tenant": "acme"},
 	})
 
 	require.Len(t, middleware.seen, 1)
@@ -113,7 +113,7 @@ func TestModelCallMiddlewares_SeeTheCallAndItsRun(t *testing.T) {
 	assert.Equal(t, "main", call.AgentName)
 	assert.Equal(t, "test", call.Namespace)
 	assert.Equal(t, "thread-model-identity", call.ThreadID)
-	assert.Equal(t, "acme", call.RunContext["tenant"])
+	assert.Equal(t, "acme", call.ForwardedProps["tenant"])
 	assert.Equal(t, 0, call.LoopIteration, "the run's own counter, which starts at zero")
 }
 
@@ -320,7 +320,7 @@ func TestModelCallMiddlewares_SeeStateWrittenByTools(t *testing.T) {
 				CallID: params.CallID,
 				Output: responses.FunctionCallOutputContentUnion{OfString: utils.Ptr("tool ran")},
 			},
-			StateUpdates: map[string]string{"written_by": "tool"},
+			AppStateUpdates: map[string]any{"written_by": "tool"},
 		}, nil
 	}
 	middleware := &budgetMiddleware{name: "reader"}

@@ -162,7 +162,7 @@ func (w *BackgroundTaskWorkflow) Execute(ctx workflow.Context, in *BackgroundTas
 		ThreadID:       in.Ref.ThreadID,
 		ConversationID: in.Ref.ConversationID,
 		StreamID:       in.Ref.ThreadStreamID,
-		RunContext:     in.Ref.RunContext,
+		ForwardedProps: in.Ref.ForwardedProps,
 		Context:        in.Ref.Context,
 		Principal:      in.Ref.Principal,
 		Skills:         in.Ref.Skills,
