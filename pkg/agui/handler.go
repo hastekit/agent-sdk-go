@@ -39,7 +39,6 @@ type options struct {
 	namespaceResolver  NamespaceResolver
 	principalResolver  PrincipalResolver
 	senderID           string
-	senderResolver     SenderResolver
 	contextResolver    ContextResolver
 	fullHistory        bool
 	keepalive          time.Duration
@@ -135,20 +134,11 @@ func WithPrincipalResolver(resolve PrincipalResolver) Option {
 	return func(o *options) { o.principalResolver = resolve }
 }
 
-// WithSenderID sets the sender attribution for messages POSTed by
-// AG-UI clients (default "user").
+// WithSenderID labels the turns AG-UI clients send in a thread's history
+// (default "user"), beside the agents and routines that also speak there. Who
+// the human is, is the run's principal: see WithPrincipalResolver.
 func WithSenderID(id string) Option {
 	return func(o *options) { o.senderID = id }
-}
-
-// SenderResolver names who sent a request's turn, as its message records it.
-// Returning an error rejects the request with HTTP 403.
-type SenderResolver func(*http.Request) (string, error)
-
-// WithSenderResolver attributes each turn to the sender the request names,
-// instead of the one WithSenderID fixes.
-func WithSenderResolver(resolve SenderResolver) Option {
-	return func(o *options) { o.senderResolver = resolve }
 }
 
 // ContextResolver is the context a run starts its turn with, given the
@@ -763,14 +753,6 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sender := o.senderID
-	if o.senderResolver != nil {
-		var err error
-		if sender, err = o.senderResolver(r); err != nil {
-			writeJSONError(w, http.StatusForbidden, "unable to resolve sender")
-			return
-		}
-	}
 	if o.contextResolver != nil {
 		items, err := o.contextResolver(r, input.ThreadID, slices.Clone(input.Context))
 		if err != nil {
@@ -837,7 +819,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		}
 		sdkMessages = kept
 	}
-	turn := messages.New(sender, sdkMessages)
+	turn := messages.New(o.senderID, sdkMessages)
 
 	// A turn arriving while the thread is already running folds into that
 	// run rather than starting a second one on the same channel. 204: the

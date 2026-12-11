@@ -687,9 +687,7 @@ web.Serve(":8080", client,
         return "user-123", nil
     }),
     agui.WithPrincipalResolver(authenticatedPrincipal), // who each run acts for
-    agui.WithSenderResolver(func(r *http.Request) (string, error) {
-        return authenticatedUser(r), nil // who sent the turn; WithSenderID fixes one
-    }),
+    agui.WithSenderID("user"),      // the label of client turns in a thread (default "user")
     agui.WithContextResolver(func(r *http.Request, threadID string, items []agents.ContextItem) ([]agents.ContextItem, error) {
         return append(items, agents.ContextItem{Description: "plan", Value: planOf(r)}), nil
     }),                             // the turn context, settled on the server

@@ -37,20 +37,17 @@ func TestRequestContextBecomesTheTurnsContext(t *testing.T) {
 	require.Len(t, turn.Content, 1, "the agent renders the context block, not the handler")
 }
 
-// The host names each turn's sender and settles its context per request, with
-// no handler built per user and no request body rewritten.
-func TestSenderAndContextAreResolvedPerRequest(t *testing.T) {
+// The host settles each turn's context per request, with no handler built per
+// user and no request body rewritten.
+func TestContextIsResolvedPerRequest(t *testing.T) {
 	received := make(chan *agents.AgentInput, 2)
 	a := agents.NewAgent(&agents.AgentOptions{Name: "Helper", Runtime: namespaceRuntime(func(_ context.Context, in *agents.AgentInput) (*agents.AgentOutput, error) {
 		received <- in
 		return &agents.AgentOutput{}, nil
 	})})
 	h := AgentHandler(a,
-		WithSenderResolver(func(r *http.Request) (string, error) {
-			if r.Header.Get("X-User") == "" {
-				return "", errors.New("no session")
-			}
-			return r.Header.Get("X-User"), nil
+		WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+			return agents.Principal{"user": r.Header.Get("X-User")}, nil
 		}),
 		WithContextResolver(func(r *http.Request, threadID string, items []agents.ContextItem) ([]agents.ContextItem, error) {
 			if threadID == "broken" {
@@ -61,9 +58,7 @@ func TestSenderAndContextAreResolvedPerRequest(t *testing.T) {
 	serve := func(user, thread string) int {
 		body := `{"threadId":"` + thread + `","messages":[{"id":"m","role":"user","content":"hello"}],"context":[{"description":"page","value":"/schedule"}]}`
 		req := httptest.NewRequest("POST", "/custom", strings.NewReader(body))
-		if user != "" {
-			req.Header.Set("X-User", user)
-		}
+		req.Header.Set("X-User", user)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		return w.Code
@@ -72,10 +67,10 @@ func TestSenderAndContextAreResolvedPerRequest(t *testing.T) {
 	for _, user := range []string{"ada@acme.io", "grace@acme.io"} {
 		require.Equal(t, 200, serve(user, "thread-"+user))
 		in := <-received
-		require.Equal(t, user, in.Message.SenderID)
+		require.Equal(t, agents.Principal{"user": user}, in.Principal, "who sent the turn is the run's principal")
+		require.Equal(t, "user", in.Message.SenderID, "the sender is the turn's label in the thread, not an identity")
 		require.Equal(t, []agents.ContextItem{{Description: "page", Value: "/schedule"}, {Description: "userEmail", Value: user}}, in.Context)
 	}
-	require.Equal(t, http.StatusForbidden, serve("", "thread"))
 	require.Equal(t, http.StatusInternalServerError, serve("ada@acme.io", "broken"))
 	require.Empty(t, received, "a refused request starts nothing")
 }
