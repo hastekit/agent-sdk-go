@@ -8,6 +8,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 type modelPublicationKey struct{}
@@ -150,9 +151,18 @@ type ModelTargetProvider interface {
 }
 
 // InvokeModelCall calls the provider with a request copy and records whether
-// any stream chunk was published.
+// any stream chunk was published. It is where every model call reaches its
+// provider, so it is where the call's Principal goes onto the context, for the
+// gateway and its config store to read with principal.FromContext. Only the
+// loop's own calls publish: a call with a Purpose never streams to the client.
 func InvokeModelCall(ctx context.Context, provider llm.Provider, call *ModelCall, request *responses.Request, publish func(*responses.ResponseChunk)) (*responses.Response, error) {
 	prepared := *request
+	if call != nil && !call.Principal.IsZero() {
+		ctx = principal.NewContext(ctx, call.Principal)
+	}
+	if call != nil && call.Purpose != "" {
+		publish = nil
+	}
 	attemptCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var stream chan *responses.ResponseChunk
@@ -181,7 +191,7 @@ func InvokeModelCall(ctx context.Context, provider llm.Provider, call *ModelCall
 				return streamTransformError(transformErr)
 			}
 		}
-		if published == nil {
+		if published == nil || publish == nil {
 			return nil
 		}
 		committed = true

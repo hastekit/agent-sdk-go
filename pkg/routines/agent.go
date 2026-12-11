@@ -28,6 +28,9 @@ type AgentLister interface {
 type AgentExecutor struct {
 	Registry        agents.Registry
 	ContextResolver func(context.Context, Routine) (map[string]any, error)
+	// PrincipalResolver names who a routine's runs act for. Nil leaves them
+	// without a principal.
+	PrincipalResolver func(context.Context, Routine) (agents.Principal, error)
 }
 
 var _ AgentLister = (*AgentExecutor)(nil)
@@ -64,6 +67,14 @@ func (e *AgentExecutor) Execute(ctx context.Context, r Routine, run Run) error {
 			return err
 		}
 	}
+	var who agents.Principal
+	if e.PrincipalResolver != nil {
+		var err error
+		who, err = e.PrincipalResolver(ctx, r)
+		if err != nil {
+			return err
+		}
+	}
 	// Copy resolver output before adding scheduler-owned metadata.
 	trusted := map[string]any{}
 	for k, v := range runContext {
@@ -76,6 +87,7 @@ func (e *AgentExecutor) Execute(ctx context.Context, r Routine, run Run) error {
 		GroupID: r.ID, Namespace: r.Namespace, ThreadID: run.ID, SessionID: run.ID, RunID: run.AgentRunID,
 		Message:    history.Message{ID: run.ID, SenderID: "routine:" + r.ID, Messages: []responses.InputMessageUnion{responses.UserMessage(r.Instruction)}},
 		RunContext: trusted,
+		Principal:  who,
 	})
 	if err != nil {
 		return err

@@ -123,6 +123,7 @@ func (s *BackgroundTaskService) Await(ctx restate.Context, in *BackgroundTaskInp
 		SessionID:         in.Ref.SessionID,
 		Message:           decision.Message,
 		RunContext:        in.Ref.RunContext,
+		Principal:         in.Ref.Principal,
 		Skills:            in.Ref.Skills,
 		MCP:               in.Ref.MCP,
 		ClientTools:       in.Ref.ClientTools,

@@ -37,6 +37,7 @@ type options struct {
 	agentConfigs       bool
 	agentConfigOptions []agentconfig.HandlerOption
 	namespaceResolver  NamespaceResolver
+	principalResolver  PrincipalResolver
 	senderID           string
 	fullHistory        bool
 	keepalive          time.Duration
@@ -117,6 +118,19 @@ type NamespaceResolver func(*http.Request) (string, error)
 // remain the application's responsibility.
 func WithNamespaceResolver(resolve NamespaceResolver) Option {
 	return func(o *options) { o.namespaceResolver = resolve }
+}
+
+// PrincipalResolver names who a request's run acts for, typically from
+// identity that authentication middleware placed on the request. It must be
+// safe for concurrent requests. Returning an error rejects the request with
+// HTTP 403.
+type PrincipalResolver func(*http.Request) (agents.Principal, error)
+
+// WithPrincipalResolver resolves the principal once per API request. A run the
+// request starts carries it as AgentInput.Principal, to its model calls, tool
+// calls, sub-agents and background runs. A nil resolver leaves runs without one.
+func WithPrincipalResolver(resolve PrincipalResolver) Option {
+	return func(o *options) { o.principalResolver = resolve }
 }
 
 // WithSenderID sets the sender attribution for messages POSTed by
@@ -828,6 +842,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		SessionID:   sessionID,
 		StreamID:    streamID,
 		Message:     turn,
+		Principal:   requestPrincipal(r),
 		// Fold AG-UI context into the prompt RunContext. forwardedProps
 		// and state land at top-level keys so prompt templates can
 		// reach them via {{State.x}} / {{ForwardedProps.y}}.

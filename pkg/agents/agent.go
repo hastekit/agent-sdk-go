@@ -45,8 +45,11 @@ type Agent struct {
 	stickyHandoff        bool
 	singleTurn           bool
 	modelCallMiddlewares []ModelCallMiddleware
-	skillClient          SkillClient
-	clientTools          ClientToolOptions
+	// callerMiddlewares wrap the run's calls outside its loop: the agent's
+	// own, without the loop's stop and timestamp wraps.
+	callerMiddlewares []ModelCallMiddleware
+	skillClient       SkillClient
+	clientTools       ClientToolOptions
 
 	// background waits on the tasks this agent's tools start, and is nil where
 	// nothing can wait — see BackgroundRunner and ErrBackgroundUnsupported.
@@ -213,6 +216,7 @@ func NewAgent(opts *AgentOptions) *Agent {
 		stickyHandoff:        opts.StickyHandoff,
 		singleTurn:           opts.SingleTurn,
 		modelCallMiddlewares: modelMiddlewares,
+		callerMiddlewares:    ModelCallMiddlewaresOf(opts.Middlewares),
 		options:              opts,
 	}
 
@@ -402,6 +406,8 @@ type AgentInput struct {
 	PreviousRunID string          `json:"previous_run_id"`
 	Message       history.Message `json:"messages"`
 	RunContext    map[string]any  `json:"run_context"`
+	// Principal is who the run acts for. See Principal.
+	Principal Principal `json:"principal,omitzero"`
 
 	// StreamID is the broker channel used for streaming chunks and for
 	// stop signaling. The runtime and the agent loop use it to publish
@@ -797,7 +803,11 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		switch run.RunState.NextStep() {
 
 		case agentstate.StepCallLLM:
-			convMessages, err := run.GetMessages(ctx, e.Name, func(started bool, result *history.SummaryResult, err error) {
+			// A summary made on the way is the run's call too: same identity,
+			// same middleware, marked as a summary.
+			summaryCall := e.modelCall(in, runId, run)
+			summaryCall.Purpose = ModelCallPurposeSummary
+			convMessages, err := run.GetMessages(ctx, e.Name, NewModelCaller(e.llm, e.callerMiddlewares, summaryCall), func(started bool, result *history.SummaryResult, err error) {
 				e.durableStep.Do(func() {
 					if started {
 						publish(&responses.ResponseChunk{OfSummarizationStarted: &responses.ChunkSummarization[constants.ChunkTypeSummarizationStarted]{RunID: runId, AgentName: e.Name}})
@@ -846,21 +856,9 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			// A wrap sees the call and the request. One that answers for the
 			// model (an exhausted budget, say) returns the reply without
 			// calling next, and the provider is never contacted.
-			resp, err := ExecuteModelCallWithMiddleware(ctx, e.modelCallMiddlewares, &ModelCall{
-				AgentName:     e.Name,
-				Namespace:     in.Namespace,
-				ThreadID:      in.ThreadID,
-				SessionID:     in.SessionID,
-				StreamID:      in.StreamID,
-				RunID:         runId,
-				RunContext:    in.RunContext,
-				Model:         request.Model,
-				LoopIteration: run.RunState.LoopIteration,
-				ContextTokens: run.ContextTokens(),
-				Usage:         run.RunState.Usage,
-				// A snapshot: a wrap reads the run's state and never writes it.
-				State: maps.Clone(run.State),
-			}, request, func(callCtx context.Context, call *ModelCall, prepared *responses.Request) (*responses.Response, error) {
+			call := e.modelCall(in, runId, run)
+			call.Model = request.Model
+			resp, err := ExecuteModelCallWithMiddleware(ctx, e.modelCallMiddlewares, call, request, func(callCtx context.Context, call *ModelCall, prepared *responses.Request) (*responses.Response, error) {
 				return e.llm.NewStreamingResponses(callCtx, call, prepared, publish)
 			})
 			if errors.Is(err, ErrModelCallStopped) {
@@ -1073,6 +1071,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							GroupID:             run.GetGroupID(), // the calling thread's group, which threads this call starts join
 							StreamID:            in.StreamID,
 							RunContext:          in.RunContext,
+							Principal:           in.Principal,
 							State:               maps.Clone(run.State),
 							ShouldResume:        resuming,
 							ResumeMessages:      resumeMessages,
@@ -1262,6 +1261,26 @@ func budgetReminder(remaining int) *responses.InputMessageUnion {
 				{OfInputText: &responses.InputTextContent{Text: text}},
 			},
 		},
+	}
+}
+
+// modelCall describes a model call made for the run at this point of its
+// loop. The caller fills in Model, and Purpose when it is not the loop's own.
+func (e *Agent) modelCall(in *AgentInput, runID string, run *history.ConversationRunManager) *ModelCall {
+	return &ModelCall{
+		AgentName:     e.Name,
+		Namespace:     in.Namespace,
+		ThreadID:      in.ThreadID,
+		SessionID:     in.SessionID,
+		StreamID:      in.StreamID,
+		RunID:         runID,
+		RunContext:    in.RunContext,
+		Principal:     in.Principal,
+		LoopIteration: run.RunState.LoopIteration,
+		ContextTokens: run.ContextTokens(),
+		Usage:         run.RunState.Usage,
+		// A snapshot: a wrap reads the run's state and never writes it.
+		State: maps.Clone(run.State),
 	}
 }
 

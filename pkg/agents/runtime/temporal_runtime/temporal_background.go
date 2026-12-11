@@ -163,6 +163,7 @@ func (w *BackgroundTaskWorkflow) Execute(ctx workflow.Context, in *BackgroundTas
 		SessionID:   in.Ref.SessionID,
 		StreamID:    in.Ref.ThreadStreamID,
 		RunContext:  in.Ref.RunContext,
+		Principal:   in.Ref.Principal,
 		Skills:      in.Ref.Skills,
 		MCP:         in.Ref.MCP,
 		ClientTools: in.Ref.ClientTools,

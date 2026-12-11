@@ -155,3 +155,28 @@ func TestRoutineExecutionPersistsGroup(t *testing.T) {
 		t.Fatalf("routine history missing after restart: %+v, %v", grouped, err)
 	}
 }
+
+// A routine's runs act for whoever its executor's resolver names.
+func TestAgentExecutorNamesThePrincipal(t *testing.T) {
+	var input *agents.AgentInput
+	agent := agents.NewAgent(&agents.AgentOptions{Name: "assistant", StreamBroker: streambroker.NewMemoryStreamBroker(), Runtime: runtimeFunc(func(_ context.Context, _ *agents.Agent, in *agents.AgentInput) (*agents.AgentOutput, error) {
+		input = in
+		return &agents.AgentOutput{Status: agentstate.RunStatusCompleted}, nil
+	})})
+	ex := &AgentExecutor{Registry: static(agent), PrincipalResolver: func(_ context.Context, r Routine) (agents.Principal, error) {
+		return agents.Principal{Tenant: r.Namespace, Subject: "routine:" + r.ID}, nil
+	}}
+	r := Routine{Definition: definition(), ID: "routine", Namespace: "tenant"}
+	if err := ex.Execute(context.Background(), r, Run{ID: "occurrence", AgentRunID: "attempt"}); err != nil {
+		t.Fatal(err)
+	}
+	if input.Principal.Tenant != "tenant" || input.Principal.Subject != "routine:routine" {
+		t.Fatalf("%+v", input.Principal)
+	}
+	ex.PrincipalResolver = func(context.Context, Routine) (agents.Principal, error) {
+		return agents.Principal{}, errors.New("unknown owner")
+	}
+	if err := ex.Execute(context.Background(), r, Run{ID: "occurrence-2", AgentRunID: "attempt-2"}); err == nil {
+		t.Fatal("a routine with no resolvable principal ran")
+	}
+}

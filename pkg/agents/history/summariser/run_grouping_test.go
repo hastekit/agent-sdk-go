@@ -118,7 +118,7 @@ func TestSlidingWindowUsesContiguousGrouping(t *testing.T) {
 	a1, b1, a3 := msg("a1"), msg("b1"), msg("a3")
 	runOf := map[string]string{"a1": "A", "b1": "B", "a3": "A"}
 
-	result, err := sw.Summarize(t.Context(), runOf, []messages.Message{a1, b1, a3}, 0)
+	result, err := sw.Summarize(t.Context(), runOf, []messages.Message{a1, b1, a3}, 0, nil)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -145,6 +145,18 @@ func (f *fakeProvider) NewResponses(ctx context.Context, in *responses.Request) 
 	return f.resp, nil
 }
 
+// providerCaller makes the summary's call straight to a fake provider, as the
+// run's caller would after its middleware.
+type providerCaller struct {
+	provider interface {
+		NewResponses(context.Context, *responses.Request) (*responses.Response, error)
+	}
+}
+
+func (c providerCaller) CallModel(ctx context.Context, _ string, in *responses.Request) (*responses.Response, error) {
+	return c.provider.NewResponses(ctx, in)
+}
+
 type fakePrompt string
 
 func (f fakePrompt) GetPrompt(ctx context.Context, _ *agents.Dependencies) (string, error) {
@@ -160,19 +172,19 @@ func (f fakePrompt) GetPrompt(ctx context.Context, _ *agents.Dependencies) (stri
 // "(Agent) … said:".
 func TestSummaryBundleCarriesID(t *testing.T) {
 	llmUsage := &responses.Usage{InputTokens: 5000, OutputTokens: 200, TotalTokens: 5200}
-	s := NewLLMHistorySummarizer(&LLMHistorySummarizerOptions{
-		LLM: &fakeProvider{resp: &responses.Response{
-			Output: []responses.OutputMessageUnion{{
-				OfOutputMessage: &responses.OutputMessage{
-					ID:   "msg-1",
-					Role: constants.RoleAssistant,
-					Content: &responses.OutputContent{
-						{OfOutputText: &responses.OutputTextContent{Text: "a summary"}},
-					},
+	provider := &fakeProvider{resp: &responses.Response{
+		Output: []responses.OutputMessageUnion{{
+			OfOutputMessage: &responses.OutputMessage{
+				ID:   "msg-1",
+				Role: constants.RoleAssistant,
+				Content: &responses.OutputContent{
+					{OfOutputText: &responses.OutputTextContent{Text: "a summary"}},
 				},
-			}},
-			Usage: llmUsage,
+			},
 		}},
+		Usage: llmUsage,
+	}}
+	s := NewLLMHistorySummarizer(&LLMHistorySummarizerOptions{
 		Instruction:     fakePrompt("summarize this"),
 		TokenThreshold:  1000,
 		KeepRecentCount: 2,
@@ -181,7 +193,7 @@ func TestSummaryBundleCarriesID(t *testing.T) {
 	msgs := []messages.Message{msg("a"), msg("b"), msg("c"), msg("d")}
 	runOf := map[string]string{"a": "A", "b": "B", "c": "C", "d": "D"}
 
-	result, err := s.Summarize(t.Context(), runOf, msgs, 50000)
+	result, err := s.Summarize(t.Context(), runOf, msgs, 50000, providerCaller{provider})
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}

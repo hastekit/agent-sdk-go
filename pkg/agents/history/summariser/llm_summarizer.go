@@ -2,6 +2,7 @@ package summariser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -11,14 +12,16 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
-	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
+// LLMHistorySummarizer compacts older runs into a summary written by a model.
+// It owns no provider: the call is the run's, made through the ModelCaller
+// Summarize is handed, so it carries the run's identity and middleware.
 type LLMHistorySummarizer struct {
-	llm             llm.Provider
+	model           string
 	instruction     agents.SystemPromptProvider
 	tokenThreshold  int
 	keepRecentCount int // Number of recent messages to keep unsummarized
@@ -26,7 +29,9 @@ type LLMHistorySummarizer struct {
 }
 
 type LLMHistorySummarizerOptions struct {
-	LLM             llm.Provider
+	// Model routes the summary to another model than the agent's, as
+	// "Provider/model". Empty uses the agent's.
+	Model           string
 	Instruction     agents.SystemPromptProvider
 	TokenThreshold  int
 	KeepRecentCount int // Optional: defaults to 5
@@ -40,7 +45,7 @@ func NewLLMHistorySummarizer(opts *LLMHistorySummarizerOptions) *LLMHistorySumma
 	}
 
 	return &LLMHistorySummarizer{
-		llm:             opts.LLM,
+		model:           opts.Model,
 		instruction:     opts.Instruction,
 		tokenThreshold:  opts.TokenThreshold,
 		keepRecentCount: keepRecentCount,
@@ -109,7 +114,7 @@ func groupIntoRuns(msgIdToRunId map[string]string, msgs []messages.Message) []Ru
 	return runs
 }
 
-func (s *LLMHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int) (*history.SummaryResult, error) {
+func (s *LLMHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int, model history.ModelCaller) (*history.SummaryResult, error) {
 	runs := groupIntoRuns(msgIdToRunId, msgs)
 
 	shouldSummarize, keepFromIndex := s.shouldSummarize(ctx, runs, contextTokens)
@@ -182,14 +187,21 @@ func (s *LLMHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[s
 		},
 	}}
 
-	// Invoke LLM for summarization
-	resp, err := s.llm.NewResponses(ctx, &responses.Request{
+	if model == nil {
+		return nil, errors.New("summarizer has no model caller: it runs only as part of an agent's run")
+	}
+	// The run's call, through its middleware, which may decline the summary.
+	resp, err := model.CallModel(ctx, s.model, &responses.Request{
 		Instructions: utils.Ptr(instruction),
 		Input: responses.InputUnion{
 			OfInputMessageList: responses.InputMessageList{userMsg},
 		},
 		Parameters: s.parameters,
 	})
+	if errors.Is(err, agents.ErrModelCallSkipped) {
+		slog.InfoContext(ctx, "summary declined by model middleware; history left as is")
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

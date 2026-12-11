@@ -18,13 +18,18 @@ type eventSummarizer struct {
 	enabled       bool
 	decisionError error
 	run           func(context.Context, []history.Message) (*history.SummaryResult, error)
+	// runWith is run with the model caller the loop handed the summarizer.
+	runWith func(context.Context, []history.Message, history.ModelCaller) (*history.SummaryResult, error)
 }
 
 func (s eventSummarizer) ShouldSummarize(context.Context, map[string]string, []history.Message, int) (bool, error) {
 	return s.enabled, s.decisionError
 }
 
-func (s eventSummarizer) Summarize(ctx context.Context, _ map[string]string, messages []history.Message, _ int) (*history.SummaryResult, error) {
+func (s eventSummarizer) Summarize(ctx context.Context, _ map[string]string, messages []history.Message, _ int, model history.ModelCaller) (*history.SummaryResult, error) {
+	if s.runWith != nil {
+		return s.runWith(ctx, messages, model)
+	}
 	return s.run(ctx, messages)
 }
 

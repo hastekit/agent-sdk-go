@@ -14,7 +14,7 @@ type usageReportingSummarizer struct {
 	sawContextTok []int
 }
 
-func (u *usageReportingSummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []Message, contextTokens int) (*SummaryResult, error) {
+func (u *usageReportingSummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []Message, contextTokens int, _ ModelCaller) (*SummaryResult, error) {
 	u.sawContextTok = append(u.sawContextTok, contextTokens)
 	return &SummaryResult{
 		SummaryID:      "sum-1",
@@ -48,7 +48,7 @@ func TestSummarizerUsageBilledWithoutDisturbingContextTokens(t *testing.T) {
 	// The agent's own call sets the context-occupancy signal.
 	run.TrackUsage(&responses.Usage{InputTokens: 120000, OutputTokens: 500, TotalTokens: 120500})
 
-	if _, err := run.GetMessages(ctx, "agent", nil); err != nil {
+	if _, err := run.GetMessages(ctx, "agent", nil, nil); err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
 

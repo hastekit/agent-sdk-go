@@ -33,7 +33,7 @@ func TestSlidingWindowZeroKeepCountKeepsTheCurrentRun(t *testing.T) {
 	older, current := turn("older run"), turn("current run")
 	runIDs := map[string]string{older.ID: "run-1", current.ID: "run-2"}
 
-	result, err := sw.Summarize(ctx, runIDs, []history.Message{older, current}, 0)
+	result, err := sw.Summarize(ctx, runIDs, []history.Message{older, current}, 0, nil)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestSlidingWindowKeepsExplicitCount(t *testing.T) {
 	a, b, c := turn("one"), turn("two"), turn("three")
 	runIDs := map[string]string{a.ID: "run-1", b.ID: "run-2", c.ID: "run-3"}
 
-	result, err := sw.Summarize(ctx, runIDs, []history.Message{a, b, c}, 0)
+	result, err := sw.Summarize(ctx, runIDs, []history.Message{a, b, c}, 0, nil)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}

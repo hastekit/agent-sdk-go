@@ -69,6 +69,7 @@ func (s *snapshotRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 			PreviousRunID:     in.PreviousRunID,
 			Message:           in.Message,
 			RunContext:        in.RunContext,
+			Principal:         in.Principal,
 			Skills:            in.Skills,
 			MCP:               in.MCP,
 			ClientTools:       in.ClientTools,

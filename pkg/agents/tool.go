@@ -17,6 +17,8 @@ type ToolCall struct {
 	GroupID      string         `json:"group_id,omitempty"` // the calling thread's group (a routine's, say), which threads started from this call join
 	StreamID     string         `json:"stream_id,omitempty"`
 	RunContext   map[string]any `json:"run_context"`
+	// Principal is who the run making the call acts for.
+	Principal Principal `json:"principal,omitzero"`
 
 	// State is the run's key-value scratchpad: whatever earlier tools and
 	// middlewares have written, and whatever survived from earlier runs on this

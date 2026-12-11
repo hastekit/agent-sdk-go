@@ -48,6 +48,14 @@ type ModelCall struct {
 	RunID      string         `json:"run_id,omitempty"`
 	RunContext map[string]any `json:"run_context,omitempty"`
 
+	// Principal is who the run acts for.
+	Principal Principal `json:"principal,omitzero"`
+
+	// Purpose is empty for the agent loop's calls, and names what any other
+	// call is for, such as ModelCallPurposeSummary. Only the loop's calls
+	// stream to the client.
+	Purpose string `json:"purpose,omitempty"`
+
 	// Model is the model the request is addressed to.
 	Model string `json:"model"`
 

@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/speech"
 	"github.com/hastekit/agent-sdk-go/pkg/genai"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -18,11 +19,23 @@ import (
 
 var tracer = otel.Tracer("LLMGateway")
 
-// addToSpan stamps the caller's gateway context — tenant, session, whatever
-// AddContext was given — onto the request span.
+// addToSpan stamps who the call is for (the run's principal) and the
+// caller's gateway context, whatever AddContext was given, onto the request
+// span.
 func addToSpan(ctx context.Context, span trace.Span) {
 	if span == nil {
 		return
+	}
+	if who, ok := principal.FromContext(ctx); ok {
+		if who.Tenant != "" {
+			span.SetAttributes(attribute.String("principal.tenant", who.Tenant))
+		}
+		if who.Subject != "" {
+			span.SetAttributes(attribute.String("principal.subject", who.Subject))
+		}
+		for k, v := range who.Attributes {
+			span.SetAttributes(attribute.String(k, v))
+		}
 	}
 
 	values := gateway.GetContext(ctx)

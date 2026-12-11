@@ -16,7 +16,7 @@ type recordingSummarizer struct {
 	seen []int
 }
 
-func (r *recordingSummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []Message, contextTokens int) (*SummaryResult, error) {
+func (r *recordingSummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []Message, contextTokens int, _ ModelCaller) (*SummaryResult, error) {
 	r.seen = append(r.seen, contextTokens)
 	return nil, nil
 }
@@ -87,7 +87,7 @@ func TestGetMessages_FirstCallOfTurnSeesContextTokens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRun (turn 1): %v", err)
 	}
-	if _, err := run1.GetMessages(ctx, "agent", nil); err != nil {
+	if _, err := run1.GetMessages(ctx, "agent", nil, nil); err != nil {
 		t.Fatalf("GetMessages (turn 1): %v", err)
 	}
 	run1.AddMessages(ctx, userTurn("hello"))
@@ -101,7 +101,7 @@ func TestGetMessages_FirstCallOfTurnSeesContextTokens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRun (turn 2): %v", err)
 	}
-	if _, err := run2.GetMessages(ctx, "agent", nil); err != nil {
+	if _, err := run2.GetMessages(ctx, "agent", nil, nil); err != nil {
 		t.Fatalf("GetMessages (turn 2): %v", err)
 	}
 

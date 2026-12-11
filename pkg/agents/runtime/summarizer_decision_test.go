@@ -20,8 +20,8 @@ func TestSummarizerDecisionNeedsNoDurableContext(t *testing.T) {
 	// Nil workflow contexts and no LLM ensure the decision performs no runtime
 	// operation or model call. It uses only configuration and supplied state.
 	for name, proxy := range map[string]history.HistorySummarizer{
-		"temporal": temporal_runtime.NewTemporalConversationSummarizerProxy(nil, "agent", local),
-		"restate":  restate_runtime.NewRestateConversationSummarizer(nil, local),
+		"temporal": temporal_runtime.NewTemporalConversationSummarizerProxy(nil, "agent", local, ""),
+		"restate":  restate_runtime.NewRestateConversationSummarizer(nil, local, nil, ""),
 	} {
 		t.Run(name, func(t *testing.T) {
 			ids := map[string]string{"a": "run-a", "b": "run-b"}

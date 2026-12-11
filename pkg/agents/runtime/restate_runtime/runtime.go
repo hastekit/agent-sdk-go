@@ -30,6 +30,8 @@ type WorkflowInput struct {
 	PreviousRunID string
 	Message       history.Message
 	RunContext    map[string]any
+	// Principal is who the run acts for.
+	Principal agents.Principal `json:"principal,omitzero"`
 
 	// StreamID is the broker channel used for streaming chunks and for
 	// stop signaling. The runtime sets it equal to the Restate workflow
@@ -85,6 +87,7 @@ func (r *RestateRuntime) Run(ctx context.Context, agent *agents.Agent, in *agent
 		PreviousRunID:     in.PreviousRunID,
 		Message:           in.Message,
 		RunContext:        in.RunContext,
+		Principal:         in.Principal,
 		Skills:            in.Skills,
 		MCP:               in.MCP,
 		ClientTools:       in.ClientTools,

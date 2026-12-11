@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -209,5 +210,34 @@ func TestTracingMiddleware_StreamAbandonedOnCancel(t *testing.T) {
 	}
 	if code := exporter.GetSpans()[0].Status.Code; code != codes.Error {
 		t.Fatalf("span status = %v, want Error for an abandoned stream", code)
+	}
+}
+
+// The span names who the call is for, from the principal the agent loop put
+// on the provider call's context.
+func TestTracingMiddleware_StampsThePrincipal(t *testing.T) {
+	exporter := withRecordingTracer(t)
+	next := func(context.Context, llm.ProviderName, string, *llm.Request) (*llm.Response, error) {
+		return &llm.Response{OfChatCompletionOutput: &chat_completion.Response{Model: "gpt-4o"}}, nil
+	}
+	ctx := principal.NewContext(context.Background(), principal.Principal{
+		Tenant: "acme", Subject: "ada@acme.io", Attributes: map[string]string{"plan": "pro"},
+	})
+
+	_, err := NewTracing().HandleRequest(next)(ctx, "openai", "key", &llm.Request{
+		OfChatCompletionInput: &chat_completion.Request{Model: "gpt-4o"},
+	})
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+
+	spans := exporter.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 span, got %d", len(spans))
+	}
+	for k, want := range map[string]string{"principal.tenant": "acme", "principal.subject": "ada@acme.io", "plan": "pro"} {
+		if got := spanAttr(spans[0], k); got != want {
+			t.Fatalf("span attr %q = %q, want %q", k, got, want)
+		}
 	}
 }

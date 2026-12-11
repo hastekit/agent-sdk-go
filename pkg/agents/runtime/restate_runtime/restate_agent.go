@@ -55,6 +55,7 @@ func (w *AgentWorkflow) Run(restateCtx restate.WorkflowContext, input *WorkflowI
 		PreviousRunID:  input.PreviousRunID,
 		Message:        input.Message,
 		RunContext:     input.RunContext,
+		Principal:      input.Principal,
 		Skills:         input.Skills,
 		MCP:            input.MCP,
 		ClientTools:    input.ClientTools,
@@ -93,7 +94,7 @@ func (w *AgentWorkflow) proxyAgent(
 	conversationPersistenceProxy := NewRestateConversationPersistence(restateCtx, agentOptions.History.ConversationPersistenceAdapter, agents.HistoryMiddlewaresOf(agentOptions.Middlewares)...)
 	var options []history.ConversationManagerOptions
 	if agentOptions.History.Summarizer != nil {
-		conversationSummarizerProxy := NewRestateConversationSummarizer(restateCtx, agentOptions.History.Summarizer)
+		conversationSummarizerProxy := NewRestateConversationSummarizer(restateCtx, agentOptions.History.Summarizer, agentOptions.LLM, providerConfigKey, agents.ModelCallMiddlewaresOf(agentOptions.Middlewares)...)
 		options = append(options, history.WithSummarizer(conversationSummarizerProxy))
 	}
 	if agentOptions.History.MessageFilter != nil {

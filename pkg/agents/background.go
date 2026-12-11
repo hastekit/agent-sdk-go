@@ -66,6 +66,10 @@ type BackgroundTaskRef struct {
 	// run started by its completion carries the same per-tenant data.
 	RunContext map[string]any `json:"run_context,omitempty"`
 
+	// Principal is who the run that started the task acts for; the task's
+	// wait and the run its completion starts act for the same.
+	Principal Principal `json:"principal,omitzero"`
+
 	// ClientTools are the tools the client offered the run that started the
 	// task. A run started by its completion offers them again: the server
 	// learns a client's tools only from the request that starts a run, and
@@ -385,6 +389,7 @@ func (s *backgroundSupervisor) deliver(ctx context.Context, agent *Agent, ref Ba
 		SessionID:   ref.SessionID,
 		StreamID:    ref.ThreadStreamID,
 		RunContext:  ref.RunContext,
+		Principal:   ref.Principal,
 		Skills:      ref.Skills,
 		MCP:         ref.MCP,
 		ClientTools: ref.ClientTools,
@@ -497,6 +502,7 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 		ThreadStreamID: in.StreamID,
 		RunID:          runID,
 		RunContext:     in.RunContext,
+		Principal:      in.Principal,
 		ClientTools:    slices.Clone(in.ClientTools),
 		MCP:            in.MCP.Clone(),
 		Skills:         SkillSelection{Disable: slices.Clone(in.Skills.Disable)},

@@ -31,6 +31,7 @@ func (t *backgroundToolMiddleware) AwaitTask(ctx context.Context, ref Background
 		SessionID:           ref.SessionID,
 		StreamID:            ref.TaskStreamID,
 		RunContext:          ref.RunContext,
+		Principal:           ref.Principal,
 		Progress:            progress,
 	}
 	output, err := ExecuteWithTrace(ctx, t.BackgroundTool, call, func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {

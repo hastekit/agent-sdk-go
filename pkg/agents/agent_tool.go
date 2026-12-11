@@ -300,6 +300,7 @@ func (t *AgentTool) input(params *ToolCall, threadID, previousRunID string, mess
 		PreviousRunID:  previousRunID,
 		Message:        message,
 		SessionID:      params.SessionID,
+		Principal:      params.Principal,
 	}
 }
 
@@ -367,7 +368,7 @@ func (t *AsyncAgentTool) AwaitTask(ctx context.Context, task BackgroundTaskRef, 
 		return BackgroundResult{}, fmt.Errorf("agent task %s: reading its payload: %w", task.TaskID, err)
 	}
 
-	input := t.input(&ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, SessionID: task.SessionID}, payload.ThreadID, "", history.Message{
+	input := t.input(&ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, SessionID: task.SessionID, Principal: task.Principal}, payload.ThreadID, "", history.Message{
 		ID:       payload.MessageID,
 		SenderID: payload.SenderID,
 		Messages: []responses.InputMessageUnion{userText(payload.Message)},

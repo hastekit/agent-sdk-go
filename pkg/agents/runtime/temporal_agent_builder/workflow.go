@@ -115,7 +115,7 @@ func (a *AgentBuilder) Register(r Registry) {
 	r.RegisterActivityWithOptions(delivery.DeliverTask, activity.RegisterOptions{Name: deliverTaskActivity})
 
 	if manager.Summarizer != nil {
-		r.RegisterActivityWithOptions(temporal_runtime.NewTemporalConversationSummarizer(manager.Summarizer).Summarize, activity.RegisterOptions{Name: p + "_SummarizerActivity"})
+		r.RegisterActivityWithOptions(temporal_runtime.NewTemporalConversationSummarizer(manager.Summarizer, a.builder.Model, agents.ModelCallMiddlewaresOf(middlewares)...).Summarize, activity.RegisterOptions{Name: p + "_SummarizerActivity"})
 	}
 	if manager.MessageFilter != nil {
 		r.RegisterActivityWithOptions(temporal_runtime.NewTemporalMessageFilter(manager.MessageFilter).Filter, activity.RegisterOptions{Name: p + "_MessageFilterActivity"})
@@ -168,7 +168,7 @@ func (a *AgentBuilder) buildAgent(ctx workflow.Context, snapshot *agentconfig.Sn
 	manager := a.builder.History()
 	var historyOptions []history.ConversationManagerOptions
 	if manager.Summarizer != nil {
-		historyOptions = append(historyOptions, history.WithSummarizer(temporal_runtime.NewTemporalConversationSummarizerProxy(ctx, p, manager.Summarizer)))
+		historyOptions = append(historyOptions, history.WithSummarizer(temporal_runtime.NewTemporalConversationSummarizerProxy(ctx, p, manager.Summarizer, cfg.Model)))
 	}
 	if manager.MessageFilter != nil {
 		historyOptions = append(historyOptions, history.WithMessageFilter(temporal_runtime.NewTemporalMessageFilterProxy(ctx, p)))
