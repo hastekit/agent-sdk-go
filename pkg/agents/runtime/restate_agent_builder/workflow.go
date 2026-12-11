@@ -55,6 +55,10 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 	if input == nil {
 		return nil, restate.TerminalError(fmt.Errorf("%w: no agent input", agentconfig.ErrInvalid))
 	}
+	// A run that names no namespace takes its principal's, as Agent.Run does.
+	if input.Namespace == "" {
+		input.Namespace = input.Principal.Namespace
+	}
 	if err := input.Snapshot.Check(input.Namespace); err != nil {
 		return nil, restate.TerminalError(err)
 	}

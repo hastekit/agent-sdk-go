@@ -374,7 +374,10 @@ func (t *AsyncAgentTool) AwaitTask(ctx context.Context, task BackgroundTaskRef, 
 		return BackgroundResult{}, fmt.Errorf("agent task %s: reading its payload: %w", task.TaskID, err)
 	}
 
-	input := t.input(&ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, ConversationID: task.ConversationID, Principal: task.Principal, Context: task.Context}, payload.ThreadID, "", history.Message{
+	// The sub-agent gets what a sync one would: the caller's principal, turn
+	// context, forwarded props and app state, as they were when it started.
+	input := t.input(&ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, ConversationID: task.ConversationID,
+		Principal: task.Principal, Context: task.Context, ForwardedProps: task.ForwardedProps, AppState: task.AppState}, payload.ThreadID, "", history.Message{
 		ID:       payload.MessageID,
 		SenderID: payload.SenderID,
 		Messages: []responses.InputMessageUnion{userText(payload.Message)},

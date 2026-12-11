@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -65,6 +66,11 @@ type BackgroundTaskRef struct {
 	// ForwardedProps are those of the call that started the task, so a run
 	// started by its completion carries the same per-request data.
 	ForwardedProps map[string]any `json:"forwarded_props,omitempty"`
+
+	// AppState is the app's state when the task started, which an async
+	// sub-agent starts from, as a sync one does. The run its completion
+	// starts reads the thread's own instead.
+	AppState map[string]any `json:"app_state,omitempty"`
 
 	// Context is the context of the turn that started the task; the task's
 	// wait and the run its completion starts carry it.
@@ -507,6 +513,7 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 		ThreadStreamID: in.StreamID,
 		RunID:          runID,
 		ForwardedProps: in.ForwardedProps,
+		AppState:       maps.Clone(pe.ToolCall.AppState),
 		Context:        in.Context,
 		Principal:      in.Principal,
 		ClientTools:    slices.Clone(in.ClientTools),
