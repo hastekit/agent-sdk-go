@@ -130,6 +130,8 @@ export interface BackgroundTask {
   toolName?: string;
   // The task's own stream, for following its progress.
   streamId?: string;
+  // The thread a sub-agent task runs in; unset for any other task.
+  agentThreadId?: string;
   startedAt?: string;
 }
 
@@ -240,6 +242,14 @@ export interface ChatTransport {
     streamId: string | undefined,
     signal: AbortSignal,
   ): Promise<void>;
+  // A background task's own stream: the progress it reported so far, then
+  // live until the task ends.
+  streamTask?(
+    agent: string,
+    thread: string,
+    task: string,
+    signal: AbortSignal,
+  ): AsyncIterable<ChatEvent>;
   watchRuns?(
     agent: string,
     cursor: string,

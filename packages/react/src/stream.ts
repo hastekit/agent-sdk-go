@@ -172,3 +172,66 @@ export async function* resumableStream(
     );
   }
 }
+
+// Follow a background task's own stream: its progress so far, then live until
+// the task ends, which closes the stream. A dropped connection is retried, and
+// its replay repeats earlier progress for the caller to dedupe by sequence.
+export async function* taskStream(options: {
+  fetch: typeof fetch;
+  headers: () => Promise<Headers>;
+  credentials?: RequestCredentials;
+  url: string;
+  signal: AbortSignal;
+  retryDelayMs?: number;
+  maxRetries?: number;
+}): AsyncGenerator<ChatEvent> {
+  let failures = 0;
+  while (!options.signal.aborted) {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      const headers = await options.headers();
+      headers.set("Accept", "text/event-stream");
+      const response = await options.fetch(options.url, {
+        headers,
+        credentials: options.credentials,
+        signal: options.signal,
+      });
+      // Nothing running and nothing retained: there is nothing to follow.
+      if (response.status === 204) return;
+      if (!response.ok)
+        throw new HTTPError(
+          response.status,
+          (await response.text()) || `HTTP ${response.status}`,
+        );
+      reader = response.body?.getReader();
+      if (!reader) throw new Error("Stream response has no body");
+      const decoder = new SSEDecoder();
+      while (!options.signal.aborted) {
+        const chunk = await reader.read();
+        if (chunk.done) return;
+        for (const { event } of decoder.push(chunk.value)) {
+          failures = 0;
+          yield event;
+        }
+      }
+      return;
+    } catch (error) {
+      if (options.signal.aborted) return;
+      if (
+        error instanceof InvalidStreamError ||
+        (error instanceof HTTPError &&
+          error.status < 500 &&
+          error.status !== 408 &&
+          error.status !== 429) ||
+        failures >= (options.maxRetries ?? 8)
+      )
+        throw error;
+    } finally {
+      void reader?.cancel().catch(() => {});
+    }
+    await delay(
+      Math.min((options.retryDelayMs ?? 500) * 2 ** failures++, 10_000),
+      options.signal,
+    );
+  }
+}

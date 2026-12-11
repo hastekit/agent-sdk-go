@@ -1,5 +1,5 @@
 import type { Routine } from "./routines.js";
-import { HTTPError, resumableStream } from "./stream.js";
+import { HTTPError, resumableStream, taskStream } from "./stream.js";
 import type {
   ChatTransport,
   RunInput,
@@ -288,6 +288,17 @@ export function createAGUITransport(
           : `${threadPath(agent, thread)}/stream${streamOptions.waitForRun ? "?wait=20" : ""}`,
         rejoinURL: `${threadPath(agent, thread)}/stream?wait=20`,
         body: input ? JSON.stringify(input) : undefined,
+      });
+    },
+
+    // Follow one background task's progress until the task ends.
+    streamTask(agent, thread, task, signal) {
+      return taskStream({
+        ...options,
+        fetch: fetcher,
+        headers,
+        url: `${threadPath(agent, thread)}/tasks/${encodeURIComponent(task)}/stream`,
+        signal,
       });
     },
 

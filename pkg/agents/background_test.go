@@ -789,6 +789,7 @@ func TestBackgroundTask_AnnouncesTheStartOnTheRunsStream(t *testing.T) {
 	assert.Equal(t, "index", started.ToolName)
 	assert.Equal(t, agents.StreamIDForTask("test", "thread-bg-event", "task-1"), started.StreamID,
 		"and where its progress will be published")
+	assert.Empty(t, started.AgentThreadID, "only a sub-agent task names a thread")
 
 	close(tool.release)
 	agent.WaitForBackgroundTasks()

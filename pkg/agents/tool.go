@@ -93,6 +93,10 @@ type ToolCallResponse struct {
 	// to travel, and a field in memory does not.
 	TaskPayload json.RawMessage `json:"task_payload,omitempty"`
 
+	// TaskAgentThreadID is the thread a sub-agent task runs in, so a client
+	// can follow the agent's own transcript. Empty for any other task.
+	TaskAgentThreadID string `json:"task_agent_thread_id,omitempty"`
+
 	// Metadata is what the runtime knows about the call besides its result,
 	// such as when it was produced (ToolCallCreatedAtMetadataKey). It is not shown to the
 	// model.

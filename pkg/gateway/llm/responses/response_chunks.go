@@ -746,6 +746,10 @@ type ChunkBackgroundTask[T any] struct {
 
 	// StreamID is the task's own broker channel, where its progress goes.
 	StreamID string `json:"stream_id,omitempty"`
+
+	// AgentThreadID is the thread a sub-agent task runs in. Empty for any
+	// other task.
+	AgentThreadID string `json:"agent_thread_id,omitempty"`
 }
 
 // ChunkInputMessage carries one message the run has taken in, at the point it

@@ -381,10 +381,11 @@ func (t *Translator) Translate(chunk *responses.ResponseChunk) []Event {
 			BaseEvent: baseNow(),
 			Name:      CustomNameBackgroundTaskStarted,
 			Value: map[string]any{
-				"taskId":     bg.TaskID,
-				"toolCallId": bg.CallID,
-				"toolName":   bg.ToolName,
-				"streamId":   bg.StreamID,
+				"taskId":        bg.TaskID,
+				"toolCallId":    bg.CallID,
+				"toolName":      bg.ToolName,
+				"streamId":      bg.StreamID,
+				"agentThreadId": bg.AgentThreadID,
 			},
 		}}
 	}

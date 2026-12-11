@@ -356,6 +356,14 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 		serveStream(w, r, agent, r.PathValue("thread"), o)
 	})
 
+	handleFunc("GET /agents/{agent}/threads/{thread}/tasks/{task}/stream", func(w http.ResponseWriter, r *http.Request) {
+		agent, ok := lookupAgent(w, r, registry)
+		if !ok {
+			return
+		}
+		serveTaskStream(w, r, agent, r.PathValue("thread"), r.PathValue("task"), o)
+	})
+
 	handleFunc("GET /agents/{agent}/runs", func(w http.ResponseWriter, r *http.Request) {
 		agent, ok := lookupAgent(w, r, registry)
 		if !ok {

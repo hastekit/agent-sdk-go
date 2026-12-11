@@ -578,6 +578,7 @@ if err := registry.Register(agent); err != nil { log.Fatal(err) }
 //   GET  /agents                                   → registered agent names
 //   POST /agents/{agent}/run                       → AG-UI run endpoint (SSE)
 //   GET  /agents/{agent}/threads/{thread}/stream   → rejoin the run in flight (SSE)
+//   GET  /agents/{agent}/threads/{thread}/tasks/{task}/stream → a background task's progress (SSE)
 //   GET  /agents/{agent}/runs                      → long poll: runs in the resolved namespace
 //   GET  /agents/{agent}/threads                   → stored conversation threads, newest first
 //   GET  /agents/{agent}/threads/{thread}/messages → thread history as AG-UI messages

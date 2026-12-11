@@ -75,6 +75,7 @@ func TestAsyncAgentToolSteersAFollowUpIntoWorkInProgress(t *testing.T) {
 	resp, err := tool.Execute(ctx, call)
 	require.NoError(t, err)
 	threadID := threadIDFrom(t, awaitTask(t, tool, resp, call))
+	require.Equal(t, threadID, resp.TaskAgentThreadID, "the task names the thread its agent runs in")
 
 	// Stand in for a run in flight on the sub-agent's thread.
 	broker := sub.StreamBroker()

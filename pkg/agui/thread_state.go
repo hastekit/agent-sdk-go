@@ -51,6 +51,10 @@ type ThreadBackgroundTask struct {
 	// without having seen the run that started it.
 	StreamID  string `json:"streamId,omitempty"`
 	StartedAt string `json:"startedAt,omitempty"`
+
+	// AgentThreadID is the thread a sub-agent task runs in, so a client can
+	// follow the agent. Empty for any other task.
+	AgentThreadID string `json:"agentThreadId,omitempty"`
 }
 
 // threadContextUsage reads the context token count when the thread's last run
@@ -105,6 +109,8 @@ func threadRunState(rows []history.ConversationMessage) *ThreadRunState {
 			CallID:   task.CallID,
 			ToolName: task.ToolName,
 			StreamID: task.StreamID,
+			// Set for a sub-agent task.
+			AgentThreadID: task.AgentThreadID,
 		}
 		if !task.StartedAt.IsZero() {
 			entry.StartedAt = task.StartedAt.UTC().Format(time.RFC3339Nano)

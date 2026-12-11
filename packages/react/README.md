@@ -191,6 +191,23 @@ uploads return metadata; applications choose how to construct multipart message
 content. Interrupts are answered with AG-UI 1.0 resume entries
 (`resume(entries)`). Pass skill selection or other extensions in `forwardedProps`.
 
+## Follow a background task
+
+Each entry in `backgroundTasks` can be followed with `useBackgroundTask`. A
+sub-agent task (one with `agentThreadId`) is followed through the agent's own
+thread, so `messages` is its transcript, live while it runs. Any other task is
+followed through its own progress stream, so `progress` lists what it reported.
+
+```tsx
+const activity = useBackgroundTask(
+  open ? { agent: "assistant", transport, threadId, task } : null,
+);
+// activity.messages, activity.progress, activity.isRunning, activity.error
+```
+
+`followBackgroundTask(options, onChange)` does the same outside React and
+returns a function that stops following.
+
 ## Steer a running agent
 
 `steer(content)` sends a message into the run in flight, for a correction that

@@ -509,6 +509,7 @@ test("background tasks are restored with history and cleared on switch", async (
                     taskId: "t1",
                     callId: "c1",
                     toolName: "spawn_self",
+                    agentThreadId: "child",
                     startedAt: "2026-12-11T00:00:00Z",
                   },
                   { callId: "no-task-id" },
@@ -525,6 +526,7 @@ test("background tasks are restored with history and cleared on switch", async (
       toolCallId: "c1",
       toolName: "spawn_self",
       streamId: undefined,
+      agentThreadId: "child",
       startedAt: "2026-12-11T00:00:00Z",
     },
   ]);

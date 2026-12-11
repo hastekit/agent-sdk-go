@@ -352,9 +352,10 @@ func (t *AgentTool) start(params *ToolCall, message, threadID string) (*ToolCall
 			CallID: params.CallID,
 			Output: responses.FunctionCallOutputContentUnion{OfString: utils.Ptr(text)},
 		},
-		StateUpdates: map[string]string{t.getSubAgentThreadIdStateKey(): threadID},
-		TaskID:       taskID,
-		TaskPayload:  payload,
+		StateUpdates:      map[string]string{t.getSubAgentThreadIdStateKey(): threadID},
+		TaskID:            taskID,
+		TaskPayload:       payload,
+		TaskAgentThreadID: threadID,
 	}, nil
 }
 
