@@ -23,15 +23,15 @@ type HTTPHandler struct {
 // HTTPHandlerOption configures NewHTTPHandler.
 type HTTPHandlerOption func(*HTTPHandler)
 
-// WithHTTPPrincipalResolver names who a request's run acts for, from the
-// request's authentication. An error refuses the request.
+// WithHTTPPrincipalResolver names who a request's run acts for and its
+// namespace, from the request's authentication. An error refuses the request.
 func WithHTTPPrincipalResolver(resolve func(*http.Request) (agents.Principal, error)) HTTPHandlerOption {
 	return func(h *HTTPHandler) { h.principal = resolve }
 }
 
 // NewHTTPHandler runs ?agent=name with the AgentInput in the request body. A
-// principal in the body is ignored: without WithHTTPPrincipalResolver, runs
-// act for nobody.
+// principal or namespace in the body is ignored: without
+// WithHTTPPrincipalResolver, runs act for nobody in the "default" namespace.
 func NewHTTPHandler(registry *AgentRegistry, options ...HTTPHandlerOption) *HTTPHandler {
 	h := &HTTPHandler{registry: registry}
 	for _, option := range options {
@@ -60,8 +60,9 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	// Who a run acts for comes from the request's authentication, never its body.
-	payload.Principal = agents.Principal{}
+	// Who a run acts for, and where it stores, come from the request's
+	// authentication, never its body.
+	payload.Principal, payload.Namespace = agents.Principal{}, "default"
 	if h.principal != nil {
 		who, err := h.principal(r)
 		if err != nil {
@@ -69,6 +70,9 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		payload.Principal = who
+		if who.Namespace != "" {
+			payload.Namespace = who.Namespace
+		}
 	}
 
 	flusher, ok := w.(http.Flusher)

@@ -19,14 +19,17 @@ import (
 
 var tracer = otel.Tracer("LLMGateway")
 
-// addToSpan stamps who the request is for onto its span: principal.id, and
-// principal.<key> for each attribute.
+// addToSpan stamps who the request is for onto its span: principal.id,
+// principal.namespace, and principal.<key> for each attribute.
 func addToSpan(span trace.Span, who principal.Principal) {
 	if span == nil || who.IsZero() {
 		return
 	}
 	if who.ID != "" {
 		span.SetAttributes(attribute.String("principal.id", who.ID))
+	}
+	if who.Namespace != "" {
+		span.SetAttributes(attribute.String("principal.namespace", who.Namespace))
 	}
 	for k, v := range who.Attributes {
 		span.SetAttributes(attribute.String("principal."+k, v))

@@ -35,7 +35,7 @@ func TestHTTPHandlerResolvesThePrincipalAndIgnoresTheBodys(t *testing.T) {
 	runtime := recordingRuntime{broker: streambroker.NewMemoryStreamBroker(), received: make(chan *agents.AgentInput, 1)}
 	registry := NewRegistry()
 	require.NoError(t, registry.Register(agents.NewAgent(&agents.AgentOptions{Name: "helper", Runtime: runtime})))
-	body := `{"namespace":"default","thread_id":"thread","principal":{"tenant":"someone-else"}}`
+	body := `{"namespace":"someone-elses","thread_id":"thread","principal":{"id":"someone-else"}}`
 	serve := func(h *HTTPHandler, user string) int {
 		req := httptest.NewRequest("POST", "/?agent=helper", strings.NewReader(body))
 		if user != "" {
@@ -48,16 +48,20 @@ func TestHTTPHandlerResolvesThePrincipalAndIgnoresTheBodys(t *testing.T) {
 
 	// Without a resolver the run acts for nobody, whatever the body says.
 	require.Equal(t, http.StatusOK, serve(NewHTTPHandler(registry), ""))
-	require.True(t, (<-runtime.received).Principal.IsZero())
+	in := <-runtime.received
+	require.True(t, in.Principal.IsZero())
+	require.Equal(t, "default", in.Namespace, "the body cannot pick the namespace either")
 
 	resolved := NewHTTPHandler(registry, WithHTTPPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		if r.Header.Get("X-User") == "" {
 			return agents.Principal{}, errors.New("no session")
 		}
-		return agents.Principal{ID: r.Header.Get("X-User"), Attributes: map[string]string{"tenant": "acme"}}, nil
+		return agents.Principal{ID: r.Header.Get("X-User"), Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme"}}, nil
 	}))
 	require.Equal(t, http.StatusOK, serve(resolved, "ada@acme.io"))
-	require.Equal(t, agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}, (<-runtime.received).Principal)
+	in = <-runtime.received
+	require.Equal(t, agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme"}}, in.Principal)
+	require.Equal(t, "acme-ada", in.Namespace)
 
 	require.Equal(t, http.StatusForbidden, serve(resolved, ""))
 	require.Empty(t, runtime.received, "a refused request starts nothing")

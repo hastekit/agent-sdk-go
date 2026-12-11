@@ -172,3 +172,18 @@ func TestCallModel_GoesThroughTheAgentsMiddleware(t *testing.T) {
 	require.Equal(t, "title", calls[0].Purpose)
 	require.Equal(t, "main", calls[0].AgentName)
 }
+
+// A run that names no namespace takes its principal's; one that names another
+// is refused before anything is stored.
+func TestRunTakesItsPrincipalsNamespace(t *testing.T) {
+	model := &scriptedLLM{script: []*responses.Response{textResponse("done")}}
+	calls := &modelCalls{}
+	agent := agents.NewAgent(&agents.AgentOptions{Name: "main", Middlewares: []agents.Middleware{calls}}).WithLLM(model)
+	who := agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada"}
+
+	runAgent(t, agent, &agents.AgentInput{ThreadID: "thread", Message: userMessage("hi"), Principal: who})
+	require.Equal(t, "acme-ada", calls.calls()[0].Namespace)
+
+	_, err := agent.Run(t.Context(), &agents.AgentInput{Namespace: "elsewhere", ThreadID: "thread-2", Message: userMessage("hi"), Principal: who})
+	require.ErrorContains(t, err, "not its principal's namespace")
+}

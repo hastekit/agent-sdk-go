@@ -12,13 +12,17 @@ type Principal struct {
 	// ID names who it is: a user or a service. A turn they send is recorded
 	// as sent by it.
 	ID string `json:"id,omitempty"`
+	// Namespace partitions what their runs store and read: threads,
+	// attachments, connectors and their grants, skills, routines. A run with
+	// no namespace of its own takes this one.
+	Namespace string `json:"namespace,omitempty"`
 	// Attributes are the application's own facts about the caller, such as
 	// the account it belongs to. The SDK reads none of them.
 	Attributes map[string]string `json:"attributes,omitempty"`
 }
 
 // IsZero reports whether p names nobody.
-func (p Principal) IsZero() bool { return p.ID == "" && len(p.Attributes) == 0 }
+func (p Principal) IsZero() bool { return p.ID == "" && p.Namespace == "" && len(p.Attributes) == 0 }
 
 // Clone returns p with its own Attributes.
 func (p Principal) Clone() Principal {

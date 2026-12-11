@@ -85,7 +85,7 @@ func TestAgentSkillsRoute(t *testing.T) {
 		"reviewer": agents.NewAgent(&agents.AgentOptions{Name: "reviewer", SkillClient: skills.NewClient(alwaysOn{Store: store, names: []string{"review"}})}),
 		"plain":    agents.NewAgent(&agents.AgentOptions{Name: "plain"}),
 	}
-	handler := NewHandler(registry, WithNamespaceResolver(func(*http.Request) (string, error) { return "tenant", nil }))
+	handler := NewHandler(registry, WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "tenant"}, nil }))
 	get := func(path string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))

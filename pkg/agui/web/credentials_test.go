@@ -45,13 +45,13 @@ func TestMCPCredentialsThroughWebHandler(t *testing.T) {
 
 	// Use the same resolver as chat and verify it receives the matched server exactly once.
 	resolutions := 0
-	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
+	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		resolutions++
 		require.NotEmpty(t, r.PathValue("server"))
 		if r.Header.Get("Subject") == "denied" {
-			return "", errors.New("private authentication failure")
+			return agents.Principal{}, errors.New("private authentication failure")
 		}
-		return r.Header.Get("Subject"), nil
+		return agents.Principal{Namespace: r.Header.Get("Subject")}, nil
 	}))
 	request := func(path, subject string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		t.Helper()
@@ -114,8 +114,8 @@ func TestMCPCredentialsFromScriptThroughWebHandler(t *testing.T) {
 	require.NoError(t, err)
 	authorization := &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: "https://app.example/oauth-callback.html", AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}
 	configs := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: authorization}))
-	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
-		return r.Header.Get("Subject"), nil
+	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("Subject")}, nil
 	}))
 
 	connect := httptest.NewRequest(http.MethodGet, APIPrefix+"/mcp/gmail/connect", nil)

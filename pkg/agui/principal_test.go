@@ -74,14 +74,13 @@ func (s principalScopeStore) ListServerConfigs(_ context.Context, scope agents.S
 func TestConnectorRoutesSeeTheRequestsPrincipal(t *testing.T) {
 	store := principalScopeStore{scopes: make(chan agents.Scope, 1)}
 	h := NewHandler(registry{}, WithMCPClient(mcpclient.NewClient(store)),
-		WithNamespaceResolver(func(*http.Request) (string, error) { return "acme-ada", nil }),
 		WithPrincipalResolver(func(*http.Request) (agents.Principal, error) {
-			return agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}, nil
+			return agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme"}}, nil
 		}))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/mcp/", nil))
 	require.Equal(t, 200, w.Code, w.Body.String())
-	require.Equal(t, agents.Scope{Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}, Namespace: "acme-ada"}, <-store.scopes)
+	require.Equal(t, agents.Scope{Principal: agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme"}}, Namespace: "acme-ada"}, <-store.scopes)
 }
 
 // A feature the host did not configure answers 501 with why.

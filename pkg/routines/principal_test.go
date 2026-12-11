@@ -19,8 +19,8 @@ import (
 )
 
 var (
-	ada   = agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}
-	grace = agents.Principal{ID: "grace@acme.io", Attributes: map[string]string{"tenant": "acme"}}
+	ada   = agents.Principal{ID: "ada@acme.io", Namespace: "tenant", Attributes: map[string]string{"tenant": "acme"}}
+	grace = agents.Principal{ID: "grace@acme.io", Namespace: "tenant", Attributes: map[string]string{"tenant": "acme"}}
 )
 
 // A routine made by a tool acts for the run that made it; one the model tries
@@ -73,12 +73,11 @@ func TestRoutineToolsRecordWhoDefinedIt(t *testing.T) {
 func TestRoutineRoutesRecordTheRequestersPrincipal(t *testing.T) {
 	svc := NewService(testStore(t), &fakeExecutor{})
 	handler := NewHTTPHandler(svc, HTTPConfig{
-		NamespaceResolver: func(*http.Request) (string, error) { return "tenant", nil },
 		PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
 			if r.Header.Get("X-User") == "" {
 				return agents.Principal{}, errors.New("no session")
 			}
-			return agents.Principal{ID: r.Header.Get("X-User"), Attributes: map[string]string{"tenant": "acme"}}, nil
+			return agents.Principal{ID: r.Header.Get("X-User"), Namespace: "tenant", Attributes: map[string]string{"tenant": "acme"}}, nil
 		},
 	})
 	send := func(method, path, user string) *httptest.ResponseRecorder {
@@ -139,4 +138,10 @@ func TestAgentExecutorActsForTheRecordedPrincipal(t *testing.T) {
 	require.NoError(t, ex.Execute(context.Background(), r, Run{ID: "occurrence-2", AgentRunID: "attempt-2"}))
 	require.Equal(t, ada, seen)
 	require.Equal(t, "member", input.Principal.Attributes["role"])
+
+	// A principal in another namespace cannot run a routine kept in this one.
+	ex.PrincipalResolver = func(context.Context, Routine) (agents.Principal, error) {
+		return agents.Principal{ID: "ada@acme.io", Namespace: "elsewhere"}, nil
+	}
+	require.Error(t, ex.Execute(context.Background(), r, Run{ID: "occurrence-3", AgentRunID: "attempt-3"}))
 }

@@ -36,7 +36,6 @@ type options struct {
 	mcpOptions         []mcpclient.HandlerOption
 	agentConfigs       bool
 	agentConfigOptions []agentconfig.HandlerOption
-	namespaceResolver  NamespaceResolver
 	principalResolver  PrincipalResolver
 	senderID           string
 	contextResolver    ContextResolver
@@ -47,7 +46,7 @@ type options struct {
 // WithRoutines enables routine management APIs and the embedded UI. The optional
 // scheduler exposes execution status and Run now; callers own its startup and
 // shutdown. Manual runs require the scheduler to be running in this process.
-// Routines use WithNamespaceResolver, like agent runs. Protect management routes
+// Routines live in the principal's namespace, like agent runs. Protect management routes
 // with application authorization middleware.
 func WithRoutines(service *routines.Service, schedulers ...routines.Scheduler) Option {
 	return func(o *options) {
@@ -62,7 +61,7 @@ func WithRoutines(service *routines.Service, schedulers ...routines.Scheduler) O
 // WithAttachmentStore enables upload/download endpoints and owned file references.
 // Give the same store to the agent's middleware.NewAttachmentMiddleware, which resolves
 // the references on their way to the model. Files live under the handler's
-// namespace (see WithNamespaceResolver), the same one its runs read them under.
+// namespace (see WithPrincipalResolver), the same one its runs read them under.
 func WithAttachmentStore(store attachments.UploadStore) Option {
 	return func(o *options) { o.attachmentStore = store }
 }
@@ -107,30 +106,20 @@ func WithAttachmentUploadLimit(n int64) Option {
 // Option configures the AG-UI handler.
 type Option func(*options)
 
-// NamespaceResolver derives a namespace from a request, typically using identity
-// placed in its context by authentication middleware. It must be safe for
-// concurrent requests. Returning an empty or whitespace-only namespace selects
-// "default". Returning an error rejects the request with HTTP 403.
-type NamespaceResolver func(*http.Request) (string, error)
-
-// WithNamespaceResolver resolves the namespace once per API request, after route
-// matching (so PathValue is available). A nil resolver uses "default". Errors
-// never fall back to the default namespace. Authentication and authorization
-// remain the application's responsibility.
-func WithNamespaceResolver(resolve NamespaceResolver) Option {
-	return func(o *options) { o.namespaceResolver = resolve }
-}
-
-// PrincipalResolver names who a request's run acts for, typically from
-// identity that authentication middleware placed on the request. It must be
-// safe for concurrent requests. Returning an error rejects the request with
-// HTTP 403.
+// PrincipalResolver names who a request acts for and their namespace,
+// typically from identity that authentication middleware placed on the
+// request. It must be safe for concurrent requests. Returning an error rejects
+// the request with HTTP 403; it never falls back to the default namespace.
 type PrincipalResolver func(*http.Request) (agents.Principal, error)
 
-// WithPrincipalResolver resolves the principal once per API request. A run the
-// request starts carries it as AgentInput.Principal, to its model calls, tool
-// calls, sub-agents and background runs, and its turn is recorded as sent by
-// the principal's ID. A nil resolver leaves runs without one.
+// WithPrincipalResolver resolves the principal once per API request, after
+// route matching (so PathValue is available). Its Namespace partitions runs,
+// history, thread listing, stream rejoining, attachments, connectors,
+// routines and agent configs; an empty one, or a nil resolver, uses
+// "default". A run the request starts carries it as AgentInput.Principal, to
+// its model calls, tool calls, sub-agents and background runs, and its turn is
+// recorded as sent by the principal's ID. Authentication and authorization
+// remain the application's responsibility.
 func WithPrincipalResolver(resolve PrincipalResolver) Option {
 	return func(o *options) { o.principalResolver = resolve }
 }
@@ -221,8 +210,8 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 	o.mountMCPCredentials(mux)
 	if o.routineService != nil {
 		h := routines.NewHTTPHandler(o.routineService, routines.HTTPConfig{
-			Scheduler:         o.routineScheduler,
-			NamespaceResolver: o.namespaceResolver,
+			Scheduler: o.routineScheduler,
+			// These routes are not wrapped by withNamespace; they resolve it themselves.
 			PrincipalResolver: o.principalResolver,
 		})
 		mux.Handle("/routines", h)
@@ -242,7 +231,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 		}
 		handlerOptions = append(handlerOptions, o.agentConfigOptions...)
 		// Last, so no option can replace the authenticated namespace.
-		handlerOptions = append(handlerOptions, agentconfig.WithNamespaceResolver(func(r *http.Request) (string, error) { return requestNamespace(r), nil }))
+		handlerOptions = append(handlerOptions, agentconfig.WithPrincipalResolver(routePrincipal))
 		h := o.withNamespace(agentconfig.NewHandler(configs.Store(), handlerOptions...))
 		mux.Handle("/agent-configs", h)
 		mux.Handle("/agent-configs/", h)

@@ -112,9 +112,9 @@ func TestHandlerForwardsNamespaceResolverToAPIAndAttachments(t *testing.T) {
 	defer store.Close()
 	calls := 0
 	a := agents.NewAgent(&agents.AgentOptions{Name: "Helper"})
-	h := Handler(registry{"Helper": a}, agui.WithAttachmentStore(store), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
+	h := Handler(registry{"Helper": a}, agui.WithAttachmentStore(store), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		calls++
-		return r.Header.Get("X-Test-Tenant"), nil
+		return agents.Principal{Namespace: r.Header.Get("X-Test-Tenant")}, nil
 	}))
 	req := httptest.NewRequest("GET", APIPrefix+"/agents/Helper/threads/shared/stream", nil)
 	req.Header.Set("X-Test-Tenant", "tenant")
@@ -184,8 +184,8 @@ func TestAttachmentsOnlyUnderAPIPrefix(t *testing.T) {
 	store, err := attachments.NewFileStore(t.TempDir(), attachments.FileStoreConfig{})
 	require.NoError(t, err)
 	defer store.Close()
-	h := Handler(registry{}, agui.WithAttachmentStore(store), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
-		return r.Header.Get("X-Tenant"), nil
+	h := Handler(registry{}, agui.WithAttachmentStore(store), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
 	}))
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)

@@ -65,7 +65,9 @@ func TestAgentConfigsAreCreatedAndRunPerNamespace(t *testing.T) {
 	reg := configRegistry(t, f.Builder, nil, f.Store, staticAgents(static))
 	server := httptest.NewServer(NewHandler(reg,
 		WithAgentConfigs(),
-		WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }),
+		WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+			return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+		}),
 	))
 	defer server.Close()
 	c := tenantRequest{server: server, t: t}
@@ -110,7 +112,9 @@ func TestAgentConfigWritesAreValidated(t *testing.T) {
 	require.NoError(t, err)
 	reg := configRegistry(t, builder, builtIns, f.Store, staticAgents(static))
 	server := httptest.NewServer(NewHandler(reg, WithAgentConfigs(),
-		WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil })))
+		WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+			return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+		})))
 	defer server.Close()
 	c := tenantRequest{server: server, t: t}
 
@@ -140,14 +144,14 @@ func TestAgentConfigWritesAreValidated(t *testing.T) {
 // says, before the store sees the request.
 func TestAgentConfigHandlerRefusesAnEmptyNamespace(t *testing.T) {
 	store := agentconfig.NewMemoryStore()
-	for _, resolve := range []func(*http.Request) (string, error){
+	for _, resolve := range []func(*http.Request) (agents.Principal, error){
 		nil,
-		func(*http.Request) (string, error) { return "", nil },
-		func(*http.Request) (string, error) { return "  ", nil },
+		func(*http.Request) (agents.Principal, error) { return agents.Principal{}, nil },
+		func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "  "}, nil },
 	} {
 		var options []agentconfig.HandlerOption
 		if resolve != nil {
-			options = append(options, agentconfig.WithNamespaceResolver(resolve))
+			options = append(options, agentconfig.WithPrincipalResolver(resolve))
 		}
 		h := agentconfig.NewHandler(store, options...)
 		w := httptest.NewRecorder()
@@ -179,7 +183,9 @@ func TestAgentChoicesListWhatAConfigMayPick(t *testing.T) {
 	f.AddConfig(t)
 	reg := configRegistry(t, f.Builder, nil, f.Store, staticAgents(registry{"static-helper": agents.NewAgent(&agents.AgentOptions{Name: "static-helper"})}))
 	server := httptest.NewServer(NewHandler(reg, WithAgentConfigs(),
-		WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil })))
+		WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+			return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+		})))
 	defer server.Close()
 	c := tenantRequest{server: server, t: t}
 
@@ -245,7 +251,9 @@ func TestAgentRoutesNameTheAgentsOwnServers(t *testing.T) {
 		mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "global-docs", Endpoint: "https://docs.example/mcp", AlwaysOn: true}))})
 	static := registry{"without-client": agents.NewAgent(&agents.AgentOptions{Name: "without-client"}), "with-client": withClient}
 	server := httptest.NewServer(NewHandler(configRegistry(t, f.Builder, nil, f.Store, staticAgents(static)), WithAgentConfigs(),
-		WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil })))
+		WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+			return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+		})))
 	defer server.Close()
 	c := tenantRequest{server: server, t: t}
 

@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 )
 
@@ -17,11 +16,7 @@ func (o options) mountMCPCredentials(mux *http.ServeMux) {
 
 	// Install trusted identity last so handler options cannot override chat ownership.
 	options := append([]mcpclient.HandlerOption(nil), o.mcpOptions...)
-	options = append(options, mcpclient.WithNamespaceResolver(func(r *http.Request) (string, error) {
-		return requestNamespace(r), nil
-	}), mcpclient.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
-		return requestPrincipal(r), nil
-	}))
+	options = append(options, mcpclient.WithPrincipalResolver(routePrincipal))
 	handler := o.withNamespace(http.StripPrefix("/mcp", mcpclient.NewHandler(o.mcpClient, options...)))
 	mux.Handle("GET /mcp", withTrailingSlash(handler))
 	mux.Handle("GET /mcp/{$}", handler)

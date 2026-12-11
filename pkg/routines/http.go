@@ -13,10 +13,10 @@ type HTTPConfig struct {
 	// Scheduler optionally exposes status and POST /routines/{id}/run.
 	// Run must be active in this process to accept manual runs.
 	Scheduler Scheduler
-	// Resolve the authenticated tenant. Empty/nil uses default (single tenant).
-	NamespaceResolver func(*http.Request) (string, error)
-	// PrincipalResolver names who a request acts for. A routine it creates or
-	// redefines acts for them; an error refuses the request.
+	// PrincipalResolver names who a request acts for. Routines live in the
+	// principal's namespace ("default" when it names none, or without a
+	// resolver), and one it creates or redefines acts for them. An error
+	// refuses the request.
 	PrincipalResolver func(*http.Request) (principal.Principal, error)
 	MaxBodyBytes      int64
 }
@@ -33,15 +33,6 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 	mux := http.NewServeMux()
 	wrapAs := func(fn func(http.ResponseWriter, *http.Request, string, principal.Principal)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			ns := "default"
-			if config.NamespaceResolver != nil {
-				value, err := config.NamespaceResolver(r)
-				if err != nil {
-					writeJSON(w, 403, map[string]string{"error": "namespace access denied"})
-					return
-				}
-				ns = namespace(value)
-			}
 			var who principal.Principal
 			if config.PrincipalResolver != nil {
 				var err error
@@ -50,7 +41,7 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 					return
 				}
 			}
-			fn(w, r, ns, who)
+			fn(w, r, namespace(who.Namespace), who)
 		}
 	}
 	wrap := func(fn func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {

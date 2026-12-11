@@ -26,13 +26,13 @@ func TestRoutineAPIsThroughWebHandler(t *testing.T) {
 	service := routines.NewService(store, &routines.AgentExecutor{Registry: reg})
 	calls := 0
 	var routeID string
-	handler := Handler(reg, agui.WithRoutines(service), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
+	handler := Handler(reg, agui.WithRoutines(service), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		calls++
 		routeID = r.PathValue("id")
 		if r.Header.Get("X-Tenant") == "denied" {
-			return "", errors.New("denied")
+			return agents.Principal{}, errors.New("denied")
 		}
-		return r.Header.Get("X-Tenant"), nil
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
 	}))
 	request := func(method, path, tenant, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -105,7 +105,9 @@ func TestRoutineConversationHistoryAcrossAgents(t *testing.T) {
 	save("tenant", "normal", "", "normal-thread", "", "")
 	save("tenant", "unrelated", "", "unrelated-thread", "other-routine", "NewAgent")
 	save("other", "private", "", "private-thread", routine.ID, "NewAgent")
-	handler := Handler(reg, agui.WithRoutines(service), agui.WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }))
+	handler := Handler(reg, agui.WithRoutines(service), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+	}))
 	request := func(path, ns string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", APIPrefix+path, nil)
 		r.Header.Set("X-Tenant", ns)

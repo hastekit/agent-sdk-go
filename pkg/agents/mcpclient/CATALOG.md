@@ -124,8 +124,7 @@ existing schemas remain cached until their TTL expires or they are invalidated.
 
 ```go
 handler := mcpclient.NewHandler(client, // the agents' whole client
-    mcpclient.WithNamespaceResolver(authenticatedNamespace),
-    mcpclient.WithPrincipalResolver(authenticatedPrincipal), // as agent runs name it
+    mcpclient.WithPrincipalResolver(authenticatedPrincipal), // who and which namespace, as agent runs name them
     mcpclient.WithOAuth(oauthProvider), // optional; share with the client
 )
 mux.Handle("/mcp/", http.StripPrefix("/mcp", handler))
@@ -174,7 +173,7 @@ For the SDK web handler, use:
 
 ```go
 web.Handler(registry,
-    agui.WithNamespaceResolver(authenticatedNamespace),
+    agui.WithPrincipalResolver(authenticatedPrincipal),
     agui.WithMCPClient(client, mcpclient.WithOAuth(oauthProvider)),
 )
 ```

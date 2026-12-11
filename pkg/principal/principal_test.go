@@ -12,7 +12,7 @@ func TestCloneOwnsItsAttributes(t *testing.T) {
 }
 
 func TestIsZero(t *testing.T) {
-	if !(Principal{}).IsZero() || (Principal{ID: "ada"}).IsZero() || (Principal{Attributes: map[string]string{"plan": "pro"}}).IsZero() {
+	if !(Principal{}).IsZero() || (Principal{ID: "ada"}).IsZero() || (Principal{Namespace: "acme"}).IsZero() || (Principal{Attributes: map[string]string{"plan": "pro"}}).IsZero() {
 		t.Fatal("only a principal with nothing set names nobody")
 	}
 }

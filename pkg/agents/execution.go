@@ -77,6 +77,9 @@ func (e *Agent) prepareInput(ctx context.Context, in *AgentInput) (*AgentInput, 
 		return nil, fmt.Errorf("execution requires a stream broker")
 	}
 	input := *in
+	if err := settleNamespace(&input); err != nil {
+		return nil, err
+	}
 	input.Skills.Disable = append([]string(nil), in.Skills.Disable...)
 	input.MCP = in.MCP.Clone()
 	input.ClientTools = slices.Clone(in.ClientTools)
@@ -90,6 +93,20 @@ func (e *Agent) prepareInput(ctx context.Context, in *AgentInput) (*AgentInput, 
 		input.Message.ID = uuid.NewString()
 	}
 	return &input, nil
+}
+
+// settleNamespace gives a run its principal's namespace when it names none,
+// and refuses one that names another: a run never stores in one namespace
+// while acting for a caller in another.
+func settleNamespace(in *AgentInput) error {
+	switch ns := in.Principal.Namespace; {
+	case ns == "" || in.Namespace == ns:
+	case in.Namespace == "":
+		in.Namespace = ns
+	default:
+		return fmt.Errorf("agent input namespace %q is not its principal's namespace %q", in.Namespace, ns)
+	}
+	return nil
 }
 
 func (e *Agent) runExecution(ctx context.Context, in *AgentInput) (*AgentOutput, error) {

@@ -14,21 +14,16 @@ import (
 type HandlerOption func(*handlerOptions)
 
 type handlerOptions struct {
-	namespace func(*http.Request) (string, error)
 	principal func(*http.Request) (agents.Principal, error)
 	oauth     *OAuthCredentialProvider
 }
 
-// WithNamespaceResolver supplies the authenticated subject used by agent runs.
-// Never derive this identity from an untrusted query parameter or request body.
-func WithNamespaceResolver(resolve func(*http.Request) (string, error)) HandlerOption {
-	return func(options *handlerOptions) { options.namespace = resolve }
-}
-
-// WithPrincipalResolver names who a request acts for, as the agent runs that
-// use these connectors name it, so a Store or CredentialProvider sees the same
-// scope when a user connects as when a run connects. An error refuses the
-// request.
+// WithPrincipalResolver names who a request acts for and their namespace, as
+// the agent runs that use these connectors name them, so a Store or
+// CredentialProvider sees the same scope when a user connects as when a run
+// connects. Grants are kept under the principal's namespace. Never derive it
+// from an untrusted query parameter or request body; an error, or an empty
+// namespace, refuses the request.
 func WithPrincipalResolver(resolve func(*http.Request) (agents.Principal, error)) HandlerOption {
 	return func(options *handlerOptions) { options.principal = resolve }
 }
@@ -67,7 +62,7 @@ type ConnectorInfo struct {
 // narrowed with Only. It never writes definitions: a host whose store keeps
 // each namespace's own servers serves routes to change them itself, checking
 // each with ValidateServerConfig and revoking a removed server's grant with
-// OAuthCredentialProvider.Disconnect. Without a namespace resolver requests
+// OAuthCredentialProvider.Disconnect. Without a principal resolver requests
 // fail closed. Authorizations in progress are sealed into their OAuth states,
 // so a callback may reach any process whose provider has the same
 // AuthorizationKey.
@@ -98,25 +93,19 @@ type configHandler struct {
 	options handlerOptions
 }
 
-// scope is who the request acts for and its namespace, which must not be empty.
+// scope is who the request acts for and their namespace, which must not be empty.
 func (h *configHandler) scope(r *http.Request) (agents.Scope, error) {
-	if h.options.namespace == nil {
-		return agents.Scope{}, errors.New("MCP handler requires an authenticated namespace resolver")
+	if h.options.principal == nil {
+		return agents.Scope{}, errors.New("MCP handler requires an authenticated principal resolver")
 	}
-	namespace, err := h.options.namespace(r)
+	who, err := h.options.principal(r)
 	if err != nil {
 		return agents.Scope{}, err
 	}
-	if strings.TrimSpace(namespace) == "" {
+	if strings.TrimSpace(who.Namespace) == "" {
 		return agents.Scope{}, errors.New("MCP handler resolved an empty namespace")
 	}
-	scope := agents.Scope{Namespace: namespace}
-	if h.options.principal != nil {
-		if scope.Principal, err = h.options.principal(r); err != nil {
-			return agents.Scope{}, err
-		}
-	}
-	return scope, nil
+	return agents.Scope{Principal: who, Namespace: who.Namespace}, nil
 }
 
 func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {

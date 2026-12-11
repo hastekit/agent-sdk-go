@@ -58,17 +58,16 @@ The handler finds Gmail's OAuth settings among the client's servers:
 
 ```go
 handler := web.Handler(registry,
-    agui.WithNamespaceResolver(authenticatedNamespace),
+    agui.WithPrincipalResolver(authenticatedPrincipal),
     agui.WithMCPClient(client, mcpclient.WithOAuth(provider)),
 )
 ```
 
-Use the same authenticated namespace and principal for agent runs and HTTP
-requests (`agui.WithPrincipalResolver`), so a store or credential provider sees
-the same scope when the user connects as when a run connects. Tokens are stored
-by namespace. For the standalone handler, use `NewHandler(client,
-WithNamespaceResolver(...), WithPrincipalResolver(...), WithOAuth(provider))`
-and mount it with `http.StripPrefix`.
+Use the same authenticated principal for agent runs and HTTP requests, so a
+store or credential provider sees the same scope when the user connects as when
+a run connects. Tokens are stored by the principal's namespace. For the
+standalone handler, use `NewHandler(client, WithPrincipalResolver(...),
+WithOAuth(provider))` and mount it with `http.StripPrefix`.
 
 Visit `/api/agui/mcp/gmail/connect`. The handler resolves Gmail's OAuth config,
 creates expiring browser-bound state and an S256 PKCE challenge, then redirects

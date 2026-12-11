@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/internal/testutil"
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/routines"
 	"github.com/stretchr/testify/assert"
@@ -64,7 +65,9 @@ func TestRoutineAgentsRouteListsTheNamespacesAgents(t *testing.T) {
 	defer store.Close()
 	service := routines.NewService(store, &routines.AgentExecutor{Registry: f.Registry})
 	server := httptest.NewServer(routines.NewHTTPHandler(service, routines.HTTPConfig{
-		NamespaceResolver: func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil },
+		PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
+			return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+		},
 	}))
 	defer server.Close()
 

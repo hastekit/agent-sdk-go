@@ -682,12 +682,11 @@ Options (shared by `agui.NewHandler`, `agui.AgentHandler`, `web.Handler`, and `w
 
 ```go
 web.Serve(":8080", client,
-    agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
+    agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
         // Resolve from identity supplied by your authentication middleware.
-        return "user-123", nil
+        return agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada"}, nil
     }),
-    agui.WithPrincipalResolver(authenticatedPrincipal), // who each run acts for
-    agui.WithSenderID("user"),      // the label of client turns in a thread (default "user")
+    agui.WithSenderID("guest"),     // the sender of turns whose principal has no ID (default "user")
     agui.WithContextResolver(func(r *http.Request, threadID string, items []agents.ContextItem) ([]agents.ContextItem, error) {
         return append(items, agents.ContextItem{Description: "plan", Value: planOf(r)}), nil
     }),                             // the turn context, settled on the server
@@ -701,12 +700,14 @@ Every per-caller value is resolved per request, so one handler serves every
 user: there is no need to build a handler per namespace. Features left
 unconfigured (attachments, connectors) answer 501 with why.
 
-`WithNamespace` has been replaced by `WithNamespaceResolver`. The resolver runs
-once per API request after route matching, so request context and `PathValue`
-are available. Its namespace is used for runs, history, thread listing, stream
-rejoining, attachments, and the default run-feed scope. A nil resolver or an
-empty/whitespace-only result uses `"default"`. Resolver errors return HTTP 403
-without exposing the error text or falling back to another namespace.
+The principal resolver runs once per API request after route matching, so
+request context and `PathValue` are available. Its principal's `Namespace` is
+used for runs, history, thread listing, stream rejoining, attachments,
+connectors, routines, agent configs and the default run-feed scope. A nil
+resolver or an empty/whitespace-only namespace uses `"default"`. Resolver
+errors return HTTP 403 without exposing the error text or falling back to
+another namespace. (`WithNamespace`, and later `WithNamespaceResolver`, were
+replaced by it.)
 
 The embedded UI has no namespace selector and sends no namespace overrides,
 including on run-feed requests. With no resolver configured, it uses `"default"`
@@ -884,7 +885,7 @@ empty string; a template naming anything else fails the connection:
 | `{{Principal.ID}}` | who the run acts for |
 | `{{Principal.Attributes.<key>}}` | one of your facts about them |
 | `{{Thread.ID}}`, `{{Thread.SessionID}}` | the conversation |
-| `{{Namespace}}` | the run's storage partition |
+| `{{Namespace}}`, `{{Principal.Namespace}}` | the run's storage partition |
 
 Put what a connector needs to know about the caller on the principal, in your
 `PrincipalResolver`. Attribute keys are yours to name; one a template reads
@@ -955,7 +956,7 @@ server name, and OAuth client), without a separate server registry.
 // gmail is a ServerConfig with Authorization set; see OAUTH.md.
 client := mcpclient.NewClient(mcpclient.NewInlineStore(gmail), mcpclient.WithCredentials(provider))
 handler := web.Handler(registry,
-    agui.WithNamespaceResolver(authenticatedNamespace),
+    agui.WithPrincipalResolver(authenticatedPrincipal),
     agui.WithMCPClient(client, mcpclient.WithOAuth(provider)),
 )
 ```
@@ -1477,8 +1478,13 @@ Migration: nothing about who a model call is for travels on a
   `HTTPConfig.PrincipalResolver` names. Without a `PrincipalResolver`,
   `AgentExecutor` runs a routine for its recorded principal; routines saved
   before this have none.
-- `NewHTTPHandler` ignores `principal` in the request body; pass
-  `WithHTTPPrincipalResolver`.
+- `NewHTTPHandler` ignores `principal` and `namespace` in the request body;
+  pass `WithHTTPPrincipalResolver`.
+- `WithNamespaceResolver` (AG-UI, `mcpclient`, `agentconfig`) and
+  `NamespaceResolver` (`routines.HTTPConfig`, `workflow.HTTPConfig`) are gone:
+  the principal resolver returns the namespace as `Principal.Namespace`. A run
+  whose `AgentInput.Namespace` is empty takes its principal's; one that names
+  another is refused.
 - `gateway.AddContext`/`GetContext` and `gateway.WithProviderConfigKey` are
   gone, with Temporal's `ProviderConfigKeyPropagator` and Restate's
   `ProviderConfigKey` inputs. Set `AgentInput.Principal` and resolve the

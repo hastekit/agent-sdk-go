@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
@@ -32,7 +33,9 @@ func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
 		t.Fatal(err)
 	}
 	scheduler := makeScheduler(service)
-	handler := NewHTTPHandler(service, HTTPConfig{Scheduler: scheduler, NamespaceResolver: func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }})
+	handler := NewHTTPHandler(service, HTTPConfig{Scheduler: scheduler, PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+	}})
 	request := func(ns string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/routines/"+routine.ID+"/run", nil)
 		req.Header.Set("X-Tenant", ns)

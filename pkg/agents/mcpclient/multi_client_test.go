@@ -243,7 +243,9 @@ func TestStoredOAuthBindingsAreNamespaceScoped(t *testing.T) {
 		require.NoError(t, store.Put(t.Context(), namespace, config))
 	}
 	client := NewClient(store, WithCredentials(provider))
-	handler := NewHandler(client, WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
+	handler := NewHandler(client, WithOAuth(provider), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("Subject")}, nil
+	}))
 	for _, namespace := range []string{"alice", "bob"} {
 		statuses, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: namespace})
 		require.NoError(t, err)

@@ -127,7 +127,7 @@ func TestInvalidUserRecordsFailOnlyTheirConnector(t *testing.T) {
 	require.ErrorContains(t, err, "invalid MCP server configuration")
 
 	// The owner can still see why, and the host's routes can delete the records.
-	handler := NewHandler(client, WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
+	handler := NewHandler(client, WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "alice"}, nil }))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
 	require.Equal(t, http.StatusOK, response.Code)

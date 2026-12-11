@@ -83,7 +83,9 @@ func TestHandlerListsTheCatalogAndNeverWrites(t *testing.T) {
 	store.withGlobals(ServerConfig{Name: "global", Endpoint: "https://global.example/mcp", Headers: map[string]string{"Authorization": "secret-header"}})
 	require.NoError(t, store.Put(t.Context(), "alice", ServerConfig{Name: "mine", Endpoint: "https://mine.example/mcp", Headers: map[string]string{"key": "secret-user"}}))
 	require.NoError(t, store.Put(t.Context(), "bob", ServerConfig{Name: "private", Endpoint: "https://bob.example/mcp"}))
-	handler := NewHandler(NewClient(store), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
+	handler := NewHandler(NewClient(store), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("Subject")}, nil
+	}))
 	request := func(method, path, subject, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Subject", subject)
@@ -123,7 +125,7 @@ func TestOAuthHandlerReadsStoreBeforeDiscovery(t *testing.T) {
 	config := ServerConfig{Name: "mail", Endpoint: "https://mail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}
 	config.Authorization.RedirectURL = "https://app.example/mail/callback"
 	require.NoError(t, store.Put(t.Context(), "alice", config))
-	handler := NewHandler(NewClient(store), WithOAuth(provider), WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
+	handler := NewHandler(NewClient(store), WithOAuth(provider), WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "alice"}, nil }))
 	connect := func() *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest("GET", "/mail/connect", nil))
@@ -149,9 +151,8 @@ func TestOAuthHandlerReadsStoreBeforeDiscovery(t *testing.T) {
 func TestHandlerReadsItsStoreForTheRequestersScope(t *testing.T) {
 	provider := authorizationProvider(t)
 	store := &scopeConfigStore{}
-	who := agents.Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}}
+	who := agents.Principal{ID: "alice", Namespace: "alice", Attributes: map[string]string{"tenant": "acme"}}
 	handler := NewHandler(NewClient(store), WithOAuth(provider),
-		WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }),
 		WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 			if r.Header.Get("X-User") == "" {
 				return agents.Principal{}, errors.New("no session")

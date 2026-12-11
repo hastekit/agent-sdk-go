@@ -453,6 +453,9 @@ type AgentOutput struct {
 // (Temporal, Restate) call this directly after constructing their proxy
 // agent so it skips tracing setup.
 func (e *Agent) ExecuteWithoutTrace(ctx context.Context, in *AgentInput) (*AgentOutput, error) {
+	if err := settleNamespace(in); err != nil {
+		return nil, err
+	}
 	if e.runtime != nil {
 		return e.runtime.Run(ctx, e, in)
 	}

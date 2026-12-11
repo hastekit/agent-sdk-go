@@ -168,9 +168,9 @@ See the [Temporal example](../../examples/workflow/temporal/main.go). Start
 
 ```go
 handler := hastekit.NewWorkflowHTTPHandler(registry, workflow.HTTPConfig{
-    // Resolve the namespace from your application's authenticated request.
-    NamespaceResolver: resolveNamespace,
-    // Optional trusted context for MCP credential providers and nested agents.
+    // Who runs act for, and their namespace, from the authenticated request.
+    PrincipalResolver: resolvePrincipal,
+    // Optional trusted data for prompts and per-call metadata.
     RunContextResolver: resolveApplicationRunContext,
 })
 // handler can be served directly or mounted on /workflows and /workflows/.

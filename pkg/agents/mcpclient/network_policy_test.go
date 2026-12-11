@@ -236,7 +236,7 @@ func TestUserOAuthCallbackBlocksPrivateDNS(t *testing.T) {
 	config := ServerConfig{Name: "mail", Endpoint: "https://mcp.example", Authorization: oauthTestConfig("https://tokens.example/token")}
 	config.Authorization.RedirectURL = "https://app.example/mail/callback"
 	require.NoError(t, store.Put(t.Context(), "alice", config))
-	handler := NewHandler(NewClient(store), WithOAuth(provider), WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
+	handler := NewHandler(NewClient(store), WithOAuth(provider), WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "alice"}, nil }))
 	connect := httptest.NewRecorder()
 	handler.ServeHTTP(connect, httptest.NewRequest("GET", "/mail/connect", nil))
 	require.Equal(t, http.StatusFound, connect.Code)

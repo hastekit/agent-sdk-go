@@ -81,7 +81,9 @@ func TestResumeEveryEventFromInitialStreamAndCompletedReplay(t *testing.T) {
 
 func TestResumeRejectsInvalidWrongStreamAndStaleCursors(t *testing.T) {
 	a := agents.NewAgent(&agents.AgentOptions{Name: "Helper"}).WithLLM(&scriptedLLM{steps: []scriptedStep{{response: assistantTextResponse("first")}, {response: assistantTextResponse("second")}}})
-	h := NewHandler(registry{"Helper": a}, WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }))
+	h := NewHandler(registry{"Helper": a}, WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+	}))
 	start := func() string {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("POST", "/agents/Helper/run", strings.NewReader(`{"threadId":"thread","messages":[{"id":"m","role":"user","content":"hello"}]}`)))

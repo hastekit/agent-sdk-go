@@ -115,8 +115,9 @@ from that thread without requiring a previous run ID or custom run-ID metadata.
 
 ## Namespace isolation and persistence
 
-`agui.WithNamespaceResolver` applies to the directory, cards, and all JSON-RPC
-operations. A resolver error returns HTTP 403. Without a resolver, the namespace
+`agui.WithPrincipalResolver` applies to the directory, cards, and all JSON-RPC
+operations: runs act for its principal, in its namespace. A resolver error
+returns HTTP 403. Without a resolver, or with an empty namespace, the namespace
 is `default`. Authentication and access to registered agents remain host-owned,
 just as for AG-UI. Client `tenant` fields and metadata cannot select a different
 namespace. Task ownership/listing follows the resolved namespace.

@@ -15,14 +15,13 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
 
-// HTTPConfig controls independently invoked workflows. NamespaceResolver must
-// return the namespace authorized by the application; nil/empty uses "default".
-// PrincipalResolver names who a run acts for, from the request's
-// authentication; an error refuses the request. RunContextResolver supplies
+// HTTPConfig controls independently invoked workflows. PrincipalResolver names
+// who a run acts for and their namespace, from the request's authentication;
+// an error refuses the request, and an empty namespace, or no resolver, uses
+// "default". RunContextResolver supplies
 // trusted data for prompts and per-call metadata.
 // Checkpoints are held by this handler instance, bounded by RunTTL and MaxRuns.
 type HTTPConfig struct {
-	NamespaceResolver  func(*http.Request) (string, error)
 	PrincipalResolver  func(*http.Request) (agents.Principal, error)
 	RunContextResolver func(*http.Request) (map[string]any, error)
 	MaxBodyBytes       int64         // zero: 1 MiB
@@ -85,19 +84,23 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func httpError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
-func (h *HTTPHandler) namespace(w http.ResponseWriter, r *http.Request) (string, bool) {
-	ns := "default"
-	if h.config.NamespaceResolver != nil {
-		value, err := h.config.NamespaceResolver(r)
-		if err != nil {
-			httpError(w, http.StatusForbidden, "namespace access denied")
-			return "", false
-		}
-		if value != "" {
-			ns = value
+
+// principal is who the request acts for and their namespace, "default" when
+// it names none.
+func (h *HTTPHandler) principal(w http.ResponseWriter, r *http.Request) (agents.Principal, string, bool) {
+	var who agents.Principal
+	if h.config.PrincipalResolver != nil {
+		var err error
+		if who, err = h.config.PrincipalResolver(r); err != nil {
+			httpError(w, http.StatusForbidden, "principal access denied")
+			return agents.Principal{}, "", false
 		}
 	}
-	return ns, true
+	ns := who.Namespace
+	if ns == "" {
+		ns = "default"
+	}
+	return who, ns, true
 }
 func (h *HTTPHandler) decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, h.config.MaxBodyBytes)
@@ -115,7 +118,7 @@ func (h *HTTPHandler) decode(w http.ResponseWriter, r *http.Request, target any)
 	return true
 }
 func (h *HTTPHandler) list(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.namespace(w, r); !ok {
+	if _, _, ok := h.principal(w, r); !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"workflows": h.registry.WorkflowNames()})
@@ -131,7 +134,7 @@ func (h *HTTPHandler) pruneLocked() {
 	}
 }
 func (h *HTTPHandler) find(w http.ResponseWriter, r *http.Request) (*httpRun, bool) {
-	ns, ok := h.namespace(w, r)
+	_, ns, ok := h.principal(w, r)
 	if !ok {
 		return nil, false
 	}
@@ -146,7 +149,7 @@ func (h *HTTPHandler) find(w http.ResponseWriter, r *http.Request) (*httpRun, bo
 	return run, true
 }
 func (h *HTTPHandler) start(w http.ResponseWriter, r *http.Request) {
-	ns, ok := h.namespace(w, r)
+	who, ns, ok := h.principal(w, r)
 	if !ok {
 		return
 	}
@@ -171,14 +174,6 @@ func (h *HTTPHandler) start(w http.ResponseWriter, r *http.Request) {
 		runContext, err = h.config.RunContextResolver(r)
 		if err != nil {
 			httpError(w, http.StatusForbidden, "run context access denied")
-			return
-		}
-	}
-	var who agents.Principal
-	if h.config.PrincipalResolver != nil {
-		var err error
-		if who, err = h.config.PrincipalResolver(r); err != nil {
-			httpError(w, http.StatusForbidden, "principal access denied")
 			return
 		}
 	}
