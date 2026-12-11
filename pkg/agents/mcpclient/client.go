@@ -159,7 +159,7 @@ func withCommand(command string, args ...string) serverOption {
 // Values are templated against the scope the same way headers are, so the
 // process learns who it runs for:
 //
-//	mcpclient.WithEnv(map[string]string{"TENANT": "{{Principal.tenant}}"})
+//	mcpclient.WithEnv(map[string]string{"TENANT": "{{Principal.Attributes.tenant}}"})
 func withEnv(env map[string]string) serverOption {
 	return func(srv *server) {
 		srv.Env = env

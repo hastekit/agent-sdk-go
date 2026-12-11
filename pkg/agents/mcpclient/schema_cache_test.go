@@ -73,9 +73,9 @@ func TestPublicListingIsSharedAcrossPrincipals(t *testing.T) {
 	client := cachingClient(t, url, cache, withCredentials(keyed(&stubProvider{tokens: map[string]string{"cached/ada": "a", "cached/grace": "g"}})))
 
 	ctx := context.Background()
-	_, err := client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	_, err := client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.NoError(t, err)
-	_, err = client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "grace"}})
+	_, err = client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "grace"}})
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, lists(), "the second user reads the first user's entry")
@@ -94,7 +94,7 @@ func TestPrivateListingIsKeyedPerPrincipal(t *testing.T) {
 
 	ctx := context.Background()
 	for _, user := range []string{"ada", "grace", "ada"} {
-		_, err := client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{"user": user}})
+		_, err := client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: user}})
 		require.NoError(t, err)
 	}
 
@@ -116,9 +116,9 @@ func TestAServerThatSaysNothingIsTreatedAsPrivate(t *testing.T) {
 			tokens: map[string]string{"cached/ada": "a", "cached/grace": "g"}})))
 
 	ctx := context.Background()
-	_, err := client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	_, err := client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.NoError(t, err)
-	_, err = client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "grace"}})
+	_, err = client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "grace"}})
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, lists(), "one user's listing is not served to another")
@@ -177,7 +177,7 @@ func TestInvalidateDropsBothKeys(t *testing.T) {
 	client := cachingClient(t, url, cache, withCredentials(keyed(&stubProvider{tokens: map[string]string{"cached/ada": "a"}})))
 
 	ctx := context.Background()
-	run := agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}}
+	run := agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}}
 	_, err := client.ListTools(ctx, run)
 	require.NoError(t, err)
 	require.Equal(t, 1, lists())
@@ -364,7 +364,7 @@ func TestDefaultCacheScope(t *testing.T) {
 				withDefaultCacheScope(tc.fallback), withCacheTTL(time.Minute),
 				withCredentials(keyed(&stubProvider{tokens: map[string]string{"cached/ada": "a", "cached/grace": "g"}})))
 			for _, user := range []string{"ada", "grace", "ada"} {
-				_, err := client.ListTools(t.Context(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": user}})
+				_, err := client.ListTools(t.Context(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: user}})
 				require.NoError(t, err)
 			}
 			require.Equal(t, tc.wantFetches, lists())
@@ -381,11 +381,11 @@ func TestDefaultCacheScopeDoesNotTrustAnotherClientsFallback(t *testing.T) {
 			withCredentials(keyed(&stubProvider{tokens: map[string]string{"cached/ada": "a", "cached/grace": "g"}})))
 	}
 	public := makeClient(CacheScopePublic)
-	_, err := public.ListTools(t.Context(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	_, err := public.ListTools(t.Context(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.NoError(t, err)
 	private := makeClient(CacheScopePrivate)
 	for range 2 {
-		_, err = private.ListTools(t.Context(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "grace"}})
+		_, err = private.ListTools(t.Context(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "grace"}})
 		require.NoError(t, err)
 	}
 	require.Equal(t, 2, lists(), "private client must fetch its own list, then reuse its private entry")

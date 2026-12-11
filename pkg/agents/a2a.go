@@ -26,6 +26,7 @@ type A2A struct {
 	namespace        string
 	handlerOptions   []a2asrv.RequestHandlerOption
 	authorizer       A2AAuthorizer
+	principal        A2APrincipalResolver
 	InvokeHandler    http.Handler
 	AgentCardHandler http.Handler
 }
@@ -44,6 +45,18 @@ type A2AAuthorizer interface {
 
 func WithA2AAuthorizer(authorizer A2AAuthorizer) A2AOption {
 	return func(a *A2A) { a.authorizer = authorizer }
+}
+
+// A2APrincipalResolver names who an A2A request's runs act for, from the
+// request's service parameters (its headers) or what authentication placed on
+// ctx. Returning an error rejects the request.
+type A2APrincipalResolver func(ctx context.Context, params *a2asrv.ServiceParams) (Principal, error)
+
+// WithA2APrincipalResolver gives each request's runs a principal, so their MCP
+// connections and model calls act for the caller. Without one they act for
+// nobody.
+func WithA2APrincipalResolver(resolve A2APrincipalResolver) A2AOption {
+	return func(a *A2A) { a.principal = resolve }
 }
 
 // WithA2ANamespace binds an adapter to a host-resolved namespace. Client metadata
@@ -67,7 +80,7 @@ func (a *Agent) A2A(card *a2a.AgentCard, opts ...A2AOption) *A2A {
 	for _, opt := range opts {
 		opt(adapter)
 	}
-	adapter.handlerOptions = append(adapter.handlerOptions, a2asrv.WithCallInterceptors(a2aNamespaceIdentity{namespace: adapter.namespace}))
+	adapter.handlerOptions = append(adapter.handlerOptions, a2asrv.WithCallInterceptors(a2aNamespaceIdentity{namespace: adapter.namespace, principal: adapter.principal}))
 	handler := a2asrv.NewHandler(adapter, adapter.handlerOptions...)
 	adapter.InvokeHandler = a2asrv.NewJSONRPCHandler(handler)
 	adapter.AgentCardHandler = a2asrv.NewStaticAgentCardHandler(card)
@@ -308,7 +321,7 @@ func (a *A2A) input(ec *a2asrv.ExecutorContext) (*AgentInput, error) {
 		}
 		input = append(input, responses.InputMessageUnion{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: &text}}})
 	}
-	in := &AgentInput{Namespace: a.namespace, ThreadID: a.threadID(ec.ContextID), StreamID: a.streamID(ec), Message: messages.NewWithID(ec.Message.ID, "a2a", input), RunContext: map[string]any{"A2A": map[string]any{"task_id": ec.TaskID, "context_id": ec.ContextID, "metadata": ec.Metadata}}}
+	in := &AgentInput{Namespace: a.namespace, Principal: a2aPrincipal(ec.User), ThreadID: a.threadID(ec.ContextID), StreamID: a.streamID(ec), Message: messages.NewWithID(ec.Message.ID, "a2a", input), RunContext: map[string]any{"A2A": map[string]any{"task_id": ec.TaskID, "context_id": ec.ContextID, "metadata": ec.Metadata}}}
 
 	headers := map[string]string{}
 	if ec.ServiceParams != nil {
@@ -330,9 +343,31 @@ var _ a2asrv.AgentExecutor = (*A2A)(nil)
 type a2aNamespaceIdentity struct {
 	a2asrv.PassthroughCallInterceptor
 	namespace string
+	principal A2APrincipalResolver
 }
 
+// a2aPrincipalAttribute is where the request's principal rides on the A2A
+// user, the A2A server's own channel from a request to its executor.
+const a2aPrincipalAttribute = "hastekit.principal"
+
 func (i a2aNamespaceIdentity) Before(ctx context.Context, call *a2asrv.CallContext, _ *a2asrv.Request) (context.Context, any, error) {
-	call.User = a2asrv.NewAuthenticatedUser(i.namespace, nil)
+	var attributes map[string]any
+	if i.principal != nil {
+		who, err := i.principal(ctx, call.ServiceParams())
+		if err != nil {
+			return ctx, nil, fmt.Errorf("%w: unable to resolve principal", a2a.ErrUnauthenticated)
+		}
+		attributes = map[string]any{a2aPrincipalAttribute: who}
+	}
+	call.User = a2asrv.NewAuthenticatedUser(i.namespace, attributes)
 	return ctx, nil, nil
+}
+
+// a2aPrincipal is the principal the request's interceptor resolved.
+func a2aPrincipal(user *a2asrv.User) Principal {
+	if user == nil {
+		return Principal{}
+	}
+	who, _ := user.Attributes[a2aPrincipalAttribute].(Principal)
+	return who.Clone()
 }

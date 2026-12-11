@@ -17,10 +17,13 @@ import (
 
 // HTTPConfig controls independently invoked workflows. NamespaceResolver must
 // return the namespace authorized by the application; nil/empty uses "default".
-// RunContextResolver supplies trusted context for MCP credentials/nested agents.
+// PrincipalResolver names who a run acts for, from the request's
+// authentication; an error refuses the request. RunContextResolver supplies
+// trusted data for prompts and per-call metadata.
 // Checkpoints are held by this handler instance, bounded by RunTTL and MaxRuns.
 type HTTPConfig struct {
 	NamespaceResolver  func(*http.Request) (string, error)
+	PrincipalResolver  func(*http.Request) (agents.Principal, error)
 	RunContextResolver func(*http.Request) (map[string]any, error)
 	MaxBodyBytes       int64         // zero: 1 MiB
 	RunTTL             time.Duration // zero: one hour after the latest execution finishes
@@ -171,6 +174,14 @@ func (h *HTTPHandler) start(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var who agents.Principal
+	if h.config.PrincipalResolver != nil {
+		var err error
+		if who, err = h.config.PrincipalResolver(r); err != nil {
+			httpError(w, http.StatusForbidden, "principal access denied")
+			return
+		}
+	}
 	tool, err := NewTool(r.PathValue("name"), "", nil, entry.compiled, entry.options...)
 	if err != nil {
 		httpError(w, http.StatusInternalServerError, "workflow configuration is invalid")
@@ -182,7 +193,7 @@ func (h *HTTPHandler) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := uuid.NewString()
-	run := &httpRun{namespace: ns, name: r.PathValue("name"), id: id, status: "running", updated: time.Now(), tool: tool, call: agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: id, CallID: id, Name: r.PathValue("name"), Arguments: string(args)}, Namespace: ns, RunContext: runContext, State: map[string]string{}}}
+	run := &httpRun{namespace: ns, name: r.PathValue("name"), id: id, status: "running", updated: time.Now(), tool: tool, call: agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: id, CallID: id, Name: r.PathValue("name"), Arguments: string(args)}, Namespace: ns, Principal: who, RunContext: runContext, State: map[string]string{}}}
 	h.mu.Lock()
 	h.pruneLocked()
 	if len(h.runs) >= h.config.MaxRuns {

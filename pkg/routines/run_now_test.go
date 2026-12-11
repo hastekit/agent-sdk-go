@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
@@ -25,7 +27,7 @@ func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
 			return ctx.Err()
 		}
 	}})
-	routine, err := service.Create(ctx, "tenant", nil, definition())
+	routine, err := service.Create(ctx, "tenant", principal.Principal{}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +124,7 @@ func TestManualRunRecoversAfterRestart(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}})
-	routine, err := service.Create(ctx, "tenant", nil, definition())
+	routine, err := service.Create(ctx, "tenant", principal.Principal{}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}

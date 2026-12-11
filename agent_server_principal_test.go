@@ -52,12 +52,12 @@ func TestHTTPHandlerResolvesThePrincipalAndIgnoresTheBodys(t *testing.T) {
 
 	resolved := NewHTTPHandler(registry, WithHTTPPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		if r.Header.Get("X-User") == "" {
-			return nil, errors.New("no session")
+			return agents.Principal{}, errors.New("no session")
 		}
-		return agents.Principal{"tenant": "acme", "user": r.Header.Get("X-User")}, nil
+		return agents.Principal{ID: r.Header.Get("X-User"), Attributes: map[string]string{"tenant": "acme"}}, nil
 	}))
 	require.Equal(t, http.StatusOK, serve(resolved, "ada@acme.io"))
-	require.Equal(t, agents.Principal{"tenant": "acme", "user": "ada@acme.io"}, (<-runtime.received).Principal)
+	require.Equal(t, agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}, (<-runtime.received).Principal)
 
 	require.Equal(t, http.StatusForbidden, serve(resolved, ""))
 	require.Empty(t, runtime.received, "a refused request starts nothing")

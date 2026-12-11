@@ -38,7 +38,7 @@ func TestMetaTemplatesCachedAndDirectCalls(t *testing.T) {
 	cache := newMemCache()
 	client, err := newServer(t.Context(), t.Name(), httpServer.URL,
 		withTransport(TransportStreamableHTTP), withSchemaCache(cache), withCacheTTL(time.Minute),
-		withMeta(map[string]any{"static": "kept", "thread_id": "{{Thread.ID}}", "tenant": "{{Principal.tenant}}", "run_id": "{{run_id}}", "progressToken": "configured-token"}))
+		withMeta(map[string]any{"static": "kept", "thread_id": "{{Thread.ID}}", "tenant": "{{Principal.Attributes.tenant}}", "run_id": "{{run_id}}", "progressToken": "configured-token"}))
 	require.NoError(t, err)
 	conn, err := client.connFor(t.Context(), agents.Scope{Namespace: "default"})
 	require.NoError(t, err)
@@ -54,7 +54,7 @@ func TestMetaTemplatesCachedAndDirectCalls(t *testing.T) {
 		require.NoError(t, err)
 		call := echoCall("echo")
 		call.ThreadID = fmt.Sprintf("thread-%d", i)
-		call.Principal = agents.Principal{"tenant": fmt.Sprintf("tenant-%d", i)}
+		call.Principal = agents.Principal{Attributes: map[string]string{"tenant": fmt.Sprintf("tenant-%d", i)}}
 		call.RunContext = rc
 		call.Progress = discardMetaProgress{}
 		require.NotContains(t, string(descriptorJSON), call.ThreadID)
@@ -71,7 +71,7 @@ func TestMetaTemplatesCachedAndDirectCalls(t *testing.T) {
 		encoded, err := json.Marshal(result.Output)
 		require.NoError(t, err)
 		require.Contains(t, string(encoded), call.ThreadID)
-		require.Contains(t, string(encoded), call.Principal["tenant"])
+		require.Contains(t, string(encoded), call.Principal.Attributes["tenant"])
 		require.NotContains(t, string(encoded), "spoofed")
 		require.Contains(t, string(encoded), rc["run_id"])
 		require.Contains(t, string(encoded), "kept")

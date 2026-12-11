@@ -101,11 +101,11 @@ func TestStdioTransport_EnvIsResolvedFromScope(t *testing.T) {
 
 	client, err := newServer(ctx, "stdio", "",
 		withCommand(os.Args[0], "-test.run=TestStdioServerHelper"),
-		withEnv(map[string]string{"MCP_STDIO_HELPER": "1", "WHOAMI": "{{Principal.tenant}}"}),
+		withEnv(map[string]string{"MCP_STDIO_HELPER": "1", "WHOAMI": "{{Principal.Attributes.tenant}}"}),
 	)
 	require.NoError(t, err)
 
-	scope := agents.Scope{Namespace: "default", Principal: agents.Principal{"tenant": "tenant-42"}}
+	scope := agents.Scope{Namespace: "default", Principal: agents.Principal{Attributes: map[string]string{"tenant": "tenant-42"}}}
 	t.Cleanup(func() {
 		conn, err := client.connFor(context.Background(), scope)
 		require.NoError(t, err)

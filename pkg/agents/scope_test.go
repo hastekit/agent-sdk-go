@@ -11,7 +11,7 @@ import (
 // A run's input and each of its tool calls name the same scope.
 func TestInputAndToolCallShareAScope(t *testing.T) {
 	want := agents.Scope{
-		Principal: agents.Principal{"tenant": "acme", "user": "ada@acme.io"},
+		Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}},
 		Namespace: "acme-ada", ThreadID: "thread", SessionID: "session",
 	}
 	in := &agents.AgentInput{Principal: want.Principal, Namespace: "acme-ada", ThreadID: "thread", SessionID: "session", RunContext: map[string]any{"x": 1}}
@@ -22,18 +22,18 @@ func TestInputAndToolCallShareAScope(t *testing.T) {
 
 func TestScopeTemplateData(t *testing.T) {
 	scope := agents.Scope{
-		Principal: agents.Principal{"tenant": "acme", "user": "ada@acme.io", "region": "eu"},
+		Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme", "region": "eu"}},
 		Namespace: "acme-ada", ThreadID: "thread", SessionID: "session",
 	}
 	for template, want := range map[string]string{
-		"{{Principal.tenant}}": "acme",
-		"{{Principal.user}}":   "ada@acme.io",
-		"{{Principal.region}}": "eu",
-		"{{Thread.ID}}":        "thread",
-		"{{Thread.SessionID}}": "session",
-		"{{Namespace}}":        "acme-ada",
+		"{{Principal.Attributes.tenant}}": "acme",
+		"{{Principal.ID}}":                "ada@acme.io",
+		"{{Principal.Attributes.region}}": "eu",
+		"{{Thread.ID}}":                   "thread",
+		"{{Thread.SessionID}}":            "session",
+		"{{Namespace}}":                   "acme-ada",
 		// A fact the principal does not have reads as empty.
-		"[{{Principal.team}}]": "[]",
+		"[{{Principal.Attributes.team}}]": "[]",
 	} {
 		got, err := utils.ResolveTemplate(template, scope.TemplateData())
 		require.NoError(t, err, template)
@@ -41,7 +41,7 @@ func TestScopeTemplateData(t *testing.T) {
 	}
 
 	// A scope with nothing set still resolves every key.
-	got, err := utils.ResolveTemplate("[{{Principal.tenant}}{{Principal.region}}{{Thread.ID}}{{Namespace}}]", agents.Scope{}.TemplateData())
+	got, err := utils.ResolveTemplate("[{{Principal.Attributes.tenant}}{{Principal.Attributes.region}}{{Thread.ID}}{{Namespace}}]", agents.Scope{}.TemplateData())
 	require.NoError(t, err)
 	require.Equal(t, "[]", got)
 
@@ -56,7 +56,7 @@ func TestScopeTemplateData(t *testing.T) {
 // scope's keys win.
 func TestToolCallTemplateData(t *testing.T) {
 	call := &agents.ToolCall{
-		Principal: agents.Principal{"tenant": "acme"}, ThreadID: "thread",
+		Principal: agents.Principal{Attributes: map[string]string{"tenant": "acme"}}, ThreadID: "thread",
 		Context: []agents.ContextItem{{Description: "channelId", Value: "ch-1"}},
 		RunContext: map[string]any{
 			"run_id":    "run-1",
@@ -67,7 +67,7 @@ func TestToolCallTemplateData(t *testing.T) {
 		},
 	}
 	data := call.TemplateData()
-	require.Equal(t, "run-1/ch-1/acme/thread/", utils.TryAndParseAsTemplate("{{run_id}}/{{Context.channelId}}/{{Principal.tenant}}/{{Thread.ID}}/{{Namespace}}", data))
+	require.Equal(t, "run-1/ch-1/acme/thread/", utils.TryAndParseAsTemplate("{{run_id}}/{{Context.channelId}}/{{Principal.Attributes.tenant}}/{{Thread.ID}}/{{Namespace}}", data))
 	require.Equal(t, "spoofed", call.RunContext["Namespace"], "the run context is left as it was")
 
 	// A call without a typed context reads whatever its run context carries.

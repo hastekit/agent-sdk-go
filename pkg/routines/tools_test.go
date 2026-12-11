@@ -10,6 +10,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 func TestSelectedRoutineTools(t *testing.T) {
@@ -166,7 +167,7 @@ func TestIndividualRoutineManagementTools(t *testing.T) {
 	ctx := context.Background()
 	svc := NewService(testStore(t), &fakeExecutor{})
 	factory := Tools(svc)
-	r, err := svc.Create(ctx, "tenant", nil, definition())
+	r, err := svc.Create(ctx, "tenant", principal.Principal{}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}

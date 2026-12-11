@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/internal/testutil"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/routines"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,9 +32,9 @@ func TestRoutinesTargetANamespacesOwnAgents(t *testing.T) {
 		Name: "daily summary", Agent: testutil.FixtureAgent, Instruction: "summarise yesterday",
 		Schedule: routines.Schedule{Cron: "0 9 * * *", Timezone: "UTC"},
 	}
-	routine, err := service.Create(ctx, testutil.FixtureNamespace, nil, definition)
+	routine, err := service.Create(ctx, testutil.FixtureNamespace, principal.Principal{}, definition)
 	require.NoError(t, err)
-	_, err = service.Create(ctx, "tenant-b", nil, definition)
+	_, err = service.Create(ctx, "tenant-b", principal.Principal{}, definition)
 	require.ErrorIs(t, err, routines.ErrInvalid, "another namespace cannot target the agent")
 
 	names, err := executor.AgentNames(ctx, testutil.FixtureNamespace)

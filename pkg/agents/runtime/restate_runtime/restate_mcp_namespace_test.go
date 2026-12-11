@@ -40,7 +40,7 @@ func TestRestateMCPJournalPreservesDiscoveryAndRouting(t *testing.T) {
 	// The listing body receives the run's scope.
 	client := &namespaceMCPClient{}
 	wrapper := NewRestateMCPClient(nil, client, nil)
-	scope := agents.Scope{Principal: agents.Principal{"tenant": "acme"}, Namespace: "authenticated-user", ThreadID: "thread"}
+	scope := agents.Scope{Principal: agents.Principal{Attributes: map[string]string{"tenant": "acme"}}, Namespace: "authenticated-user", ThreadID: "thread"}
 	selection := agents.MCPSelection{Disable: []string{"disabled"}}
 	listing, err := wrapper.listTools(t.Context(), scope, selection)
 	require.NoError(t, err)

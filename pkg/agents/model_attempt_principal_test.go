@@ -44,7 +44,7 @@ func (p bindableProvider) For(call llm.Call) llm.Provider {
 // The provider call is where the run's principal is handed to the provider, as
 // a value: nothing about who the call is for travels on the context.
 func TestInvokeModelCall_BindsTheProviderToThePrincipal(t *testing.T) {
-	who := Principal{"tenant": "acme", "user": "ada@acme.io"}
+	who := Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}
 	var bound []llm.Call
 	fakeLLM := bindableProvider{streamingProvider: &streamingProvider{}, bound: &bound}
 
@@ -63,7 +63,7 @@ func TestInvokeModelCall_BindsTheProviderToThePrincipal(t *testing.T) {
 func TestInvokeModelCall_APlainProviderIsCalledAsItIs(t *testing.T) {
 	plain := &streamingProvider{}
 
-	_, err := InvokeModelCall(t.Context(), plain, &ModelCall{Principal: Principal{"tenant": "acme"}}, &responses.Request{}, func(*responses.ResponseChunk) {})
+	_, err := InvokeModelCall(t.Context(), plain, &ModelCall{Principal: Principal{Attributes: map[string]string{"tenant": "acme"}}}, &responses.Request{}, func(*responses.ResponseChunk) {})
 	require.NoError(t, err)
 	require.Equal(t, 1, plain.calls)
 

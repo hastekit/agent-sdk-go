@@ -13,17 +13,17 @@ func TestConnectionIsTemplatedFromTheScope(t *testing.T) {
 	client := newTestClient(t, "https://example.test/mcp",
 		withTransport(TransportStreamableHTTP),
 		withHeaders(map[string]string{
-			"X-Account-Id": "{{Principal.tenant}}",
-			"X-User":       "{{Principal.user}}",
-			"X-Region":     "{{Principal.region}}",
+			"X-Account-Id": "{{Principal.Attributes.tenant}}",
+			"X-User":       "{{Principal.ID}}",
+			"X-Region":     "{{Principal.Attributes.region}}",
 			"X-Thread":     "{{Thread.ID}}",
 			"X-Session":    "{{Thread.SessionID}}",
 			"X-Static":     "literal",
 		}),
-		withEnv(map[string]string{"TENANT": "{{Principal.tenant}}", "NS": "{{Namespace}}"}),
+		withEnv(map[string]string{"TENANT": "{{Principal.Attributes.tenant}}", "NS": "{{Namespace}}"}),
 	)
 	scope := agents.Scope{
-		Principal: agents.Principal{"tenant": "amg1", "user": "ada@acme.io"},
+		Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "amg1"}},
 		Namespace: "amg1-ada", ThreadID: "thread", SessionID: "session",
 	}
 	conn, err := client.connFor(t.Context(), scope)
@@ -35,7 +35,7 @@ func TestConnectionIsTemplatedFromTheScope(t *testing.T) {
 	require.Equal(t, map[string]string{"TENANT": "amg1", "NS": "amg1-ada"}, conn.Env)
 
 	// The same server, for someone else, is a different connection.
-	other, err := client.connFor(t.Context(), agents.Scope{Principal: agents.Principal{"tenant": "amg2"}})
+	other, err := client.connFor(t.Context(), agents.Scope{Principal: agents.Principal{Attributes: map[string]string{"tenant": "amg2"}}})
 	require.NoError(t, err)
 	require.Equal(t, "amg2", other.Headers["X-Account-Id"])
 }
@@ -49,12 +49,12 @@ func TestConnectionRefusesATemplateOutsideTheScope(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := newTestClient(t, "https://example.test/mcp", withTransport(TransportStreamableHTTP), option)
-			_, err := client.connFor(t.Context(), agents.Scope{Principal: agents.Principal{"tenant": "amg1"}})
+			_, err := client.connFor(t.Context(), agents.Scope{Principal: agents.Principal{Attributes: map[string]string{"tenant": "amg1"}}})
 			require.ErrorContains(t, err, `server "creds" `+name)
 			require.ErrorContains(t, err, "not available")
 
 			// Listing reports it the same way.
-			_, err = client.ListTools(t.Context(), agents.Scope{Principal: agents.Principal{"tenant": "amg1"}})
+			_, err = client.ListTools(t.Context(), agents.Scope{Principal: agents.Principal{Attributes: map[string]string{"tenant": "amg1"}}})
 			require.ErrorContains(t, err, "not available")
 		})
 	}
@@ -64,13 +64,13 @@ func TestConnectionRefusesATemplateOutsideTheScope(t *testing.T) {
 // the turn did not send reads as empty.
 func TestMetaReadsTheTurnsContext(t *testing.T) {
 	call := &agents.ToolCall{
-		Principal: agents.Principal{"tenant": "amg1"},
+		Principal: agents.Principal{Attributes: map[string]string{"tenant": "amg1"}},
 		Context:   []agents.ContextItem{{Description: "channelId", Value: "ch-1"}},
 	}
 	meta := resolveMeta(mcp.Meta{
 		"x-channel-id":           "{{Context.channelId}}",
 		"x-websocket-session-id": "{{Context.sessionId}}",
-		"tenant":                 "{{Principal.tenant}}",
+		"tenant":                 "{{Principal.Attributes.tenant}}",
 	}, call.TemplateData())
 	require.Equal(t, mcp.Meta{"x-channel-id": "ch-1", "x-websocket-session-id": "", "tenant": "amg1"}, meta)
 

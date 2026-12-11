@@ -19,8 +19,8 @@ import (
 )
 
 var (
-	ada   = agents.Principal{"tenant": "acme", "user": "ada@acme.io"}
-	grace = agents.Principal{"tenant": "acme", "user": "grace@acme.io"}
+	ada   = agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}
+	grace = agents.Principal{ID: "grace@acme.io", Attributes: map[string]string{"tenant": "acme"}}
 )
 
 // A routine made by a tool acts for the run that made it; one the model tries
@@ -76,9 +76,9 @@ func TestRoutineRoutesRecordTheRequestersPrincipal(t *testing.T) {
 		NamespaceResolver: func(*http.Request) (string, error) { return "tenant", nil },
 		PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
 			if r.Header.Get("X-User") == "" {
-				return nil, errors.New("no session")
+				return agents.Principal{}, errors.New("no session")
 			}
-			return agents.Principal{"tenant": "acme", "user": r.Header.Get("X-User")}, nil
+			return agents.Principal{ID: r.Header.Get("X-User"), Attributes: map[string]string{"tenant": "acme"}}, nil
 		},
 	})
 	send := func(method, path, user string) *httptest.ResponseRecorder {
@@ -128,15 +128,15 @@ func TestAgentExecutorActsForTheRecordedPrincipal(t *testing.T) {
 	ex := &AgentExecutor{Registry: static(agent)}
 	require.NoError(t, ex.Execute(context.Background(), r, Run{ID: "occurrence", AgentRunID: "attempt"}))
 	require.Equal(t, ada, input.Principal)
-	input.Principal["user"] = "changed"
-	require.Equal(t, "ada@acme.io", r.Principal["user"], "the run gets its own copy")
+	input.Principal.ID = "changed"
+	require.Equal(t, "ada@acme.io", r.Principal.ID, "the run gets its own copy")
 
 	var seen agents.Principal
 	ex.PrincipalResolver = func(_ context.Context, r Routine) (agents.Principal, error) {
 		seen = r.Principal
-		return agents.Principal{"tenant": "acme", "user": r.Principal["user"], "role": "member"}, nil
+		return agents.Principal{ID: r.Principal.ID, Attributes: map[string]string{"tenant": "acme", "role": "member"}}, nil
 	}
 	require.NoError(t, ex.Execute(context.Background(), r, Run{ID: "occurrence-2", AgentRunID: "attempt-2"}))
 	require.Equal(t, ada, seen)
-	require.Equal(t, "member", input.Principal["role"])
+	require.Equal(t, "member", input.Principal.Attributes["role"])
 }

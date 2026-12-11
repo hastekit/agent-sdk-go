@@ -164,13 +164,13 @@ func TestAgentExecutorNamesThePrincipal(t *testing.T) {
 		return &agents.AgentOutput{Status: agentstate.RunStatusCompleted}, nil
 	})})
 	ex := &AgentExecutor{Registry: static(agent), PrincipalResolver: func(_ context.Context, r Routine) (agents.Principal, error) {
-		return agents.Principal{"tenant": r.Namespace, "user": "routine:" + r.ID}, nil
+		return agents.Principal{ID: "routine:" + r.ID, Attributes: map[string]string{"tenant": r.Namespace}}, nil
 	}}
 	r := Routine{Definition: definition(), ID: "routine", Namespace: "tenant"}
 	if err := ex.Execute(context.Background(), r, Run{ID: "occurrence", AgentRunID: "attempt"}); err != nil {
 		t.Fatal(err)
 	}
-	if input.Principal["tenant"] != "tenant" || input.Principal["user"] != "routine:routine" {
+	if input.Principal.Attributes["tenant"] != "tenant" || input.Principal.ID != "routine:routine" {
 		t.Fatalf("%+v", input.Principal)
 	}
 	ex.PrincipalResolver = func(context.Context, Routine) (agents.Principal, error) {

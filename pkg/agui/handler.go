@@ -129,14 +129,14 @@ type PrincipalResolver func(*http.Request) (agents.Principal, error)
 
 // WithPrincipalResolver resolves the principal once per API request. A run the
 // request starts carries it as AgentInput.Principal, to its model calls, tool
-// calls, sub-agents and background runs. A nil resolver leaves runs without one.
+// calls, sub-agents and background runs, and its turn is recorded as sent by
+// the principal's ID. A nil resolver leaves runs without one.
 func WithPrincipalResolver(resolve PrincipalResolver) Option {
 	return func(o *options) { o.principalResolver = resolve }
 }
 
-// WithSenderID labels the turns AG-UI clients send in a thread's history
-// (default "user"), beside the agents and routines that also speak there. Who
-// the human is, is the run's principal: see WithPrincipalResolver.
+// WithSenderID labels the turns of a request whose principal has no ID
+// (default "user"). A turn is otherwise recorded as sent by Principal.ID.
 func WithSenderID(id string) Option {
 	return func(o *options) { o.senderID = id }
 }
@@ -819,7 +819,12 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		}
 		sdkMessages = kept
 	}
-	turn := messages.New(o.senderID, sdkMessages)
+	// The turn is recorded as sent by whoever the run acts for.
+	sender := o.senderID
+	if who := requestPrincipal(r); who.ID != "" {
+		sender = who.ID
+	}
+	turn := messages.New(sender, sdkMessages)
 
 	// A turn arriving while the thread is already running folds into that
 	// run rather than starting a second one on the same channel. 204: the

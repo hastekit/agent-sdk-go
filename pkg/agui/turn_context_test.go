@@ -47,7 +47,7 @@ func TestContextIsResolvedPerRequest(t *testing.T) {
 	})})
 	h := AgentHandler(a,
 		WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
-			return agents.Principal{"user": r.Header.Get("X-User")}, nil
+			return agents.Principal{ID: r.Header.Get("X-User")}, nil
 		}),
 		WithContextResolver(func(r *http.Request, threadID string, items []agents.ContextItem) ([]agents.ContextItem, error) {
 			if threadID == "broken" {
@@ -67,10 +67,26 @@ func TestContextIsResolvedPerRequest(t *testing.T) {
 	for _, user := range []string{"ada@acme.io", "grace@acme.io"} {
 		require.Equal(t, 200, serve(user, "thread-"+user))
 		in := <-received
-		require.Equal(t, agents.Principal{"user": user}, in.Principal, "who sent the turn is the run's principal")
-		require.Equal(t, "user", in.Message.SenderID, "the sender is the turn's label in the thread, not an identity")
+		require.Equal(t, agents.Principal{ID: user}, in.Principal, "who sent the turn is the run's principal")
+		require.Equal(t, user, in.Message.SenderID, "the turn is recorded as sent by the principal's ID")
 		require.Equal(t, []agents.ContextItem{{Description: "page", Value: "/schedule"}, {Description: "userEmail", Value: user}}, in.Context)
 	}
 	require.Equal(t, http.StatusInternalServerError, serve("ada@acme.io", "broken"))
 	require.Empty(t, received, "a refused request starts nothing")
+}
+
+// A principal with no ID leaves the turn under WithSenderID's label.
+func TestTurnWithoutAnIDKeepsTheSenderLabel(t *testing.T) {
+	received := make(chan *agents.AgentInput, 1)
+	a := agents.NewAgent(&agents.AgentOptions{Name: "Helper", Runtime: namespaceRuntime(func(_ context.Context, in *agents.AgentInput) (*agents.AgentOutput, error) {
+		received <- in
+		return &agents.AgentOutput{}, nil
+	})})
+	h := AgentHandler(a, WithSenderID("guest"), WithPrincipalResolver(func(*http.Request) (agents.Principal, error) {
+		return agents.Principal{Attributes: map[string]string{"tenant": "acme"}}, nil
+	}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/custom", strings.NewReader(helloRun)))
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Equal(t, "guest", (<-received).Message.SenderID)
 }

@@ -216,7 +216,7 @@ func TestCallToolDirectResolvesCredentialsForTheCallsScope(t *testing.T) {
 			return nil, ErrCredentialNotFound
 		})))
 	call := echoCall("echo")
-	call.Principal = agents.Principal{"tenant": "acme", "user": "ada"}
+	call.Principal = agents.Principal{ID: "ada", Attributes: map[string]string{"tenant": "acme"}}
 	call.Namespace, call.ThreadID, call.SessionID = "authenticated-user", "thread", "session"
 	call.RunContext = map[string]any{"namespace": "spoofed", "Principal": map[string]any{"tenant": "spoofed"}}
 	_, err := client.CallToolDirect(t.Context(), &agents.BaseTool{Name: "echo"}, call)
@@ -233,7 +233,7 @@ func TestListingAndInvalidationPassScopeToProvider(t *testing.T) {
 					received = scope
 					return nil, ErrCredentialNotFound
 				})))
-			scope := agents.Scope{Principal: agents.Principal{"user": "ada"}, Namespace: "authenticated-user"}
+			scope := agents.Scope{Principal: agents.Principal{ID: "ada"}, Namespace: "authenticated-user"}
 
 			// Stop at credential resolution so this test never contacts an MCP server.
 			var err error

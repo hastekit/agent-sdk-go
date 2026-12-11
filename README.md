@@ -847,7 +847,7 @@ client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
     Name: "sample", Endpoint: "http://localhost:9001/sse", Transport: mcpclient.TransportSSE,
     ToolPrefix: "sample__",
     ToolFilter: mcpclient.ToolFilter{Include: []string{"list_users", "get_user"}},
-    Headers: map[string]string{"X-Tenant": "{{Principal.tenant}}", "X-User": "{{Principal.user}}"},
+    Headers: map[string]string{"X-Tenant": "{{Principal.Attributes.tenant}}", "X-User": "{{Principal.ID}}"},
     Meta: map[string]any{"thread_id": "{{Thread.ID}}", "run_id": "{{run_id}}"},
 }))
 
@@ -881,15 +881,16 @@ empty string; a template naming anything else fails the connection:
 
 | Template | Value |
 | --- | --- |
-| `{{Principal.<key>}}` | a fact on the run's principal, under the key you gave it |
+| `{{Principal.ID}}` | who the run acts for |
+| `{{Principal.Attributes.<key>}}` | one of your facts about them |
 | `{{Thread.ID}}`, `{{Thread.SessionID}}` | the conversation |
 | `{{Namespace}}` | the run's storage partition |
 
 Put what a connector needs to know about the caller on the principal, in your
-`PrincipalResolver`. Its keys are yours to name; one a template reads must be
-a plain identifier (`tenant`, `account_id`). A key the principal does not carry
-reads as empty, so a misspelled one is not caught: check it where you build
-the principal.
+`PrincipalResolver`. Attribute keys are yours to name; one a template reads
+must be a plain identifier (`tenant`, `account_id`). An attribute the principal
+does not carry reads as empty, so a misspelled one is not caught: check it
+where you build the principal.
 
 `client.Only(servers)` gives an agent only the named servers, each narrowed to
 the tools it names, such as
@@ -933,7 +934,7 @@ Developer-owned configs can start an MCP process on demand:
 client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
     Name: "filesystem", Transport: mcpclient.TransportStdio,
     Command: []string{"npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
-    Env: map[string]string{"TENANT": "{{Principal.tenant}}"},
+    Env: map[string]string{"TENANT": "{{Principal.Attributes.tenant}}"},
     ToolPrefix: "fs__",
 }))
 ```
@@ -1308,7 +1309,7 @@ type credits struct {
 
 func (c *credits) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallFunc {
     return func(ctx context.Context, call *agents.ModelCall, req *responses.Request) (*responses.Response, error) {
-        if balanceFor(call.Principal["tenant"]) <= 0 {
+        if balanceFor(call.Principal.Attributes["tenant"]) <= 0 {
             if call.Purpose != "" {
                 // Not the loop's own call (a summary, say): skip it, and the
                 // run goes on without it.
@@ -1322,7 +1323,7 @@ func (c *credits) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallFunc 
         if err != nil {
             return nil, err
         }
-        recordSpend(call.Principal["tenant"], resp.Usage) // this one call's usage
+        recordSpend(call.Principal.Attributes["tenant"], resp.Usage) // this one call's usage
         return resp, nil
     }
 }
@@ -1358,7 +1359,7 @@ func (p *policy) WrapToolCall(next agents.ToolCallFunc) agents.ToolCallFunc {
 Notes:
 
 - **Answering is a return, not an error.** Return a result without calling `next` and the real call never happens; the model reads what you returned. An error of your own ends the run, and under Temporal or Restate it is not retried — what you refused once you would refuse again (`agents.IsToolCallAborted`, `agents.IsModelCallAborted`). An error `next` hands back is the tool's or the provider's — pass it through as it came, wrapped or not, and it keeps the classification the runtime gives that kind of failure.
-- **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: a `map[string]string` of your own named facts about the caller, such as `{"tenant": "acme", "user": "ada@acme.io"}`. The SDK reads no key itself; it is saved and traced with the run (one `principal.<key>` span attribute per fact), so keep secrets out of it. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. Name it from your authentication, never from a request body: per request with `agui.WithPrincipalResolver` (which also covers AG-UI's connector and routine routes), `mcpclient.WithPrincipalResolver` for a standalone connector handler, and `sdk.WithHTTPPrincipalResolver` for `NewHTTPHandler`, which ignores a principal in the body. A routine acts for whoever last created or redefined it, recorded as `Routine.Principal` (saved with the routine, never shown by the routine routes or tools); `routines.AgentExecutor.PrincipalResolver` sees that record when the routine fires, and can check that they may still act, refresh their facts, or refuse.
+- **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: `agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}`. `ID` names who it is: AG-UI records their turns as sent by it, and traces carry it as `principal.id`. `Attributes` are your own facts about them, which the SDK reads none of; each is traced as `principal.<key>`. It is saved and traced with the run, so keep secrets out of it. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. Name it from your authentication, never from a request body: per request with `agui.WithPrincipalResolver` (which also covers AG-UI's connector and routine routes), `mcpclient.WithPrincipalResolver` for a standalone connector handler, and `sdk.WithHTTPPrincipalResolver` for `NewHTTPHandler`, which ignores a principal in the body; `agents.WithA2APrincipalResolver` for a standalone A2A adapter; `workflow.HTTPConfig.PrincipalResolver` for workflow routes. A workflow called as a tool acts for its caller: its agent and MCP steps carry the caller's principal. A routine acts for whoever last created or redefined it, recorded as `Routine.Principal` (saved with the routine, never shown by the routine routes or tools); `routines.AgentExecutor.PrincipalResolver` sees that record when the routine fires, and can check that they may still act, refresh their facts, or refuse.
 - **Run context comes along too.** `call.RunContext` is the per-run map you set on `AgentInput`: data for prompts and per-call MCP metadata. `call.Context` is the turn's context. Neither is identity and no connection depends on them; use `Principal` for that.
 - **Every model call a run makes goes through `WrapModelCall`.** The loop's calls have an empty `call.Purpose`. A summary of older history is the run's call as well, marked `agents.ModelCallPurposeSummary`: the summarizer owns no provider, and makes its call through the run. Calls with a purpose never stream to the client. To make a one-off call outside any run through the same middleware, use `agent.CallModel(ctx, &agents.ModelCall{Principal: who, Purpose: "..."}, request)`.
 - **The tool arrives as plain data.** `tool` is the same `*agents.BaseTool` its `GetToolDescriptor` returns — name, schema, annotations, meta — because the real tool may be a proxy for one running in another process. It is always non-nil.
@@ -1491,7 +1492,8 @@ Migration: MCP servers, credential providers and stores take an `agents.Scope`
 where they took a namespace and a run context.
 
 - Header and env templates read the scope only. Move `{{Header.X_Tenant}}` and
-  the like to `{{Principal.<key>}}` or `{{Thread.ID}}`, and set those keys on
+  the like to `{{Principal.ID}}`, `{{Principal.Attributes.<key>}}` or
+  `{{Thread.ID}}`, and set those on
   `AgentInput.Principal`. A value that is only known per turn belongs in
   `ServerConfig.Meta`, which still reads the run context.
 - `agents.MCPClient.ListTools(ctx, scope, selection...)`,

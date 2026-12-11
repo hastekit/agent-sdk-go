@@ -28,11 +28,16 @@ func (c *ToolCall) Scope() Scope {
 	return Scope{Principal: c.Principal, Namespace: c.Namespace, ThreadID: c.ThreadID, SessionID: c.SessionID}
 }
 
-// scopeThread is what a template sees of a scope's conversation.
+// scopePrincipal and scopeThread are what a template sees of a scope.
+type scopePrincipal struct {
+	ID         string
+	Attributes map[string]string
+}
+
 type scopeThread struct{ ID, SessionID string }
 
 // TemplateData is what a {{...}} template in a server's headers or env reads:
-// {{Principal.<key>}} for each of the principal's facts, {{Thread.ID}},
+// {{Principal.ID}}, {{Principal.Attributes.<key>}}, {{Thread.ID}},
 // {{Thread.SessionID}} and {{Namespace}}. An absent value resolves to the
 // empty string.
 func (s Scope) TemplateData() map[string]any {
@@ -49,7 +54,11 @@ func (c *ToolCall) TemplateData() map[string]any {
 func (s Scope) overlay(base map[string]any) map[string]any {
 	data := make(map[string]any, len(base)+3)
 	maps.Copy(data, base)
-	data["Principal"] = map[string]string(s.Principal)
+	attributes := s.Principal.Attributes
+	if attributes == nil {
+		attributes = map[string]string{}
+	}
+	data["Principal"] = scopePrincipal{ID: s.Principal.ID, Attributes: attributes}
 	data["Thread"] = scopeThread{ID: s.ThreadID, SessionID: s.SessionID}
 	data["Namespace"] = s.Namespace
 	return data

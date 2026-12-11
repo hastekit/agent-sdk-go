@@ -300,3 +300,34 @@ func TestA2AJSONContentAndOutput(t *testing.T) {
 	require.Equal(t, a2a.TaskStateCompleted, task.Status.State)
 	require.Equal(t, map[string]any{"answer": "world"}, task.Artifacts[0].Parts[0].Data())
 }
+
+// An A2A message's run acts for the principal the request resolved, as a chat
+// run does; an unresolvable one is refused before any run starts.
+func TestA2ARunsActForTheRequestsPrincipal(t *testing.T) {
+	inputs := make(chan *agents.AgentInput, 2)
+	runtime := a2aRuntime(func(ctx context.Context, a *agents.Agent, in *agents.AgentInput) (*agents.AgentOutput, error) {
+		inputs <- in
+		return a2aOutput("ok"), nil
+	})
+	helper := agents.NewAgent(&agents.AgentOptions{Name: "Helper", Runtime: runtime})
+	server := httptest.NewServer(Handler(registry{"Helper": helper},
+		agui.WithNamespaceResolver(tenantNamespace),
+		agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+			if r.Header.Get("X-Tenant") == "mallory" {
+				return agents.Principal{}, errors.New("no session")
+			}
+			return agents.Principal{ID: r.Header.Get("X-Tenant") + "@acme.io", Attributes: map[string]string{"tenant": r.Header.Get("X-Tenant")}}, nil
+		})))
+	defer server.Close()
+	endpoint := server.URL + APIPrefix + "/a2a/Helper"
+
+	_, err := a2aClient(t, endpoint, "alice").SendMessage(t.Context(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hi"))})
+	require.NoError(t, err)
+	in := <-inputs
+	require.Equal(t, agents.Principal{ID: "alice@acme.io", Attributes: map[string]string{"tenant": "alice"}}, in.Principal)
+	require.Equal(t, "alice", in.Namespace)
+
+	_, err = a2aClient(t, endpoint, "mallory").SendMessage(t.Context(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hi"))})
+	require.Error(t, err)
+	require.Empty(t, inputs, "a refused request starts nothing")
+}

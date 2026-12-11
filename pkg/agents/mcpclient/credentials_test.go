@@ -31,7 +31,7 @@ func (p *stubProvider) Resolve(_ context.Context, scope agents.Scope, connector 
 	if p.failWith != nil {
 		return nil, p.failWith
 	}
-	user := scope.Principal["user"]
+	user := scope.Principal.ID
 	lookup := connector.Name + "/" + user
 
 	p.mu.Lock()
@@ -91,7 +91,7 @@ func TestTokenSourceIsPresentedAsABearer(t *testing.T) {
 		withCredentials(&stubProvider{tokens: map[string]string{"creds/ada": "tok-ada"}}),
 	)
 
-	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.NoError(t, err)
 
 	_, err = connect(context.Background(), conn)
@@ -114,7 +114,7 @@ func TestTokenSourceOverridesAConfiguredAuthorizationHeader(t *testing.T) {
 		withCredentials(&stubProvider{tokens: map[string]string{"creds/ada": "tok-ada"}}),
 	)
 
-	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.NoError(t, err)
 	assert.Equal(t, "keep-me", conn.Headers["X-Trace"], "other headers are untouched")
 
@@ -130,7 +130,7 @@ func TestNilTokenSourceMeansNoAuth(t *testing.T) {
 		withCredentials(&stubProvider{tokens: map[string]string{"creds/ada": "tok-ada"}}),
 	)
 
-	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "grace"}})
+	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "grace"}})
 	require.NoError(t, err)
 	assert.Nil(t, conn.TokenSource)
 	assert.True(t, conn.poolable(), "a connection with no credentials is shared as it always was")
@@ -142,7 +142,7 @@ func TestAProviderThatFailsFailsTheCall(t *testing.T) {
 		withCredentials(&stubProvider{failWith: errors.New("token store unreachable")}),
 	)
 
-	_, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	_, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "token store unreachable")
 	assert.Contains(t, err.Error(), `"creds"`, "the message says which server could not be reached for")
@@ -186,9 +186,9 @@ func TestPoolKeySeparatesPrincipals(t *testing.T) {
 		withCredentials(provider),
 	)
 
-	ada, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	ada, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.NoError(t, err)
-	grace, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "grace"}})
+	grace, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "grace"}})
 	require.NoError(t, err)
 
 	assert.Equal(t, "ada", ada.Principal)
@@ -197,7 +197,7 @@ func TestPoolKeySeparatesPrincipals(t *testing.T) {
 
 	// The key identifies the principal, not the token, so a refresh does not
 	// strand the pooled connection.
-	again, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	again, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.NoError(t, err)
 	assert.Equal(t, ada.key(), again.key())
 }
@@ -210,7 +210,7 @@ func TestUnidentifiedCredentialsAreNotPooled(t *testing.T) {
 		withCredentials(&stubProvider{tokens: map[string]string{"creds/ada": "tok-ada"}}),
 	)
 
-	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.NoError(t, err)
 
 	require.NotNil(t, conn.TokenSource)
@@ -229,7 +229,7 @@ func TestProviderIsAskedPerCallWithTheRunContext(t *testing.T) {
 	)
 
 	for _, user := range []string{"ada", "grace", "ada"} {
-		_, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": user}})
+		_, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: user}})
 		require.NoError(t, err)
 	}
 
@@ -246,7 +246,7 @@ func TestListedToolsCarryNoCredentialAcrossTheBoundary(t *testing.T) {
 		withCredentials(provider),
 	)
 
-	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}})
+	conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
 	require.NoError(t, err)
 	require.NotNil(t, conn.TokenSource, "the connection itself does hold one")
 
@@ -268,7 +268,7 @@ func TestOneProviderServesEveryConnector(t *testing.T) {
 		"jira/ada":     "tok-jira",
 	}})
 
-	run := agents.Scope{Namespace: "default", Principal: agents.Principal{"user": "ada"}}
+	run := agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}}
 
 	calendar, err := newServer(context.Background(), "calendar", "https://calendar.test/mcp",
 		withTransport(TransportStreamableHTTP), withCredentials(provider))

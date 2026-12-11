@@ -32,7 +32,7 @@ func TestMCPScopeCrossesTemporalActivityBoundary(t *testing.T) {
 	env := suite.NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(server.ListTools, activity.RegisterOptions{Name: "identity_ListMCPToolsActivity"})
 
-	want := agents.Scope{Principal: agents.Principal{"tenant": "acme", "user": "ada@acme.io"}, Namespace: "authenticated-user", ThreadID: "thread", SessionID: "session"}
+	want := agents.Scope{Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}, Namespace: "authenticated-user", ThreadID: "thread", SessionID: "session"}
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 		proxy := &temporalMCPClientProxy{ctx: ctx, prefix: "identity"}

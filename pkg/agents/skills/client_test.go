@@ -18,7 +18,7 @@ func (s *recordingStore) ListSkills(context.Context, agents.Scope) ([]agents.Ski
 }
 
 func (s *recordingStore) ReadSkill(_ context.Context, scope agents.Scope, name, file string) (string, error) {
-	s.reads = append(s.reads, scope.Namespace+"/"+scope.Principal["user"]+"/"+name+":"+file)
+	s.reads = append(s.reads, scope.Namespace+"/"+scope.Principal.ID+"/"+name+":"+file)
 	return name + " content", nil
 }
 
@@ -45,7 +45,7 @@ func TestReadSkillReadsOnlyEnabledSkills(t *testing.T) {
 // path stays in the skill's folder. The scope reaches the store.
 func TestReadSkillKeepsPathsInTheSkill(t *testing.T) {
 	store := &recordingStore{}
-	reader := NewClient(store).GetSkillTools(agents.Scope{Namespace: "tenant", Principal: agents.Principal{"user": "alice"}}, []agents.Skill{{Name: "help"}})[0]
+	reader := NewClient(store).GetSkillTools(agents.Scope{Namespace: "tenant", Principal: agents.Principal{ID: "alice"}}, []agents.Skill{{Name: "help"}})[0]
 	for _, args := range []string{`{"name":"help"}`, `{"name":"help","file":"refs/help.md"}`, `{"name":"help","file":"private.txt"}`} {
 		_, err := reader.Execute(t.Context(), readCall(args))
 		require.NoError(t, err, args)

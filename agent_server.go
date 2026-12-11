@@ -61,7 +61,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Who a run acts for comes from the request's authentication, never its body.
-	payload.Principal = nil
+	payload.Principal = agents.Principal{}
 	if h.principal != nil {
 		who, err := h.principal(r)
 		if err != nil {

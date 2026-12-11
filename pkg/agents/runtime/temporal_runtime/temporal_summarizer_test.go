@@ -65,7 +65,7 @@ func (r callRecorder) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallF
 // the principal on the provider's context. A workflow started before the call
 // was sent still gets its summary, for nobody in particular.
 func TestSummarizerActivityMakesTheRunsModelCall(t *testing.T) {
-	who := agents.Principal{"tenant": "acme", "user": "ada@acme.io"}
+	who := agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}
 	fakeLLM := &summaryProvider{}
 	var seen []agents.ModelCall
 	var resolved []string
@@ -110,7 +110,7 @@ func (r *runCallRecorder) WrapModelCall(next agents.ModelCallFunc) agents.ModelC
 // summarizer activity as the run's call, for the run's principal, ahead of the
 // loop's own.
 func TestWorkflowSummaryIsTheRunsModelCall(t *testing.T) {
-	who := agents.Principal{"tenant": "acme", "user": "ada@acme.io"}
+	who := agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}
 	recorder := &runCallRecorder{}
 	agentLLM := testutil.NewScriptedProvider(testutil.Step{Text: "notes so far"}, testutil.Step{Text: "the answer"})
 	options := &agents.AgentOptions{

@@ -18,7 +18,7 @@ const helloRun = `{"threadId":"thread","messages":[{"id":"m","role":"user","cont
 // The run a request starts acts for whoever the resolver names; without a
 // resolver, for nobody.
 func TestPrincipalResolverNamesWhoTheRunActsFor(t *testing.T) {
-	who := agents.Principal{"tenant": "acme", "user": "ada@acme.io"}
+	who := agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}
 	for _, tc := range []struct {
 		name    string
 		options []Option
@@ -26,7 +26,7 @@ func TestPrincipalResolverNamesWhoTheRunActsFor(t *testing.T) {
 	}{
 		{name: "none"},
 		{name: "resolved", want: who, options: []Option{WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
-			return agents.Principal{"tenant": r.Header.Get("X-Tenant"), "user": r.Header.Get("X-User")}, nil
+			return agents.Principal{ID: r.Header.Get("X-User"), Attributes: map[string]string{"tenant": r.Header.Get("X-Tenant")}}, nil
 		})}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,12 +76,12 @@ func TestConnectorRoutesSeeTheRequestsPrincipal(t *testing.T) {
 	h := NewHandler(registry{}, WithMCPClient(mcpclient.NewClient(store)),
 		WithNamespaceResolver(func(*http.Request) (string, error) { return "acme-ada", nil }),
 		WithPrincipalResolver(func(*http.Request) (agents.Principal, error) {
-			return agents.Principal{"tenant": "acme", "user": "ada@acme.io"}, nil
+			return agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}, nil
 		}))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/mcp/", nil))
 	require.Equal(t, 200, w.Code, w.Body.String())
-	require.Equal(t, agents.Scope{Principal: agents.Principal{"tenant": "acme", "user": "ada@acme.io"}, Namespace: "acme-ada"}, <-store.scopes)
+	require.Equal(t, agents.Scope{Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}, Namespace: "acme-ada"}, <-store.scopes)
 }
 
 // A feature the host did not configure answers 501 with why.

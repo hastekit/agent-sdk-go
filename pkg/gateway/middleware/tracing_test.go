@@ -219,7 +219,7 @@ func TestTracingMiddleware_StampsThePrincipal(t *testing.T) {
 	next := func(context.Context, llm.ProviderName, string, *llm.Request) (*llm.Response, error) {
 		return &llm.Response{OfChatCompletionOutput: &chat_completion.Response{Model: "gpt-4o"}}, nil
 	}
-	who := principal.Principal{"tenant": "acme", "user": "ada@acme.io", "plan": "pro"}
+	who := principal.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme", "plan": "pro"}}
 
 	_, err := NewTracing().HandleRequest(next)(context.Background(), "openai", "key", &llm.Request{
 		Principal:             who,
@@ -233,7 +233,7 @@ func TestTracingMiddleware_StampsThePrincipal(t *testing.T) {
 	if len(spans) != 1 {
 		t.Fatalf("expected 1 span, got %d", len(spans))
 	}
-	for k, want := range map[string]string{"principal.tenant": "acme", "principal.user": "ada@acme.io", "principal.plan": "pro"} {
+	for k, want := range map[string]string{"principal.tenant": "acme", "principal.id": "ada@acme.io", "principal.plan": "pro"} {
 		if got := spanAttr(spans[0], k); got != want {
 			t.Fatalf("span attr %q = %q, want %q", k, got, want)
 		}

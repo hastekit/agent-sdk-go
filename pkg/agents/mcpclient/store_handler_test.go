@@ -65,7 +65,7 @@ func TestClientReadsItsStoreForTheRunsScope(t *testing.T) {
 	// One read per listing, for the whole scope.
 	store := &scopeConfigStore{}
 	client := NewClient(store)
-	scope := agents.Scope{Principal: agents.Principal{"tenant": "acme", "user": "alice"}, Namespace: "alice", ThreadID: "thread"}
+	scope := agents.Scope{Principal: agents.Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}}, Namespace: "alice", ThreadID: "thread"}
 	_, _, err := client.ListTools(t.Context(), scope)
 	require.NoError(t, err)
 	require.Equal(t, []agents.Scope{scope}, store.scopes)
@@ -149,12 +149,12 @@ func TestOAuthHandlerReadsStoreBeforeDiscovery(t *testing.T) {
 func TestHandlerReadsItsStoreForTheRequestersScope(t *testing.T) {
 	provider := authorizationProvider(t)
 	store := &scopeConfigStore{}
-	who := agents.Principal{"tenant": "acme", "user": "alice"}
+	who := agents.Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}}
 	handler := NewHandler(NewClient(store), WithOAuth(provider),
 		WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }),
 		WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 			if r.Header.Get("X-User") == "" {
-				return nil, errors.New("no session")
+				return agents.Principal{}, errors.New("no session")
 			}
 			return who, nil
 		}))

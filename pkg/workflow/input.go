@@ -1,6 +1,9 @@
 package workflow
 
-import "github.com/google/uuid"
+import (
+	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+)
 
 // Input is the run-level object a workflow invocation receives
 // and accumulates into. RunContext is an opaque map the walker
@@ -20,6 +23,9 @@ type Input struct {
 	RunContext map[string]any        `json:"run_context,omitempty"`
 	Status     map[string]NodeStatus `json:"status,omitempty"`
 	Metadata   map[string]any        `json:"metadata,omitempty"`
+	// Principal is who the run acts for: the caller of the workflow. Its agent
+	// and tool nodes act for the same.
+	Principal agents.Principal `json:"principal,omitzero"`
 
 	// Pause is set by the walker when a node suspends the run. Nil
 	// means the run is not suspended. When set, the run stopped at

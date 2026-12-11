@@ -1,6 +1,7 @@
 package agui
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -120,7 +121,13 @@ func (h *a2aRoutes) invoke(w http.ResponseWriter, r *http.Request) {
 	cached := h.adapters[key]
 	adapter := cached.adapter
 	if adapter == nil || cached.agent != agent {
-		opts := []agents.A2AOption{agents.WithA2ANamespace(key.namespace), agents.WithA2AAuthorizer(h.options.a2aAuthorizer)}
+		opts := []agents.A2AOption{agents.WithA2ANamespace(key.namespace), agents.WithA2AAuthorizer(h.options.a2aAuthorizer),
+			// The A2A server hands its interceptors the request's context, where
+			// withPrincipal put the principal the request resolved.
+			agents.WithA2APrincipalResolver(func(ctx context.Context, _ *a2asrv.ServiceParams) (agents.Principal, error) {
+				who, _ := ctx.Value(principalContextKey{}).(agents.Principal)
+				return who, nil
+			})}
 		if h.options.a2aHandlerOptions != nil {
 			opts = append(opts, agents.WithA2AHandlerOptions(h.options.a2aHandlerOptions(agent.Name, key.namespace)...))
 		}

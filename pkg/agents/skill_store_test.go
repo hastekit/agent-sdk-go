@@ -71,15 +71,15 @@ func TestSkillSelectionCannotDisableGlobals(t *testing.T) {
 
 func TestSkillRunIsolation(t *testing.T) {
 	client := stubSkillStore{List: func(_ context.Context, scope Scope) ([]Skill, error) {
-		return []Skill{{Name: scope.Principal["user"]}}, nil
+		return []Skill{{Name: scope.Principal.ID}}, nil
 	}, Read: func(_ context.Context, scope Scope, name, file string) (string, error) {
-		return scope.Principal["user"], nil
+		return scope.Principal.ID, nil
 	}}
 	agent := NewAgent(&AgentOptions{Name: "skills", SkillClient: newTestSkillClient(client)})
 	var wg sync.WaitGroup
 	for _, user := range []string{"alice", "bob"} {
 		wg.Go(func() {
-			in := &AgentInput{Principal: Principal{"user": user}}
+			in := &AgentInput{Principal: Principal{ID: user}}
 			tools, skills, _, err := agent.prepareSkills(context.Background(), in, nil)
 			require.NoError(t, err)
 			require.Len(t, skills, 1)
@@ -123,7 +123,7 @@ func TestSkillListingValidationAndRefresh(t *testing.T) {
 func TestSkillStoreGetsTheRunsScope(t *testing.T) {
 	for _, ns := range []string{"tenant-a", ""} {
 		t.Run(ns, func(t *testing.T) {
-			want := Scope{Principal: Principal{"tenant": "acme", "user": "alice"}, Namespace: ns, ThreadID: "thread", SessionID: "session"}
+			want := Scope{Principal: Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}}, Namespace: ns, ThreadID: "thread", SessionID: "session"}
 			client := stubSkillStore{
 				List: func(_ context.Context, scope Scope) ([]Skill, error) {
 					require.Equal(t, want, scope)

@@ -73,7 +73,7 @@ type Routine struct {
 	Namespace string `json:"namespace"`
 	// Principal is who last defined what the routine does; its runs act for
 	// them unless AgentExecutor.PrincipalResolver says otherwise.
-	Principal principal.Principal `json:"principal,omitempty"`
+	Principal principal.Principal `json:"principal,omitzero"`
 	Version   uint64              `json:"version"`
 	Enabled   bool                `json:"enabled"`
 	CreatedAt time.Time           `json:"created_at"`
@@ -85,12 +85,12 @@ type Routine struct {
 func shown(v any) any {
 	switch v := v.(type) {
 	case Routine:
-		v.Principal = nil
+		v.Principal = principal.Principal{}
 		return v
 	case []Routine:
 		out := make([]Routine, len(v))
 		for i, r := range v {
-			r.Principal = nil
+			r.Principal = principal.Principal{}
 			out[i] = r
 		}
 		return out
