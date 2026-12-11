@@ -74,7 +74,7 @@ func (m *portableProvider) Delete(context.Context, sandbox.Reference) error { re
 func TestSandboxToolsUseGenericInterface(t *testing.T) {
 	m := &portableProvider{sb: newPortableSandbox(t)}
 	ctx := context.Background()
-	call := &agents.ToolCall{Namespace: "project", SessionID: "session", FunctionCallMessage: &responses.FunctionCallMessage{}}
+	call := &agents.ToolCall{Namespace: "project", ConversationID: "session", FunctionCallMessage: &responses.FunctionCallMessage{}}
 	call.Arguments = `{"code":"printf hello","workdir":"project"}`
 	call.State = map[string]string{"sandbox_cwd": "obsolete-directory"}
 	result, err := NewBashTool(m, "base", nil).Execute(ctx, call)
@@ -155,7 +155,7 @@ func (denySandbox) WrapToolCall(agents.ToolCallFunc) agents.ToolCallFunc {
 func TestDeniedSandboxToolDoesNotProvision(t *testing.T) {
 	backend := &portableProvider{sb: newPortableSandbox(t)}
 	tool := NewBashTool(backend, "base", nil)
-	call := &agents.ToolCall{Namespace: "ns", SessionID: "session", FunctionCallMessage: &responses.FunctionCallMessage{Name: "execute_bash_commands", Arguments: `{"code":"true"}`}}
+	call := &agents.ToolCall{Namespace: "ns", ConversationID: "session", FunctionCallMessage: &responses.FunctionCallMessage{Name: "execute_bash_commands", Arguments: `{"code":"true"}`}}
 	executor := &agents.DefaultToolExecutor{Middlewares: []agents.ToolCallMiddleware{denySandbox{}}}
 	results := executor.ExecuteAll(context.Background(), []agents.ExecutableToolCall{{Tool: tool, ToolCall: call, ToolName: call.Name}})
 	if results[0].Err != nil {
@@ -169,8 +169,8 @@ func TestDeniedSandboxToolDoesNotProvision(t *testing.T) {
 func TestSequentialSandboxToolsRetainReferenceAfterOperationFailure(t *testing.T) {
 	backend := &portableProvider{sb: &portableSandbox{execErr: context.DeadlineExceeded}}
 	calls := []agents.ExecutableToolCall{
-		{Tool: NewBashTool(backend, "base", nil), ToolCall: &agents.ToolCall{Namespace: "ns", SessionID: "session", FunctionCallMessage: &responses.FunctionCallMessage{Name: "execute_bash_commands", Arguments: `{"code":"true"}`}}},
-		{Tool: NewWriteFileTool(backend, "base", nil), ToolCall: &agents.ToolCall{Namespace: "ns", SessionID: "session", FunctionCallMessage: &responses.FunctionCallMessage{Name: "write_file", Arguments: `{"file_path":"test","content":"ok"}`}}},
+		{Tool: NewBashTool(backend, "base", nil), ToolCall: &agents.ToolCall{Namespace: "ns", ConversationID: "session", FunctionCallMessage: &responses.FunctionCallMessage{Name: "execute_bash_commands", Arguments: `{"code":"true"}`}}},
+		{Tool: NewWriteFileTool(backend, "base", nil), ToolCall: &agents.ToolCall{Namespace: "ns", ConversationID: "session", FunctionCallMessage: &responses.FunctionCallMessage{Name: "write_file", Arguments: `{"file_path":"test","content":"ok"}`}}},
 	}
 	results := (&agents.DefaultToolExecutor{}).ExecuteAll(context.Background(), calls)
 	for _, result := range results {

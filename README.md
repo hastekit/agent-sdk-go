@@ -884,7 +884,7 @@ empty string; a template naming anything else fails the connection:
 | --- | --- |
 | `{{Principal.ID}}` | who the run acts for |
 | `{{Principal.Attributes.<key>}}` | one of your facts about them |
-| `{{Thread.ID}}`, `{{Thread.SessionID}}` | the conversation |
+| `{{Thread.ID}}`, `{{Thread.ConversationID}}` | the thread, and the conversation it belongs to |
 | `{{Namespace}}`, `{{Principal.Namespace}}` | the run's storage partition |
 
 Put what a connector needs to know about the caller on the principal, in your
@@ -1478,6 +1478,11 @@ Migration: nothing about who a model call is for travels on a
   `HTTPConfig.PrincipalResolver` names. Without a `PrincipalResolver`,
   `AgentExecutor` runs a routine for its recorded principal; routines saved
   before this have none.
+- `AgentInput.SessionID` is `ConversationID` (JSON `conversation_id`, was
+  `shared_session_id`), as are `ToolCall`'s, `ModelCall`'s,
+  `BackgroundTaskRef`'s and `Scope`'s; templates read `{{Thread.ConversationID}}`.
+  Durable runs in flight across the deploy lose it and settle a new one from
+  their thread.
 - `NewHTTPHandler` ignores `principal` and `namespace` in the request body;
   pass `WithHTTPPrincipalResolver`.
 - `WithNamespaceResolver` (AG-UI, `mcpclient`, `agentconfig`) and
@@ -1568,7 +1573,7 @@ media type, excerpt, and guidance to request fewer results, paginate, filter, or
 use another tool to read smaller sections from the source. It explicitly says the
 full response was not saved and contains no file ID, filename, or mount path.
 
-Uploads use `ToolCall.Namespace` and `ToolCall.SessionID`. IDs, state updates,
+Uploads use `ToolCall.Namespace` and `ToolCall.ConversationID`. IDs, state updates,
 interrupts, and background-task metadata are preserved and are not counted toward
 the output limit. Tool errors pass through unchanged. Upload or metadata failures
 from a configured store, and a limit too small to hold replacement metadata, abort the middleware

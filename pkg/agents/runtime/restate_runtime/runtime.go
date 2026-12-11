@@ -23,12 +23,12 @@ type WorkflowInput struct {
 	RunID          string
 	AgentName      string `json:"agent_name"`
 
-	Namespace     string
-	ThreadID      string
-	SessionID     string
-	PreviousRunID string
-	Message       history.Message
-	RunContext    map[string]any
+	Namespace      string
+	ThreadID       string
+	ConversationID string
+	PreviousRunID  string
+	Message        history.Message
+	RunContext     map[string]any
 	// Context and InheritedContext are the run\'s turn context; see agents.AgentInput.
 	Context          []agents.ContextItem
 	InheritedContext []agents.ContextItem
@@ -78,7 +78,7 @@ func (r *RestateRuntime) Run(ctx context.Context, agent *agents.Agent, in *agent
 		ParentThreadID:   in.ParentThreadID,
 		Hidden:           in.Hidden,
 		ThreadID:         in.ThreadID,
-		SessionID:        in.SessionID,
+		ConversationID:   in.ConversationID,
 		PreviousRunID:    in.PreviousRunID,
 		Message:          in.Message,
 		RunContext:       in.RunContext,

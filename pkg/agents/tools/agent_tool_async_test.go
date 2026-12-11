@@ -25,7 +25,7 @@ func awaitTask(t *testing.T, tool agents.BackgroundTool, resp *agents.ToolCallRe
 	t.Helper()
 	result, err := tool.AwaitTask(context.Background(), agents.BackgroundTaskRef{
 		TaskID: resp.TaskID, AgentName: caller.AgentName, Namespace: caller.Namespace,
-		ThreadID: caller.ThreadID, SessionID: caller.SessionID, GroupID: caller.GroupID, Payload: resp.TaskPayload,
+		ThreadID: caller.ThreadID, ConversationID: caller.ConversationID, GroupID: caller.GroupID, Payload: resp.TaskPayload,
 	}, nil)
 	require.NoError(t, err)
 	return *result.Output.Output.OfString

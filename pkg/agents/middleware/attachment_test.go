@@ -45,7 +45,7 @@ func externalized(middleware agents.ToolCallMiddleware, ctx context.Context, res
 		return result, nil
 	})(ctx, nil, &agents.ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{ID: "item", CallID: "call"},
-		ThreadID:            "forked-thread", SessionID: "thread", Namespace: "test",
+		ThreadID:            "forked-thread", ConversationID: "thread", Namespace: "test",
 	})
 }
 
@@ -57,7 +57,7 @@ func prepared(t *testing.T, middleware agents.ModelCallMiddleware, ctx context.C
 	_, err := middleware.WrapModelCall(func(_ context.Context, _ *agents.ModelCall, req *responses.Request) (*responses.Response, error) {
 		got = req
 		return &responses.Response{}, nil
-	})(ctx, &agents.ModelCall{ThreadID: "forked-thread", SessionID: "thread", Namespace: "test"}, request)
+	})(ctx, &agents.ModelCall{ThreadID: "forked-thread", ConversationID: "thread", Namespace: "test"}, request)
 	return got, err
 }
 
@@ -66,7 +66,7 @@ func prepared(t *testing.T, middleware agents.ModelCallMiddleware, ctx context.C
 func processedModelResponse(middleware agents.ModelCallMiddleware, ctx context.Context, response *responses.Response) (*responses.Response, error) {
 	return middleware.WrapModelCall(func(context.Context, *agents.ModelCall, *responses.Request) (*responses.Response, error) {
 		return response, nil
-	})(ctx, &agents.ModelCall{ThreadID: "forked-thread", SessionID: "thread", Namespace: "test"}, &responses.Request{})
+	})(ctx, &agents.ModelCall{ThreadID: "forked-thread", ConversationID: "thread", Namespace: "test"}, &responses.Request{})
 }
 
 type generatedStreamProvider struct {
@@ -86,7 +86,7 @@ func (p *generatedStreamProvider) NewStreamingResponses(context.Context, *respon
 }
 
 func executeGeneratedStream(ctx context.Context, middlewares []agents.ModelCallMiddleware, provider llm.Provider, published *[]*responses.ResponseChunk) (*responses.Response, error) {
-	return agents.ExecuteModelCallWithMiddleware(ctx, middlewares, &agents.ModelCall{ThreadID: "forked-thread", SessionID: "thread", Namespace: "test"}, &responses.Request{}, func(ctx context.Context, call *agents.ModelCall, request *responses.Request) (*responses.Response, error) {
+	return agents.ExecuteModelCallWithMiddleware(ctx, middlewares, &agents.ModelCall{ThreadID: "forked-thread", ConversationID: "thread", Namespace: "test"}, &responses.Request{}, func(ctx context.Context, call *agents.ModelCall, request *responses.Request) (*responses.Response, error) {
 		return agents.InvokeModelCall(ctx, provider, call, request, func(chunk *responses.ResponseChunk) {
 			*published = append(*published, chunk)
 		})
@@ -197,7 +197,7 @@ func TestAttachmentMiddlewareFailsClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			result := attachmentResult()
 			result.Output.OfList[1].OfInputImage.ImageURL = &tc.source
-			call := &agents.ToolCall{ThreadID: "forked-thread", SessionID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "id", CallID: "call", Name: "media"}, Namespace: "test"}
+			call := &agents.ToolCall{ThreadID: "forked-thread", ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "id", CallID: "call", Name: "media"}, Namespace: "test"}
 			out, err := agents.ExecuteToolWithMiddleware(t.Context(), []agents.ToolCallMiddleware{agentmiddleware.NewAttachmentMiddleware(tc.cfg)}, agents.ExecutableToolCall{ToolCall: call}, func(context.Context, *agents.ToolCall) (*agents.ToolCallResponse, error) { return result, nil })
 			require.Nil(t, out)
 			require.True(t, agents.IsToolCallAborted(err))
@@ -561,7 +561,7 @@ func TestAttachmentMiddlewareGeneratedImageFailuresStayInsideModelCall(t *testin
 			}}}
 			out, err := agents.ExecuteModelCallWithMiddleware(t.Context(), []agents.ModelCallMiddleware{
 				agentmiddleware.NewAttachmentMiddleware(tc.cfg),
-			}, &agents.ModelCall{ThreadID: "forked-thread", SessionID: "thread", Namespace: "test"}, &responses.Request{}, func(context.Context, *agents.ModelCall, *responses.Request) (*responses.Response, error) {
+			}, &agents.ModelCall{ThreadID: "forked-thread", ConversationID: "thread", Namespace: "test"}, &responses.Request{}, func(context.Context, *agents.ModelCall, *responses.Request) (*responses.Response, error) {
 				return response, nil
 			})
 			require.Nil(t, out)

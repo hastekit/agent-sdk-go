@@ -50,7 +50,7 @@ func (a *AgentBuilder) ListMCPTools(ctx context.Context, in *MCPListInput) (*age
 	if err != nil {
 		return nil, err
 	}
-	return client.ListTools(ctx, &agents.AgentInput{Namespace: in.Scope.Namespace, Principal: in.Scope.Principal, ThreadID: in.Scope.ThreadID, SessionID: in.Scope.SessionID, MCP: in.Selection})
+	return client.ListTools(ctx, &agents.AgentInput{Namespace: in.Scope.Namespace, Principal: in.Scope.Principal, ThreadID: in.Scope.ThreadID, ConversationID: in.Scope.ConversationID, MCP: in.Selection})
 }
 
 // ExecuteMCPTool calls one listed tool through the same filtered client, so a

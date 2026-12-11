@@ -86,7 +86,7 @@ func (e *AgentExecutor) Execute(ctx context.Context, r Routine, run Run) error {
 	trusted[history.RoutineAgentContextKey] = r.Agent
 	trusted["routine_occurrence_id"] = run.ID
 	result, err := agent.Run(ctx, &agents.AgentInput{
-		GroupID: r.ID, Namespace: r.Namespace, ThreadID: run.ID, SessionID: run.ID, RunID: run.AgentRunID,
+		GroupID: r.ID, Namespace: r.Namespace, ThreadID: run.ID, ConversationID: run.ID, RunID: run.AgentRunID,
 		Message:    history.Message{ID: run.ID, SenderID: "routine:" + r.ID, Messages: []responses.InputMessageUnion{responses.UserMessage(r.Instruction)}},
 		RunContext: trusted,
 		Principal:  who,

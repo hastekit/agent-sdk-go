@@ -757,7 +757,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 	// are validated against the session before the run, so only a turn that
 	// carries some looks it up here. Bookkeeping before the run exists stays
 	// out of the trace: see untraced.
-	sessionID := input.ThreadID
+	conversationID := input.ThreadID
 	if hasAttachments(input.Messages) {
 		resolved, err := attachmentSessionID(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID)
 		if err != nil {
@@ -765,9 +765,9 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 			writeJSONError(w, http.StatusInternalServerError, "unable to resolve conversation")
 			return
 		}
-		sessionID = resolved
+		conversationID = resolved
 	}
-	if err := validateMessageAttachments(r.Context(), requestNamespace(r), sessionID, input.Messages, o.attachmentStore); err != nil {
+	if err := validateMessageAttachments(r.Context(), requestNamespace(r), conversationID, input.Messages, o.attachmentStore); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid or inaccessible message attachments")
 		return
 	}
@@ -847,16 +847,16 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 	selection, _ := input.SkillSelection() // validated before claiming the run
 	mcpSelection, _ := input.MCPSelection()
 	in := &agents.AgentInput{
-		Skills:      selection,
-		MCP:         mcpSelection,
-		ClientTools: input.ClientTools(),
-		Namespace:   requestNamespace(r),
-		RunID:       runID,
-		ThreadID:    input.ThreadID,
-		SessionID:   sessionID,
-		StreamID:    streamID,
-		Message:     turn,
-		Principal:   requestPrincipal(r),
+		Skills:         selection,
+		MCP:            mcpSelection,
+		ClientTools:    input.ClientTools(),
+		Namespace:      requestNamespace(r),
+		RunID:          runID,
+		ThreadID:       input.ThreadID,
+		ConversationID: conversationID,
+		StreamID:       streamID,
+		Message:        turn,
+		Principal:      requestPrincipal(r),
 		// The AG-UI grounding context is the turn's context: the agent
 		// renders it on the user message and hands it to tool calls.
 		Context: input.Context,

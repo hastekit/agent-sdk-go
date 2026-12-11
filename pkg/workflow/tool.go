@@ -103,7 +103,7 @@ func (t *Tool) Execute(ctx context.Context, call *agents.ToolCall) (*agents.Tool
 		if err := t.parameters.Validate(args); err != nil {
 			return nil, fmt.Errorf("workflow arguments: %w", err)
 		}
-		in = Input{RunID: uuid.NewString(), RunContext: map[string]any{"input": args, "context": call.RunContext}, Metadata: map[string]any{"namespace": call.Namespace, "thread_id": call.ThreadID, "session_id": call.SessionID}}
+		in = Input{RunID: uuid.NewString(), RunContext: map[string]any{"input": args, "context": call.RunContext}, Metadata: map[string]any{"namespace": call.Namespace, "thread_id": call.ThreadID, "session_id": call.ConversationID}}
 	}
 	// The workflow acts for whoever called it, also when it resumes.
 	in.Principal = call.Principal.Clone()

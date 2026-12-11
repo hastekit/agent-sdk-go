@@ -422,9 +422,9 @@ type AgentInput struct {
 	// and to poll IsStopped. Execute generates one if empty.
 	StreamID string `json:"stream_id,omitempty"`
 
-	// SessionID is the conversation ID shared by parent agents, sub-agents and
-	// forked threads. When provided, it also seeds new conversation history.
-	SessionID string `json:"shared_session_id"`
+	// ConversationID is the conversation shared by parent agents, sub-agents
+	// and forked threads. When provided, it also seeds new conversation history.
+	ConversationID string `json:"conversation_id,omitempty"`
 
 	// owner is the agent the run entered at, set by ExecuteLocal.
 	//
@@ -484,7 +484,7 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 		defer e.streamBroker.StartHeartbeat(ctx, in.StreamID)()
 	}
 
-	run, err := history.NewRun(ctx, e.history, in.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunContext(in.RunContext), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.SessionID), history.WithAgentName(in.owner.Name))
+	run, err := history.NewRun(ctx, e.history, in.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunContext(in.RunContext), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.ConversationID), history.WithAgentName(in.owner.Name))
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: ""}, err
 	}
@@ -501,13 +501,13 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 
 	runId := run.GetRunID()
 
-	// The run's conversation is the session. A caller's SessionID only picks
+	// The thread's stored conversation wins. A caller's ConversationID only picks
 	// the conversation of a new thread (WithDefaultConversationID above); a
 	// thread with history keeps the one it is stored under, forks included,
 	// and everything the run hands its middleware and tools has to agree with
 	// what it saves.
 	if id := run.GetConversationID(); id != "" {
-		in.SessionID = id
+		in.ConversationID = id
 	}
 
 	// The run's trace id comes from the ambient span (an externally-provided
@@ -595,7 +595,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 
 	// The run's conversation is the session: see ExecuteLocal.
 	if id := run.GetConversationID(); id != "" {
-		in.SessionID = id
+		in.ConversationID = id
 	}
 
 	// Prepare handoffs
@@ -1078,7 +1078,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							FunctionCallMessage: &toolCall,
 							AgentName:           e.Name,
 							Namespace:           in.Namespace,
-							SessionID:           in.SessionID,
+							ConversationID:      in.ConversationID,
 							ThreadID:            in.ThreadID,
 							GroupID:             run.GetGroupID(), // the calling thread's group, which threads this call starts join
 							StreamID:            in.StreamID,
@@ -1281,17 +1281,17 @@ func budgetReminder(remaining int) *responses.InputMessageUnion {
 // loop. The caller fills in Model, and Purpose when it is not the loop's own.
 func (e *Agent) modelCall(in *AgentInput, runID string, run *history.ConversationRunManager) *ModelCall {
 	return &ModelCall{
-		AgentName:     e.Name,
-		Namespace:     in.Namespace,
-		ThreadID:      in.ThreadID,
-		SessionID:     in.SessionID,
-		StreamID:      in.StreamID,
-		RunID:         runID,
-		RunContext:    in.RunContext,
-		Principal:     in.Principal,
-		LoopIteration: run.RunState.LoopIteration,
-		ContextTokens: run.ContextTokens(),
-		Usage:         run.RunState.Usage,
+		AgentName:      e.Name,
+		Namespace:      in.Namespace,
+		ThreadID:       in.ThreadID,
+		ConversationID: in.ConversationID,
+		StreamID:       in.StreamID,
+		RunID:          runID,
+		RunContext:     in.RunContext,
+		Principal:      in.Principal,
+		LoopIteration:  run.RunState.LoopIteration,
+		ContextTokens:  run.ContextTokens(),
+		Usage:          run.RunState.Usage,
 		// A snapshot: a wrap reads the run's state and never writes it.
 		State: maps.Clone(run.State),
 	}

@@ -73,7 +73,7 @@ func TestAttachmentMiddlewareAgentHistoryKeepsReferences(t *testing.T) {
 	model := &scriptedLLM{script: []*responses.Response{toolCallResponse("call", "media", "{}"), textResponse("done")}}
 	tool := &mediaResultTool{BaseTool: &agents.BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{Name: "media"}}}}
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "media-agent", Tools: []agents.Tool{tool}, History: manager, Middlewares: []agents.Middleware{agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{Store: store})}}).WithLLM(model)
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", SessionID: "thread", Message: userMessage("make files")})
+	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", ConversationID: "thread", Message: userMessage("make files")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	rows, err := manager.LoadTranscript(t.Context(), "ns", "thread")
 	require.NoError(t, err)
@@ -180,7 +180,7 @@ func TestAttachmentMiddleware_AgentSendsBytesAndKeepsReferences(t *testing.T) {
 		{OfInputText: &responses.InputTextContent{Text: "describe this, then make files"}},
 		{OfInputImage: &responses.InputImageContent{FileID: utils.Ptr(attachments.FileID(image))}},
 	}}}})
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", SessionID: "thread", Message: turn})
+	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", ConversationID: "thread", Message: turn})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Equal(t, 2, model.callCount())
 

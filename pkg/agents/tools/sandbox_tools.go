@@ -24,7 +24,7 @@ func (t *sandboxHelper) getClient(ctx context.Context, params *agents.ToolCall) 
 	for k, v := range t.env {
 		env[k] = utils.TryAndParseAsTemplate(v, params.RunContext)
 	}
-	return sandbox.Acquire(ctx, t.provider, params.State, sandbox.CreateRequest{Profile: t.profile, Env: env, AgentName: params.AgentName, Session: sandbox.SessionKey{Namespace: params.Namespace, SessionID: params.SessionID}})
+	return sandbox.Acquire(ctx, t.provider, params.State, sandbox.CreateRequest{Profile: t.profile, Env: env, AgentName: params.AgentName, Session: sandbox.SessionKey{Namespace: params.Namespace, SessionID: params.ConversationID}})
 }
 
 type BashTool struct {

@@ -52,7 +52,7 @@ type temporalMCPClientProxy struct {
 
 func (c *temporalMCPClientProxy) ListTools(_ context.Context, scope agents.Scope, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
 	// Only the scope and selection cross the activity boundary; model messages and secrets are unnecessary.
-	input := &agents.AgentInput{Namespace: scope.Namespace, Principal: scope.Principal, ThreadID: scope.ThreadID, SessionID: scope.SessionID}
+	input := &agents.AgentInput{Namespace: scope.Namespace, Principal: scope.Principal, ThreadID: scope.ThreadID, ConversationID: scope.ConversationID}
 	if len(selection) > 1 {
 		return nil, nil, errors.New("MCP listing accepts at most one selection")
 	}

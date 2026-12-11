@@ -160,7 +160,7 @@ func (w *BackgroundTaskWorkflow) Execute(ctx workflow.Context, in *BackgroundTas
 	run := workflow.ExecuteChildWorkflow(runCtx, in.AgentName+"_AgentWorkflow", &agents.AgentInput{
 		Namespace:        in.Ref.Namespace,
 		ThreadID:         in.Ref.ThreadID,
-		SessionID:        in.Ref.SessionID,
+		ConversationID:   in.Ref.ConversationID,
 		StreamID:         in.Ref.ThreadStreamID,
 		RunContext:       in.Ref.RunContext,
 		InheritedContext: in.Ref.Context,

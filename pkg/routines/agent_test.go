@@ -43,7 +43,7 @@ func TestAgentExecutorDispatchesUserMessageAndTrustedContext(t *testing.T) {
 	if err := ex.Execute(context.Background(), r, run); err != nil {
 		t.Fatal(err)
 	}
-	if input.GroupID != "routine" || input.Namespace != "tenant" || input.RunID != "attempt" || input.ThreadID != "occurrence" || input.SessionID != "occurrence" {
+	if input.GroupID != "routine" || input.Namespace != "tenant" || input.RunID != "attempt" || input.ThreadID != "occurrence" || input.ConversationID != "occurrence" {
 		t.Fatalf("%+v", input)
 	}
 	message := input.Message.Messages[0].OfInputMessage

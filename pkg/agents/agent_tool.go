@@ -299,7 +299,7 @@ func (t *AgentTool) input(params *ToolCall, threadID, previousRunID string, mess
 		ThreadID:       threadID,
 		PreviousRunID:  previousRunID,
 		Message:        message,
-		SessionID:      params.SessionID,
+		ConversationID: params.ConversationID,
 		Principal:      params.Principal,
 		// The caller's model read the turn's context and wrote the task from it.
 		InheritedContext: params.Context,
@@ -370,7 +370,7 @@ func (t *AsyncAgentTool) AwaitTask(ctx context.Context, task BackgroundTaskRef, 
 		return BackgroundResult{}, fmt.Errorf("agent task %s: reading its payload: %w", task.TaskID, err)
 	}
 
-	input := t.input(&ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, SessionID: task.SessionID, Principal: task.Principal, Context: task.Context}, payload.ThreadID, "", history.Message{
+	input := t.input(&ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, ConversationID: task.ConversationID, Principal: task.Principal, Context: task.Context}, payload.ThreadID, "", history.Message{
 		ID:       payload.MessageID,
 		SenderID: payload.SenderID,
 		Messages: []responses.InputMessageUnion{userText(payload.Message)},

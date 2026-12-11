@@ -40,13 +40,13 @@ type ModelCallFunc func(ctx context.Context, call *ModelCall, request *responses
 // ModelCall describes the call a wrap is around: which agent, thread and run
 // it belongs to, the model, and what the run has used so far.
 type ModelCall struct {
-	AgentName  string         `json:"agent_name"`
-	Namespace  string         `json:"namespace"`
-	ThreadID   string         `json:"thread_id"`
-	SessionID  string         `json:"session_id,omitempty"`
-	StreamID   string         `json:"stream_id,omitempty"`
-	RunID      string         `json:"run_id,omitempty"`
-	RunContext map[string]any `json:"run_context,omitempty"`
+	AgentName      string         `json:"agent_name"`
+	Namespace      string         `json:"namespace"`
+	ThreadID       string         `json:"thread_id"`
+	ConversationID string         `json:"conversation_id,omitempty"`
+	StreamID       string         `json:"stream_id,omitempty"`
+	RunID          string         `json:"run_id,omitempty"`
+	RunContext     map[string]any `json:"run_context,omitempty"`
 
 	// Principal is who the run acts for.
 	Principal Principal `json:"principal,omitzero"`

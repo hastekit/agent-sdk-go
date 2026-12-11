@@ -12,20 +12,21 @@ type Scope struct {
 	Principal Principal `json:"principal,omitzero"`
 	// Namespace is the run's storage partition, as the host resolved it.
 	Namespace string `json:"namespace,omitempty"`
-	// ThreadID and SessionID name the conversation. They are empty outside a
-	// run, as when a UI lists the servers on offer.
-	ThreadID  string `json:"thread_id,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
+	// ThreadID names the thread, and ConversationID the conversation it
+	// belongs to. They are empty outside a run, as when a UI lists the servers
+	// on offer.
+	ThreadID       string `json:"thread_id,omitempty"`
+	ConversationID string `json:"conversation_id,omitempty"`
 }
 
 // Scope is the scope of the run in is for.
 func (in *AgentInput) Scope() Scope {
-	return Scope{Principal: in.Principal, Namespace: in.Namespace, ThreadID: in.ThreadID, SessionID: in.SessionID}
+	return Scope{Principal: in.Principal, Namespace: in.Namespace, ThreadID: in.ThreadID, ConversationID: in.ConversationID}
 }
 
 // Scope is the scope of the run the call belongs to.
 func (c *ToolCall) Scope() Scope {
-	return Scope{Principal: c.Principal, Namespace: c.Namespace, ThreadID: c.ThreadID, SessionID: c.SessionID}
+	return Scope{Principal: c.Principal, Namespace: c.Namespace, ThreadID: c.ThreadID, ConversationID: c.ConversationID}
 }
 
 // scopePrincipal and scopeThread are what a template sees of a scope.
@@ -34,11 +35,11 @@ type scopePrincipal struct {
 	Attributes    map[string]string
 }
 
-type scopeThread struct{ ID, SessionID string }
+type scopeThread struct{ ID, ConversationID string }
 
 // TemplateData is what a {{...}} template in a server's headers or env reads:
 // {{Principal.ID}}, {{Principal.Namespace}}, {{Principal.Attributes.<key>}}, {{Thread.ID}},
-// {{Thread.SessionID}} and {{Namespace}}. An absent value resolves to the
+// {{Thread.ConversationID}} and {{Namespace}}. An absent value resolves to the
 // empty string.
 func (s Scope) TemplateData() map[string]any {
 	return s.overlay(nil)
@@ -59,7 +60,7 @@ func (s Scope) overlay(base map[string]any) map[string]any {
 		attributes = map[string]string{}
 	}
 	data["Principal"] = scopePrincipal{ID: s.Principal.ID, Namespace: s.Principal.Namespace, Attributes: attributes}
-	data["Thread"] = scopeThread{ID: s.ThreadID, SessionID: s.SessionID}
+	data["Thread"] = scopeThread{ID: s.ThreadID, ConversationID: s.ConversationID}
 	data["Namespace"] = s.Namespace
 	return data
 }

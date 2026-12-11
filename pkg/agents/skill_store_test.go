@@ -123,7 +123,7 @@ func TestSkillListingValidationAndRefresh(t *testing.T) {
 func TestSkillStoreGetsTheRunsScope(t *testing.T) {
 	for _, ns := range []string{"tenant-a", ""} {
 		t.Run(ns, func(t *testing.T) {
-			want := Scope{Principal: Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}}, Namespace: ns, ThreadID: "thread", SessionID: "session"}
+			want := Scope{Principal: Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}}, Namespace: ns, ThreadID: "thread", ConversationID: "session"}
 			client := stubSkillStore{
 				List: func(_ context.Context, scope Scope) ([]Skill, error) {
 					require.Equal(t, want, scope)
@@ -135,7 +135,7 @@ func TestSkillStoreGetsTheRunsScope(t *testing.T) {
 				},
 			}
 			agent := NewAgent(&AgentOptions{Name: "helper", SkillClient: newTestSkillClient(client)})
-			in := &AgentInput{Principal: want.Principal, Namespace: ns, ThreadID: "thread", SessionID: "session", RunContext: map[string]any{"Namespace": "untrusted"}}
+			in := &AgentInput{Principal: want.Principal, Namespace: ns, ThreadID: "thread", ConversationID: "session", RunContext: map[string]any{"Namespace": "untrusted"}}
 			tools, _, _, err := agent.prepareSkills(context.Background(), in, nil)
 			require.NoError(t, err)
 			result, err := tools[0].Execute(context.Background(), skillCall(`{"name":"review"}`))

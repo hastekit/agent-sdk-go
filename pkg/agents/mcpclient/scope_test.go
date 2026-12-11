@@ -17,14 +17,14 @@ func TestConnectionIsTemplatedFromTheScope(t *testing.T) {
 			"X-User":       "{{Principal.ID}}",
 			"X-Region":     "{{Principal.Attributes.region}}",
 			"X-Thread":     "{{Thread.ID}}",
-			"X-Session":    "{{Thread.SessionID}}",
+			"X-Session":    "{{Thread.ConversationID}}",
 			"X-Static":     "literal",
 		}),
 		withEnv(map[string]string{"TENANT": "{{Principal.Attributes.tenant}}", "NS": "{{Namespace}}"}),
 	)
 	scope := agents.Scope{
 		Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "amg1"}},
-		Namespace: "amg1-ada", ThreadID: "thread", SessionID: "session",
+		Namespace: "amg1-ada", ThreadID: "thread", ConversationID: "session",
 	}
 	conn, err := client.connFor(t.Context(), scope)
 	require.NoError(t, err)

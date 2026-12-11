@@ -9,14 +9,14 @@ import (
 
 type ToolCall struct {
 	*responses.FunctionCallMessage
-	AgentName    string         `json:"agent_name"`
-	AgentVersion string         `json:"agent_version"`
-	Namespace    string         `json:"namespace"`
-	SessionID    string         `json:"session_id"`
-	ThreadID     string         `json:"thread_id"`
-	GroupID      string         `json:"group_id,omitempty"` // the calling thread's group (a routine's, say), which threads started from this call join
-	StreamID     string         `json:"stream_id,omitempty"`
-	RunContext   map[string]any `json:"run_context"`
+	AgentName      string         `json:"agent_name"`
+	AgentVersion   string         `json:"agent_version"`
+	Namespace      string         `json:"namespace"`
+	ConversationID string         `json:"conversation_id"`
+	ThreadID       string         `json:"thread_id"`
+	GroupID        string         `json:"group_id,omitempty"` // the calling thread's group (a routine's, say), which threads started from this call join
+	StreamID       string         `json:"stream_id,omitempty"`
+	RunContext     map[string]any `json:"run_context"`
 	// Context is the context of the turn the call belongs to.
 	Context []ContextItem `json:"context,omitempty"`
 	// Principal is who the run making the call acts for.

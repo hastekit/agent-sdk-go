@@ -112,7 +112,7 @@ func TestAsyncSubAgentIsWaitedOnByTheBackgroundService(t *testing.T) {
 	require.NoError(t, err)
 	call := &agents.ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{ID: "call-1", CallID: "call-1", Name: testutil.FixtureAgent, Arguments: `{"message":"look it up"}`},
-		AgentName:           "orchestrator", Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", SessionID: "session-1",
+		AgentName:           "orchestrator", Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", ConversationID: "session-1",
 	}
 	started, err := real.Execute(ctx, call)
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestAsyncSubAgentIsWaitedOnByTheBackgroundService(t *testing.T) {
 	require.NoError(t, err)
 	result, err := waiting.AwaitTask(ctx, agents.BackgroundTaskRef{
 		TaskID: started.TaskID, CallID: "call-1", ToolName: testutil.FixtureAgent, AgentName: "orchestrator",
-		Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", SessionID: "session-1", Payload: started.TaskPayload,
+		Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", ConversationID: "session-1", Payload: started.TaskPayload,
 	}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, result.Output)

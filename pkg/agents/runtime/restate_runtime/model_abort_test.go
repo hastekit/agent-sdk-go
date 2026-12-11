@@ -32,7 +32,7 @@ func TestRestateLLMStepDoesNotRetryAMiddlewaresOwnError(t *testing.T) {
 	worker := NewRestateLLM(nil, provider, nil, "stream",
 		agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{InlineAttachments: true, Store: store})).(*RestateLLM)
 
-	_, err = worker.invoke(t.Context(), &agents.ModelCall{ThreadID: "thread", SessionID: "thread", Namespace: "test"}, missingAttachmentRequest(), func(*responses.ResponseChunk) {})
+	_, err = worker.invoke(t.Context(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Namespace: "test"}, missingAttachmentRequest(), func(*responses.ResponseChunk) {})
 
 	require.Error(t, err)
 	require.True(t, restate.IsTerminalError(err), "a refusal must not be retried")

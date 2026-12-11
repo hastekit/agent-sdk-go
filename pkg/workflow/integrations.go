@@ -98,7 +98,7 @@ func NewMCPNode(id string, cfg MCPNodeConfig) (Node, error) {
 			if err != nil {
 				return nil, "", err
 			}
-			call = agents.ToolCall{FunctionCallMessage: &message, Namespace: namespace(in), Principal: in.Principal.Clone(), ThreadID: metadataString(in, "thread_id"), SessionID: metadataString(in, "session_id"), RunContext: cloned.(map[string]any), State: map[string]string{}}
+			call = agents.ToolCall{FunctionCallMessage: &message, Namespace: namespace(in), Principal: in.Principal.Clone(), ThreadID: metadataString(in, "thread_id"), ConversationID: metadataString(in, "session_id"), RunContext: cloned.(map[string]any), State: map[string]string{}}
 		}
 		if call.FunctionCallMessage == nil {
 			return nil, "", fmt.Errorf("missing MCP continuation call")
@@ -199,7 +199,7 @@ func NewAgentNode(id string, cfg AgentNodeConfig) (Node, error) {
 			if err != nil {
 				return nil, "", err
 			}
-			request = agents.AgentInput{Namespace: namespace(in), Principal: in.Principal.Clone(), ThreadID: nodeCall(in, id, "", "").CallID, SessionID: metadataString(in, "session_id"), RunContext: cloned.(map[string]any), Message: history.Message{Messages: []responses.InputMessageUnion{{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: &text}}}}}}
+			request = agents.AgentInput{Namespace: namespace(in), Principal: in.Principal.Clone(), ThreadID: nodeCall(in, id, "", "").CallID, ConversationID: metadataString(in, "session_id"), RunContext: cloned.(map[string]any), Message: history.Message{Messages: []responses.InputMessageUnion{{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: &text}}}}}}
 		}
 		result, err := agent.Run(ctx, &request)
 		if err != nil {

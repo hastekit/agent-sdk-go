@@ -119,7 +119,7 @@ func TestToolResponseCallIDFilenames(t *testing.T) {
 			Output: responses.FunctionCallOutputContentUnion{OfString: &content},
 		}}
 		call := &agents.ToolCall{
-			Namespace: "test", SessionID: "thread",
+			Namespace: "test", ConversationID: "thread",
 			FunctionCallMessage: &responses.FunctionCallMessage{ID: "item", CallID: callID},
 		}
 		result, err := limiter.WrapToolCall(func(context.Context, *agents.BaseTool, *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -265,7 +265,7 @@ func (failedResponseLookup) Lookup(context.Context, string, string, attachments.
 // Storage and configuration failures abort the middleware instead of returning unbounded content.
 func TestToolResponseOffloadFailures(t *testing.T) {
 	store := responseStore(t)
-	call := &agents.ToolCall{Namespace: "test", SessionID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call"}}
+	call := &agents.ToolCall{Namespace: "test", ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call"}}
 	tests := []struct {
 		name  string
 		store attachments.UploadStore
@@ -274,7 +274,7 @@ func TestToolResponseOffloadFailures(t *testing.T) {
 		want  error
 	}{
 		{"missing scope", store, &agents.ToolCall{}, 1024, attachments.ErrDenied},
-		{"missing call ID", store, &agents.ToolCall{Namespace: "test", SessionID: "thread"}, 1024, attachments.ErrInvalid},
+		{"missing call ID", store, &agents.ToolCall{Namespace: "test", ConversationID: "thread"}, 1024, attachments.ErrInvalid},
 		{"upload denied", rejectedUpload{}, call, 1024, attachments.ErrDenied},
 		{"lookup denied", failedResponseLookup{store}, call, 1024, attachments.ErrDenied},
 		{"metadata cannot fit", store, call, 1, attachments.ErrTooLarge},
@@ -319,7 +319,7 @@ func TestToolResponseWithAttachmentMiddleware(t *testing.T) {
 	store := responseStore(t)
 	original := attachmentResult()
 	original.Output.OfList[0].OfInputText.Text = strings.Repeat("Analysis of attached files. ", 1000)
-	call := &agents.ToolCall{Namespace: "test", SessionID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "result", CallID: "call"}}
+	call := &agents.ToolCall{Namespace: "test", ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "result", CallID: "call"}}
 	middlewares := []agents.ToolCallMiddleware{
 		agentmiddleware.NewToolResponseMiddleware(agentmiddleware.ToolResponseMiddlewareConfig{Store: store, MaxResponseBytes: 1024}),
 		agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{Store: store}),

@@ -28,7 +28,7 @@ func (t *backgroundToolMiddleware) AwaitTask(ctx context.Context, ref Background
 		Namespace:           ref.Namespace,
 		ThreadID:            ref.ThreadID,
 		GroupID:             ref.GroupID, // as the loop set it for the call that started the task
-		SessionID:           ref.SessionID,
+		ConversationID:      ref.ConversationID,
 		StreamID:            ref.TaskStreamID,
 		RunContext:          ref.RunContext,
 		Context:             ref.Context,

@@ -42,12 +42,12 @@ func TestMCPListingIsMadeForTheRunsScope(t *testing.T) {
 	model := &scriptedLLM{script: []*responses.Response{textResponse("done")}}
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "agent", MCPClient: testutil.NewMCPClient([]agents.MCPToolset{server}...)}).WithLLM(model)
 	out := runAgent(t, agent, &agents.AgentInput{
-		Principal: ada, Namespace: "authenticated-user", ThreadID: "thread", SessionID: "session",
+		Principal: ada, Namespace: "authenticated-user", ThreadID: "thread", ConversationID: "session",
 		RunContext: map[string]any{"namespace": "spoofed"}, Message: userMessage("hello"),
 	})
 
 	requireStatus(t, out, agentstate.RunStatusCompleted)
-	require.Equal(t, []agents.Scope{{Principal: ada, Namespace: "authenticated-user", ThreadID: "thread", SessionID: "session"}}, server.seen())
+	require.Equal(t, []agents.Scope{{Principal: ada, Namespace: "authenticated-user", ThreadID: "thread", ConversationID: "session"}}, server.seen())
 }
 
 // A sub-agent reaches its MCP servers as its caller's principal, in its own

@@ -41,9 +41,9 @@ type BackgroundTaskRef struct {
 	// After a handoff that is not the agent whose loop called the tool.
 	AgentName string `json:"agent_name"`
 
-	Namespace string `json:"namespace"`
-	ThreadID  string `json:"thread_id"`
-	SessionID string `json:"session_id"`
+	Namespace      string `json:"namespace"`
+	ThreadID       string `json:"thread_id"`
+	ConversationID string `json:"conversation_id"`
 	// GroupID is the calling thread's group, which threads the task starts
 	// join, as they would from the call itself.
 	GroupID string `json:"group_id,omitempty"`
@@ -388,11 +388,11 @@ func (s *backgroundSupervisor) deliver(ctx context.Context, agent *Agent, ref Ba
 	}
 
 	handle, err := agent.Execute(ctx, &AgentInput{
-		Namespace:  ref.Namespace,
-		ThreadID:   ref.ThreadID,
-		SessionID:  ref.SessionID,
-		StreamID:   ref.ThreadStreamID,
-		RunContext: ref.RunContext,
+		Namespace:      ref.Namespace,
+		ThreadID:       ref.ThreadID,
+		ConversationID: ref.ConversationID,
+		StreamID:       ref.ThreadStreamID,
+		RunContext:     ref.RunContext,
 		// The model read this context when the task was started.
 		InheritedContext: ref.Context,
 		Principal:        ref.Principal,
@@ -502,7 +502,7 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 		AgentName:      owner.Name,
 		Namespace:      in.Namespace,
 		ThreadID:       in.ThreadID,
-		SessionID:      in.SessionID,
+		ConversationID: in.ConversationID,
 		GroupID:        pe.ToolCall.GroupID,
 		TaskStreamID:   StreamIDForTask(in.Namespace, in.ThreadID, taskID),
 		ThreadStreamID: in.StreamID,

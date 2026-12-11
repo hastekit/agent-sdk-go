@@ -78,7 +78,7 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 		Hidden:           input.Hidden,
 		RunID:            input.RunID,
 		ThreadID:         input.ThreadID,
-		SessionID:        input.SessionID,
+		ConversationID:   input.ConversationID,
 		PreviousRunID:    input.PreviousRunID,
 		Message:          input.Message,
 		RunContext:       input.RunContext,

@@ -51,7 +51,7 @@ func (w *AgentWorkflow) Run(restateCtx restate.WorkflowContext, input *WorkflowI
 		Hidden:           input.Hidden,
 		RunID:            input.RunID,
 		ThreadID:         input.ThreadID,
-		SessionID:        input.SessionID,
+		ConversationID:   input.ConversationID,
 		PreviousRunID:    input.PreviousRunID,
 		Message:          input.Message,
 		RunContext:       input.RunContext,
