@@ -35,6 +35,8 @@ type backgroundTool struct {
 
 	mu     sync.Mutex
 	awaits []agents.BackgroundTaskRef
+	// awaitCtx is the context AwaitTask was called with.
+	awaitCtx context.Context
 }
 
 func newBackgroundTool(name, taskID string) *backgroundTool {
@@ -68,6 +70,7 @@ func (t *backgroundTool) Execute(_ context.Context, params *agents.ToolCall) (*a
 func (t *backgroundTool) AwaitTask(ctx context.Context, task agents.BackgroundTaskRef, progress agents.ProgressReporter) (agents.BackgroundResult, error) {
 	t.mu.Lock()
 	t.awaits = append(t.awaits, task)
+	t.awaitCtx = ctx
 	t.mu.Unlock()
 
 	<-t.release
@@ -525,6 +528,61 @@ func (o opaqueRuntime) RegisterAgent(opts *agents.AgentOptions) error { return o
 func (o opaqueRuntime) StreamBroker() agents.StreamBroker             { return o.r.StreamBroker() }
 func (o opaqueRuntime) Run(ctx context.Context, a *agents.Agent, in *agents.AgentInput) (*agents.AgentOutput, error) {
 	return o.r.Run(ctx, a, in)
+}
+
+type requestKey struct{}
+
+// ctxLLM records a context value on every model call.
+type ctxLLM struct {
+	*scriptedLLM
+	mu   sync.Mutex
+	seen []any
+}
+
+func (l *ctxLLM) NewStreamingResponses(ctx context.Context, call *agents.ModelCall, in *responses.Request, cb func(chunk *responses.ResponseChunk)) (*responses.Response, error) {
+	l.mu.Lock()
+	l.seen = append(l.seen, ctx.Value(requestKey{}))
+	l.mu.Unlock()
+	return l.scriptedLLM.NewStreamingResponses(ctx, call, in, cb)
+}
+
+// The wait and the run it wakes keep the starting run's context values (an
+// account id, say) but not its cancellation.
+func TestBackgroundTask_KeepsTheRunsContextValues(t *testing.T) {
+	llm := &ctxLLM{scriptedLLM: &scriptedLLM{script: []*responses.Response{
+		toolCallResponse("call_1", "index", "{}"),
+		textResponse("indexing started"),
+		textResponse("all done"),
+	}}}
+	tool := newBackgroundTool("index", "task-1")
+	agent := agents.NewAgent(&agents.AgentOptions{
+		Name:  "main",
+		Tools: []agents.Tool{tool},
+	}).WithLLM(llm)
+
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), requestKey{}, "amg-1"))
+	handle, err := agent.Execute(ctx, &agents.AgentInput{
+		Namespace: "test", ThreadID: "thread-bg-ctx", Message: userMessage("index the docs"),
+	})
+	require.NoError(t, err)
+	_, err = handle.Result()
+	require.NoError(t, err)
+	cancel() // the request is over; the task carries on
+
+	close(tool.release)
+	agent.WaitForBackgroundTasks()
+
+	tool.mu.Lock()
+	awaitCtx := tool.awaitCtx
+	tool.mu.Unlock()
+	require.NotNil(t, awaitCtx)
+	assert.Equal(t, "amg-1", awaitCtx.Value(requestKey{}), "the wait sees the run's values")
+	assert.NoError(t, awaitCtx.Err(), "the wait isn't cancelled with the run")
+
+	llm.mu.Lock()
+	defer llm.mu.Unlock()
+	require.Len(t, llm.seen, 3)
+	assert.Equal(t, "amg-1", llm.seen[2], "the run the result wakes sees the run's values")
 }
 
 type passthroughStep struct{}
