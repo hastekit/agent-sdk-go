@@ -426,7 +426,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 		case nil:
 			servers = []mcpclient.ListedServer{}
 		case mcpclient.ServerLister:
-			listed, err := client.ListServers(r.Context(), requestNamespace(r), map[string]any{"Header": collectHeaders(r.Header)})
+			listed, err := client.ListServers(r.Context(), requestScope(r))
 			if err != nil {
 				writeJSONError(w, http.StatusInternalServerError, "unable to list the agent's connectors")
 				return
@@ -963,7 +963,7 @@ type AgentSkill struct {
 // agentSkills splits the skills the agent has in the request's namespace into
 // those always on and those a run may turn off.
 func agentSkills(r *http.Request, agent *agents.Agent) (always, optional []AgentSkill, err error) {
-	catalog, err := agent.ListSkills(r.Context(), requestNamespace(r), map[string]any{"Header": collectHeaders(r.Header)}, agents.SkillSelection{})
+	catalog, err := agent.ListSkills(r.Context(), requestScope(r), agents.SkillSelection{})
 	if err != nil {
 		return nil, nil, err
 	}

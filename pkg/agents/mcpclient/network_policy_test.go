@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
@@ -205,7 +206,7 @@ func TestUserOAuthExchangesAndRefreshesUsePublicTransport(t *testing.T) {
 
 	// The persisted source uses the same protected path when renewing an expired token.
 	require.NoError(t, provider.store.Save(t.Context(), "alice", OAuthCredentialKey(connector), &oauth2.Token{AccessToken: "expired", RefreshToken: "refresh-secret", Expiry: time.Now().Add(-time.Hour)}))
-	credential, err := provider.Resolve(t.Context(), "alice", connector, nil)
+	credential, err := provider.Resolve(t.Context(), agents.Scope{Namespace: "alice"}, connector)
 	require.NoError(t, err)
 	_, err = credential.TokenSource.Token()
 	require.ErrorContains(t, err, "refresh failed")

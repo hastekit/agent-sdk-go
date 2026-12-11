@@ -274,7 +274,7 @@ func (e *Agent) PrepareMCPTools(ctx context.Context, in *AgentInput) ([]Connecto
 		return nil, nil, nil
 	}
 
-	return e.mcpClient.ListTools(ctx, in.Namespace, in.RunContext, in.MCP)
+	return e.mcpClient.ListTools(ctx, in.Scope(), in.MCP)
 }
 
 // AddHandoffs appends handoff edges to the agent after construction.

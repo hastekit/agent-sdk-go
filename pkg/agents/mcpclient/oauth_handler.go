@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+
 	"golang.org/x/oauth2"
 )
 
@@ -104,7 +106,7 @@ func (h *oauthHandler) resolveServer(w http.ResponseWriter, r *http.Request) (st
 		return "", oauthServer{}, false
 	}
 
-	resolved, err := h.client.listServerConfigs(r.Context(), namespace, nil)
+	resolved, err := h.client.listServerConfigs(r.Context(), agents.Scope{Namespace: namespace})
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)
 		return "", oauthServer{}, false

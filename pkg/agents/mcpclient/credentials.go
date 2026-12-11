@@ -4,16 +4,16 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+
 	"golang.org/x/oauth2"
 )
 
 // A per-run credential reaches an MCP server one of two ways. withHeaders
-// templates a value out of the run context, which is enough when the run
-// already carries the token. The AG-UI and A2A handlers never put the
-// caller's own Authorization or other credential headers into the run
-// context (see agents.RunContextHeaderName), so for a user's token use a
-// CredentialProvider. A provider is also the answer whenever the token has to
-// be fetched from a store, minted, or refreshed, and
+// templates a value out of the run's scope (agents.Scope.TemplateData): who it
+// acts for and which conversation it is. A scope carries no secret, so for a
+// user's token use a CredentialProvider. A provider is also the answer
+// whenever the token has to be fetched from a store, minted, or refreshed, and
 // when it expires partway through a run that is waiting on a person.
 //
 // The difference that matters is *when*. A templated header is fixed the
@@ -66,11 +66,11 @@ type Credential struct {
 // CredentialProvider resolves the access token for one MCP server.
 //
 // Resolve is called once per tool call — and once per listing — with the
-// execution namespace, the server's definition, and run context. One provider
-// usually serves a client's whole catalog, so the definition says which server
-// each call is about: its Name, the name it is listed and reported under, and
-// its Endpoint, for a store keyed by resource URI. Namespace is a separate,
-// authoritative user/subject identifier; do not derive it from runContext.
+// run's scope and the server's definition. One provider usually serves a
+// client's whole catalog, so the definition says which server each call is
+// about: its Name, the name it is listed and reported under, and its Endpoint,
+// for a store keyed by resource URI. The scope is authoritative: its Principal
+// is who the run acts for, its Namespace the partition the host resolved.
 //
 // A server with a non-empty Namespace is a user-owned definition whose
 // endpoint the user chose. The client only calls a provider for one when it
@@ -84,14 +84,14 @@ type Credential struct {
 // Only the http transports present a token. A stdio server is a child process
 // with no request to put a header on; give it credentials through withEnv.
 type CredentialProvider interface {
-	Resolve(ctx context.Context, namespace string, server ServerConfig, runContext map[string]any) (*Credential, error)
+	Resolve(ctx context.Context, scope agents.Scope, server ServerConfig) (*Credential, error)
 }
 
 // CredentialProviderFn adapts a function to CredentialProvider.
-type CredentialProviderFn func(ctx context.Context, namespace string, server ServerConfig, runContext map[string]any) (*Credential, error)
+type CredentialProviderFn func(ctx context.Context, scope agents.Scope, server ServerConfig) (*Credential, error)
 
-func (f CredentialProviderFn) Resolve(ctx context.Context, namespace string, server ServerConfig, runContext map[string]any) (*Credential, error) {
-	return f(ctx, namespace, server, runContext)
+func (f CredentialProviderFn) Resolve(ctx context.Context, scope agents.Scope, server ServerConfig) (*Credential, error) {
+	return f(ctx, scope, server)
 }
 
 // withCredentials installs the provider selected by the aggregate client.
@@ -108,14 +108,13 @@ func withCredentials(provider CredentialProvider) serverOption {
 // activity or step — never in the workflow. That is deliberate. A workflow
 // journals what it sees, so a token resolved there would be written into
 // history and replayed from it; resolving here means the workflow only ever
-// carries the namespace and run context, and the token is fetched fresh
-// on each attempt.
-func (srv *server) credentialsFor(ctx context.Context, namespace string, runContext map[string]any) (oauth2.TokenSource, string, error) {
+// carries the scope, and the token is fetched fresh on each attempt.
+func (srv *server) credentialsFor(ctx context.Context, scope agents.Scope) (oauth2.TokenSource, string, error) {
 	if srv.credentials == nil {
 		return nil, "", nil
 	}
 
-	cred, err := srv.credentials.Resolve(ctx, namespace, srv.config, runContext)
+	cred, err := srv.credentials.Resolve(ctx, scope, srv.config)
 	if err != nil {
 		return nil, "", fmt.Errorf("mcp: resolving credentials for %q: %w", srv.Name, err)
 	}

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 	"github.com/hastekit/agent-sdk-go/pkg/agui"
 	"github.com/stretchr/testify/require"
@@ -87,7 +88,7 @@ func TestMCPCredentialsThroughWebHandler(t *testing.T) {
 
 	// Store the result under the chat namespace and resolve it through the shared MCP provider.
 	require.Equal(t, http.StatusOK, request(callback, "alice", cookies[0]).Code)
-	credential, err := provider.Resolve(t.Context(), "alice", mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: callbackURL, AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}}, nil)
+	credential, err := provider.Resolve(t.Context(), agents.Scope{Namespace: "alice"}, mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: callbackURL, AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}})
 	require.NoError(t, err)
 	token, err := credential.TokenSource.Token()
 	require.NoError(t, err)

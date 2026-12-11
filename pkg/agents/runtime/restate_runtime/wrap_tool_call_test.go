@@ -28,7 +28,7 @@ func (*transformMediaTool) Execute(context.Context, *agents.ToolCall) (*agents.T
 type transformMediaToolset struct{ tool agents.Tool }
 
 func (*transformMediaToolset) GetName() string { return "media" }
-func (t *transformMediaToolset) ListTools(context.Context, string, map[string]any) ([]agents.Tool, error) {
+func (t *transformMediaToolset) ListTools(context.Context, agents.Scope) ([]agents.Tool, error) {
 	return []agents.Tool{t.tool}, nil
 }
 

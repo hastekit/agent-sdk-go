@@ -57,7 +57,7 @@ func TestPickedSkillsAreTheAgentsOnlySkillsAndAlwaysOn(t *testing.T) {
 	builder := picksBuilder(t)
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "a", SkillClient: builder.SkillClient([]string{"house-style", "my-notes"})})
 
-	listed, err := agent.ListSkills(context.Background(), "tenant-a", nil, agents.SkillSelection{Disable: []string{"house-style", "my-notes", "my-extra"}})
+	listed, err := agent.ListSkills(context.Background(), agents.Scope{Namespace: "tenant-a"}, agents.SkillSelection{Disable: []string{"house-style", "my-notes", "my-extra"}})
 	require.NoError(t, err)
 	enabled := map[string]bool{}
 	alwaysOn := map[string]bool{}
@@ -70,7 +70,7 @@ func TestPickedSkillsAreTheAgentsOnlySkillsAndAlwaysOn(t *testing.T) {
 
 	// Even a reader handed an unpicked skill, as a durable runtime's activity
 	// could be, does not read it.
-	reader := builder.SkillClient([]string{"house-style"}).GetSkillTools("tenant-a", nil, []agents.Skill{{Name: "legal-review"}})[0]
+	reader := builder.SkillClient([]string{"house-style"}).GetSkillTools(agents.Scope{Namespace: "tenant-a"}, []agents.Skill{{Name: "legal-review"}})[0]
 	_, err = reader.Execute(context.Background(), &agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{CallID: "c1", Name: skills.ReadSkillToolName, Arguments: `{"name":"legal-review"}`}})
 	assert.Error(t, err, "an unpicked skill is not read")
 
@@ -82,7 +82,7 @@ func TestPickedConnectorsAreTheAgentsOnlyServersAndAlwaysOn(t *testing.T) {
 	builder := picksBuilder(t)
 	client := builder.MCPClient(map[string]mcpclient.ToolFilter{"docs": {}, "notes": {}})
 	names := func(selection agents.MCPSelection) []string {
-		statuses, _, err := client.ListTools(context.Background(), "tenant-a", nil, selection)
+		statuses, _, err := client.ListTools(context.Background(), agents.Scope{Namespace: "tenant-a"}, selection)
 		require.NoError(t, err)
 		var listed []string
 		for _, status := range statuses {
@@ -106,7 +106,7 @@ func TestConfigAgentsListTheirServersWithPicksAlwaysOn(t *testing.T) {
 	client := builder.MCPClient(map[string]mcpclient.ToolFilter{"docs": {}, "notes": {}})
 	lister, ok := client.(mcpclient.ServerLister)
 	require.True(t, ok)
-	listed, err := lister.ListServers(context.Background(), "tenant-a", nil)
+	listed, err := lister.ListServers(context.Background(), agents.Scope{Namespace: "tenant-a"})
 	require.NoError(t, err)
 	assert.Equal(t, []mcpclient.ListedServer{{Name: "docs", AlwaysOn: true}, {Name: "notes", AlwaysOn: true}}, listed)
 }

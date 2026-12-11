@@ -29,14 +29,14 @@ func TestSkillStoreUsesActivities(t *testing.T) {
 	env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
 		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 		proxy := &temporalSkillClientProxy{ctx: ctx, prefix: "helper_Skills", client: opts.SkillClient}
-		rc := map[string]any{"user": "alice"}
-		skills, err := proxy.ListSkills(context.Background(), "tenant", rc)
+		scope := agents.Scope{Principal: agents.Principal{"user": "alice"}, Namespace: "tenant"}
+		skills, err := proxy.ListSkills(context.Background(), scope)
 		if err != nil {
 			return "", err
 		}
 		require.Len(t, skills, 1)
 		require.True(t, skills[0].AlwaysOn)
-		reader := proxy.GetSkillTools("tenant", rc, skills)[0]
+		reader := proxy.GetSkillTools(scope, skills)[0]
 		// The client's reader, run in the activity, refuses a skill the run did not enable.
 		_, err = reader.Execute(context.Background(), &agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{Name: "read_skill", CallID: "c0", Arguments: `{"name":"other"}`}})
 		require.ErrorContains(t, err, "not enabled")
@@ -60,20 +60,19 @@ type activitySkillStore struct {
 	listed, read int
 }
 
-func (s *activitySkillStore) ListSkills(ctx context.Context, namespace string, rc map[string]any) ([]agents.Skill, error) {
+func (s *activitySkillStore) ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error) {
 	require.True(s.t, activity.IsActivity(ctx))
-	require.Equal(s.t, "tenant", namespace)
-	require.NotContains(s.t, rc, "Namespace")
+	require.Equal(s.t, "tenant", scope.Namespace)
 	s.listed++
-	require.Equal(s.t, "alice", rc["user"])
+	require.Equal(s.t, "alice", scope.Principal["user"])
 	return []agents.Skill{{Name: "review", AlwaysOn: true}}, nil
 }
 
 // ReadSkill runs inside the activity, only for a skill the run enabled.
-func (s *activitySkillStore) ReadSkill(ctx context.Context, namespace string, rc map[string]any, name, file string) (string, error) {
+func (s *activitySkillStore) ReadSkill(ctx context.Context, scope agents.Scope, name, file string) (string, error) {
 	require.True(s.t, activity.IsActivity(ctx))
-	require.Equal(s.t, "tenant", namespace)
-	require.NotContains(s.t, rc, "Namespace")
+	require.Equal(s.t, "tenant", scope.Namespace)
+	require.Equal(s.t, "alice", scope.Principal["user"])
 	s.read++
 	require.Equal(s.t, "review", name)
 	require.Equal(s.t, "ref.md", file)

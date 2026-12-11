@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -139,7 +140,7 @@ func TestOAuthHandlerDiscoversAndRegisters(t *testing.T) {
 	require.Equal(t, as.URL+"/token", client.TokenURL)
 
 	// Runs use it.
-	credential, err := provider.Resolve(t.Context(), "ada", config, nil)
+	credential, err := provider.Resolve(t.Context(), agents.Scope{Namespace: "ada"}, config)
 	require.NoError(t, err)
 	current, err := credential.TokenSource.Token()
 	require.NoError(t, err)

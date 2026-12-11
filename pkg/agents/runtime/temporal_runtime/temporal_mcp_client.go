@@ -21,7 +21,7 @@ func NewTemporalMCPClient(client agents.MCPClient, broker agents.StreamBroker, m
 
 // ListTools resolves configuration and credentials only inside the activity.
 func (c *TemporalMCPClient) ListTools(ctx context.Context, in *agents.AgentInput) (*agents.MCPListing, error) {
-	statuses, tools, err := c.client.ListTools(ctx, in.Namespace, in.RunContext, in.MCP)
+	statuses, tools, err := c.client.ListTools(ctx, in.Scope(), in.MCP)
 	if err != nil {
 		return nil, err
 	}
@@ -34,11 +34,8 @@ func (c *TemporalMCPClient) ListTools(ctx context.Context, in *agents.AgentInput
 	return result, nil
 }
 
-func (c *TemporalMCPClient) ExecuteTool(ctx context.Context, tool *agents.BaseTool, call *agents.ToolCall, runContext map[string]any) (*agents.ToolCallResponse, error) {
+func (c *TemporalMCPClient) ExecuteTool(ctx context.Context, tool *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	// Restore runtime-only state before invoking middleware and the shared catalog client.
-	if call.RunContext == nil {
-		call.RunContext = runContext
-	}
 	injectProgressReporter(ctx, c.broker, call)
 	result, err := agents.ExecuteWithTrace(ctx, nil, call, func(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 		return agents.ExecuteToolCallWithMiddleware(ctx, c.middlewares, agents.SerializeTool(tool, call), call, func(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -53,9 +50,9 @@ type temporalMCPClientProxy struct {
 	prefix string
 }
 
-func (c *temporalMCPClientProxy) ListTools(_ context.Context, namespace string, runContext map[string]any, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
-	// Only discovery inputs cross the activity boundary; model messages and secrets are unnecessary.
-	input := &agents.AgentInput{Namespace: namespace, RunContext: runContext}
+func (c *temporalMCPClientProxy) ListTools(_ context.Context, scope agents.Scope, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+	// Only the scope and selection cross the activity boundary; model messages and secrets are unnecessary.
+	input := &agents.AgentInput{Namespace: scope.Namespace, Principal: scope.Principal, ThreadID: scope.ThreadID, SessionID: scope.SessionID}
 	if len(selection) > 1 {
 		return nil, nil, errors.New("MCP listing accepts at most one selection")
 	}
@@ -68,7 +65,7 @@ func (c *temporalMCPClientProxy) ListTools(_ context.Context, namespace string, 
 	}
 	tools := make([]agents.Tool, 0, len(result.Tools))
 	for _, tool := range result.Tools {
-		tools = append(tools, NewTemporalMCPToolProxy(c.ctx, c.prefix, runContext, tool))
+		tools = append(tools, NewTemporalMCPToolProxy(c.ctx, c.prefix, tool))
 	}
 	return result.Connectors, tools, nil
 }

@@ -180,7 +180,7 @@ func (f workflowAgentFunc) Run(ctx context.Context, in *agents.AgentInput) (*age
 type workflowMCP struct{ tool agents.Tool }
 
 func (workflowMCP) GetName() string { return "test" }
-func (m workflowMCP) ListTools(context.Context, string, map[string]any, ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+func (m workflowMCP) ListTools(context.Context, agents.Scope, ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
 	return nil, []agents.Tool{m.tool}, nil
 }
 func (m workflowMCP) CallTool(ctx context.Context, _ *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {

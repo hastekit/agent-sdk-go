@@ -32,7 +32,7 @@ func (p capturingPrompt) GetPrompt(_ context.Context, deps *agents.Dependencies)
 	return "You are a helpful assistant.", nil
 }
 
-func (s *stubToolset) ListTools(context.Context, string, map[string]any) ([]agents.Tool, error) {
+func (s *stubToolset) ListTools(context.Context, agents.Scope) ([]agents.Tool, error) {
 	if s.err != nil {
 		return nil, s.err
 	}

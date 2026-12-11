@@ -9,22 +9,22 @@ import (
 )
 
 type stubSkillStore struct {
-	List func(context.Context, string, map[string]any) ([]Skill, error)
-	Read func(context.Context, string, map[string]any, string, string) (string, error)
+	List func(context.Context, Scope) ([]Skill, error)
+	Read func(context.Context, Scope, string, string) (string, error)
 }
 
-func (s stubSkillStore) ListSkills(ctx context.Context, namespace string, rc map[string]any) ([]Skill, error) {
+func (s stubSkillStore) ListSkills(ctx context.Context, scope Scope) ([]Skill, error) {
 	if s.List == nil {
 		return nil, fmt.Errorf("skill store has no list function")
 	}
-	return s.List(ctx, namespace, rc)
+	return s.List(ctx, scope)
 }
 
-func (s stubSkillStore) ReadSkill(ctx context.Context, namespace string, rc map[string]any, name, file string) (string, error) {
+func (s stubSkillStore) ReadSkill(ctx context.Context, scope Scope, name, file string) (string, error) {
 	if s.Read == nil {
 		return "", fmt.Errorf("skill store has no reader")
 	}
-	return s.Read(ctx, namespace, rc, name, file)
+	return s.Read(ctx, scope, name, file)
 }
 
 // readSkillToolName and testSkillHint stand in for the skills package's tool
@@ -42,30 +42,29 @@ func newTestSkillClient(store stubSkillStore) SkillClient {
 
 type testSkillClient struct{ store stubSkillStore }
 
-func (c testSkillClient) ListSkills(ctx context.Context, namespace string, rc map[string]any) ([]Skill, error) {
-	return c.store.ListSkills(ctx, namespace, rc)
+func (c testSkillClient) ListSkills(ctx context.Context, scope Scope) ([]Skill, error) {
+	return c.store.ListSkills(ctx, scope)
 }
 
 func (c testSkillClient) GetSkillHint() string { return testSkillHint }
 
-func (c testSkillClient) GetSkillTools(namespace string, rc map[string]any, skills []Skill) []Tool {
+func (c testSkillClient) GetSkillTools(scope Scope, skills []Skill) []Tool {
 	enabled := map[string]bool{}
 	for _, skill := range skills {
 		enabled[skill.Name] = true
 	}
 	return []Tool{&stubReadTool{
 		BaseTool: &BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{Name: readSkillToolName}}},
-		store:    c.store, namespace: namespace, rc: rc, enabled: enabled,
+		store:    c.store, scope: scope, enabled: enabled,
 	}}
 }
 
 // stubReadTool reads the run's enabled skills and nothing else.
 type stubReadTool struct {
 	*BaseTool
-	store     stubSkillStore
-	namespace string
-	rc        map[string]any
-	enabled   map[string]bool
+	store   stubSkillStore
+	scope   Scope
+	enabled map[string]bool
 }
 
 func (t *stubReadTool) Execute(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
@@ -76,7 +75,7 @@ func (t *stubReadTool) Execute(ctx context.Context, call *ToolCall) (*ToolCallRe
 	if !t.enabled[in.Name] {
 		return nil, fmt.Errorf("skill %q is not enabled for this run", in.Name)
 	}
-	content, err := t.store.ReadSkill(ctx, t.namespace, t.rc, in.Name, in.File)
+	content, err := t.store.ReadSkill(ctx, t.scope, in.Name, in.File)
 	if err != nil {
 		return nil, err
 	}

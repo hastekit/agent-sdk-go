@@ -52,7 +52,7 @@ func (h *activityTransform) WrapToolCall(next agents.ToolCallFunc) agents.ToolCa
 type transformToolset struct{ tool agents.Tool }
 
 func (*transformToolset) GetName() string { return "media_server" }
-func (s *transformToolset) ListTools(context.Context, string, map[string]any) ([]agents.Tool, error) {
+func (s *transformToolset) ListTools(context.Context, agents.Scope) ([]agents.Tool, error) {
 	return []agents.Tool{s.tool}, nil
 }
 
@@ -96,7 +96,7 @@ func TestTemporalResultsAreTransformedBeforeActivitySerialization(t *testing.T) 
 			case "A_media_ExecuteToolActivity":
 				args = []interface{}{call}
 			case "A_MCP_ExecuteMCPToolActivity":
-				args = []interface{}{tool.BaseTool, call, map[string]any{}}
+				args = []interface{}{tool.BaseTool, call}
 			case "A_media_AwaitTaskActivity":
 				args = []interface{}{agents.BackgroundTaskRef{ThreadID: "thread", SessionID: "thread", CallID: "call", ToolName: "media", Namespace: "test"}}
 			}

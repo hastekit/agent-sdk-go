@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 )
 
 // HandlerOption configures trusted identity resolution and optional OAuth
@@ -101,7 +103,7 @@ func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return
 	}
-	resolved, err := h.client.listServerConfigs(r.Context(), namespace, nil)
+	resolved, err := h.client.listServerConfigs(r.Context(), agents.Scope{Namespace: namespace})
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)
 		return

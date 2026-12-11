@@ -18,6 +18,12 @@ func requestPrincipal(r *http.Request) agents.Principal {
 	return who
 }
 
+// requestScope is the request's principal and namespace: what a listing made
+// outside any run is scoped to.
+func requestScope(r *http.Request) agents.Scope {
+	return agents.Scope{Principal: requestPrincipal(r), Namespace: requestNamespace(r)}
+}
+
 func requestNamespace(r *http.Request) string {
 	if ns, ok := r.Context().Value(namespaceContextKey{}).(string); ok {
 		return ns

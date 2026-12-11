@@ -31,7 +31,7 @@ func (t *nodeTool) Execute(ctx context.Context, call *agents.ToolCall) (*agents.
 type nodeServer struct{ tool agents.Tool }
 
 func (nodeServer) GetName() string { return "demo" }
-func (s nodeServer) ListTools(context.Context, string, map[string]any, ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+func (s nodeServer) ListTools(context.Context, agents.Scope, ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
 	return nil, []agents.Tool{s.tool}, nil
 }
 func (s nodeServer) CallTool(ctx context.Context, _ *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {

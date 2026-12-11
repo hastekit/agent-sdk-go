@@ -18,12 +18,10 @@ const (
 )
 
 // MCPListInput is the MCP listing activity's input: the config's connector
-// picks, and the run's discovery inputs. RunContext is the run's own, as
-// agents.AgentInput carries it.
+// picks, the run's scope and its selection.
 type MCPListInput struct {
 	Connectors map[string]mcpclient.ToolFilter `json:"connectors"`
-	Namespace  string                          `json:"namespace"`
-	RunContext map[string]any                  `json:"run_context,omitempty"`
+	Scope      agents.Scope                    `json:"scope"`
 	Selection  agents.MCPSelection             `json:"selection,omitempty"`
 }
 
@@ -33,7 +31,6 @@ type MCPCallInput struct {
 	Connectors map[string]mcpclient.ToolFilter `json:"connectors"`
 	Tool       agents.BaseTool                 `json:"tool"`
 	Call       *agents.ToolCall                `json:"call"`
-	RunContext map[string]any                  `json:"run_context,omitempty"`
 }
 
 // mcpClient rebuilds the config's MCP client: the Builder's stores filtered to
@@ -53,7 +50,7 @@ func (a *AgentBuilder) ListMCPTools(ctx context.Context, in *MCPListInput) (*age
 	if err != nil {
 		return nil, err
 	}
-	return client.ListTools(ctx, &agents.AgentInput{Namespace: in.Namespace, RunContext: in.RunContext, MCP: in.Selection})
+	return client.ListTools(ctx, &agents.AgentInput{Namespace: in.Scope.Namespace, Principal: in.Scope.Principal, ThreadID: in.Scope.ThreadID, SessionID: in.Scope.SessionID, MCP: in.Selection})
 }
 
 // ExecuteMCPTool calls one listed tool through the same filtered client, so a
@@ -63,7 +60,7 @@ func (a *AgentBuilder) ExecuteMCPTool(ctx context.Context, in *MCPCallInput) (*a
 	if err != nil {
 		return nil, err
 	}
-	return client.ExecuteTool(ctx, &in.Tool, in.Call, in.RunContext)
+	return client.ExecuteTool(ctx, &in.Tool, in.Call)
 }
 
 // mcpClientProxy is the workflow-side MCP client: listing runs in a
@@ -78,11 +75,11 @@ func newMCPClientProxy(ctx workflow.Context, connectors map[string]mcpclient.Too
 	return &mcpClientProxy{ctx: ctx, connectors: connectors}
 }
 
-func (c *mcpClientProxy) ListTools(_ context.Context, namespace string, runContext map[string]any, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+func (c *mcpClientProxy) ListTools(_ context.Context, scope agents.Scope, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
 	if len(selection) > 1 {
 		return nil, nil, errors.New("MCP listing accepts at most one selection")
 	}
-	input := &MCPListInput{Connectors: c.connectors, Namespace: namespace, RunContext: runContext}
+	input := &MCPListInput{Connectors: c.connectors, Scope: scope}
 	if len(selection) == 1 {
 		input.Selection = selection[0]
 	}
@@ -92,7 +89,7 @@ func (c *mcpClientProxy) ListTools(_ context.Context, namespace string, runConte
 	}
 	tools := make([]agents.Tool, 0, len(listing.Tools))
 	for _, tool := range listing.Tools {
-		tools = append(tools, &mcpToolProxy{ctx: c.ctx, connectors: c.connectors, runContext: runContext, BaseTool: tool})
+		tools = append(tools, &mcpToolProxy{ctx: c.ctx, connectors: c.connectors, BaseTool: tool})
 	}
 	return listing.Connectors, tools, nil
 }
@@ -106,13 +103,12 @@ func (c *mcpClientProxy) CallTool(context.Context, *agents.BaseTool, *agents.Too
 type mcpToolProxy struct {
 	ctx        workflow.Context
 	connectors map[string]mcpclient.ToolFilter
-	runContext map[string]any
 	agents.BaseTool
 }
 
 func (t *mcpToolProxy) Execute(_ context.Context, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	var output *agents.ToolCallResponse
-	input := &MCPCallInput{Connectors: t.connectors, Tool: t.BaseTool, Call: params, RunContext: t.runContext}
+	input := &MCPCallInput{Connectors: t.connectors, Tool: t.BaseTool, Call: params}
 	if err := workflow.ExecuteActivity(t.ctx, executeMCPToolActivity, input).Get(t.ctx, &output); err != nil {
 		return nil, err
 	}

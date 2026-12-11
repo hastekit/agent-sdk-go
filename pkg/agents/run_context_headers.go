@@ -22,14 +22,13 @@ var credentialHeaderMarkers = []string{
 //
 // Only X-* headers are forwarded. Authorization, cookies and any X-* header
 // whose name looks like a credential are refused: RunContext is persisted in
-// history rows and durable workflow inputs, and can be templated into
-// downstream MCP headers, so the caller's own credentials must never reach it.
+// history rows and durable workflow inputs, and can be templated into per-call
+// MCP metadata, so the caller's own credentials must never reach it.
 //
-// This means an MCP header template such as {{Header.Authorization}} no
-// longer receives the caller's token. To give a connector a per-user token,
-// authenticate the request in the host's namespace resolver and supply the
-// token from an mcpclient.CredentialProvider keyed by that namespace; it is
-// resolved inside the activity, so it is never persisted or journaled.
+// MCP headers do not read RunContext at all: they are templated from the run's
+// Scope. To give a connector a per-user token, supply it from an
+// mcpclient.CredentialProvider keyed by the scope's principal; it is resolved
+// inside the activity, so it is never persisted or journaled.
 func RunContextHeaderName(name string) (string, bool) {
 	key := http.CanonicalHeaderKey(name)
 	if !strings.HasPrefix(key, "X-") {

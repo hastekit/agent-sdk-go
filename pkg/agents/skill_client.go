@@ -3,7 +3,6 @@ package agents
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 )
@@ -28,8 +27,8 @@ type SkillSelection struct {
 // GetSkillHint may run in workflow code, so they must do no I/O; reading
 // belongs in the tools' Execute.
 type SkillClient interface {
-	ListSkills(ctx context.Context, namespace string, runContext map[string]any) ([]Skill, error)
-	GetSkillTools(namespace string, runContext map[string]any, skills []Skill) []Tool
+	ListSkills(ctx context.Context, scope Scope) ([]Skill, error)
+	GetSkillTools(scope Scope, skills []Skill) []Tool
 	GetSkillHint() string
 }
 
@@ -53,12 +52,12 @@ func skillEnabled(skill Skill, selection SkillSelection) bool {
 
 // listSkills validates the client's listing and applies the selection.
 // It returns the full catalog and the enabled skills by name.
-func (e *Agent) listSkills(ctx context.Context, namespace string, rc map[string]any, selection SkillSelection) ([]ListedSkill, map[string]Skill, error) {
+func (e *Agent) listSkills(ctx context.Context, scope Scope, selection SkillSelection) ([]ListedSkill, map[string]Skill, error) {
 	if e.skillClient == nil {
 		return nil, nil, nil
 	}
 
-	skills, err := e.skillClient.ListSkills(ctx, namespace, rc)
+	skills, err := e.skillClient.ListSkills(ctx, scope)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list skills: %w", err)
 	}
@@ -93,8 +92,8 @@ func (e *Agent) listSkills(ctx context.Context, namespace string, rc map[string]
 
 // ListSkills returns the current catalog for a UI or other caller. A run lists
 // again using its own context; this result is not a reservation or authorization.
-func (e *Agent) ListSkills(ctx context.Context, namespace string, runContext map[string]any, selection SkillSelection) ([]ListedSkill, error) {
-	catalog, _, err := e.listSkills(ctx, namespace, runContext, selection)
+func (e *Agent) ListSkills(ctx context.Context, scope Scope, selection SkillSelection) ([]ListedSkill, error) {
+	catalog, _, err := e.listSkills(ctx, scope, selection)
 	return catalog, err
 }
 
@@ -105,12 +104,7 @@ func (e *Agent) prepareSkills(ctx context.Context, in *AgentInput, tools []Tool)
 		return tools, nil, "", nil
 	}
 
-	runContext := maps.Clone(in.RunContext)
-	if runContext == nil {
-		runContext = map[string]any{}
-	}
-
-	listedSkills, enabled, err := e.listSkills(ctx, in.Namespace, runContext, in.Skills)
+	listedSkills, enabled, err := e.listSkills(ctx, in.Scope(), in.Skills)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -125,7 +119,7 @@ func (e *Agent) prepareSkills(ctx context.Context, in *AgentInput, tools []Tool)
 		}
 	}
 
-	skillTools := e.skillClient.GetSkillTools(in.Namespace, runContext, skills)
+	skillTools := e.skillClient.GetSkillTools(in.Scope(), skills)
 	names := make(map[string]bool, len(skillTools))
 	for _, tool := range skillTools {
 		name := functionName(tool)

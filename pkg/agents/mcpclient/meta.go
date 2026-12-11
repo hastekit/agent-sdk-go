@@ -6,41 +6,55 @@ import (
 )
 
 // Resolve into new containers so cached tools can execute concurrently without
-// retaining another run's values. Template semantics match withHeaders.
-func resolveMeta(base mcp.Meta, runContext map[string]any) mcp.Meta {
+// retaining another run's values. A string whose template names a value the
+// call does not have resolves to "": what one turn carries, another may not.
+func resolveMeta(base mcp.Meta, data map[string]any) mcp.Meta {
 	if base == nil {
 		return nil
 	}
 	out := make(mcp.Meta, len(base))
 	for key, value := range base {
-		out[key] = resolveMetaValue(value, runContext)
+		out[key] = resolveMetaValue(value, data)
 	}
 	return out
 }
 
-func resolveMetaValue(value any, runContext map[string]any) any {
+func resolveMetaValue(value any, data map[string]any) any {
 	switch value := value.(type) {
 	case string:
-		return utils.TryAndParseAsTemplate(value, runContext)
+		return resolveOptional(value, data)
 	case map[string]any:
-		return map[string]any(resolveMeta(mcp.Meta(value), runContext))
+		return map[string]any(resolveMeta(mcp.Meta(value), data))
 	case mcp.Meta:
-		return resolveMeta(value, runContext)
+		return resolveMeta(value, data)
 	case map[string]string:
-		return resolveTemplates(value, runContext)
+		out := make(map[string]string, len(value))
+		for k, v := range value {
+			out[k] = resolveOptional(v, data)
+		}
+		return out
 	case []any:
 		out := make([]any, len(value))
 		for i, item := range value {
-			out[i] = resolveMetaValue(item, runContext)
+			out[i] = resolveMetaValue(item, data)
 		}
 		return out
 	case []string:
 		out := make([]string, len(value))
 		for i, item := range value {
-			out[i] = utils.TryAndParseAsTemplate(item, runContext)
+			out[i] = resolveOptional(item, data)
 		}
 		return out
 	default:
 		return value
 	}
+}
+
+// resolveOptional fills s in from data, or is empty when data lacks what s names.
+func resolveOptional(s string, data map[string]any) string {
+	resolved, err := utils.ResolveTemplate(s, data)
+	if err != nil {
+		return ""
+	}
+	return resolved
 }

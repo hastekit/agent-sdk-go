@@ -69,8 +69,8 @@ type alwaysOn struct {
 	names []string
 }
 
-func (s alwaysOn) ListSkills(ctx context.Context, namespace string, rc map[string]any) ([]agents.Skill, error) {
-	listed, err := s.Store.ListSkills(ctx, namespace, rc)
+func (s alwaysOn) ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error) {
+	listed, err := s.Store.ListSkills(ctx, scope)
 	for i := range listed {
 		listed[i].AlwaysOn = slices.Contains(s.names, listed[i].Name)
 	}

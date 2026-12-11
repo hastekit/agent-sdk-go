@@ -47,7 +47,7 @@ func stdioClient(t *testing.T, opts ...serverOption) *server {
 	require.NoError(t, err)
 
 	t.Cleanup(func() {
-		conn, err := client.connFor(context.Background(), "default", nil)
+		conn, err := client.connFor(context.Background(), agents.Scope{Namespace: "default"})
 		require.NoError(t, err)
 		globalPool.Remove(conn)
 	})
@@ -61,7 +61,7 @@ func TestStdioTransport_ListsAndCallsTools(t *testing.T) {
 	ctx := context.Background()
 	client := stdioClient(t)
 
-	tools, err := client.ListTools(ctx, "default", nil)
+	tools, err := client.ListTools(ctx, agents.Scope{Namespace: "default"})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	assert.Equal(t, "whoami", tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
@@ -79,7 +79,7 @@ func TestStdioTransport_HonoursPrefixAndFilter(t *testing.T) {
 	ctx := context.Background()
 	client := stdioClient(t, withToolPrefix("local__"), withToolFilter(ToolFilter{Include: []string{"whoami"}}))
 
-	tools, err := client.ListTools(ctx, "default", nil)
+	tools, err := client.ListTools(ctx, agents.Scope{Namespace: "default"})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	assert.Equal(t, "local__whoami", tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
@@ -89,30 +89,30 @@ func TestStdioTransport_HonoursPrefixAndFilter(t *testing.T) {
 	assert.Equal(t, "child", *res.FunctionCallOutputMessage.Output.OfString)
 
 	filtered := stdioClient(t, withToolFilter(ToolFilter{Include: []string{"nothing-by-this-name"}}))
-	tools, err = filtered.ListTools(ctx, "default", nil)
+	tools, err = filtered.ListTools(ctx, agents.Scope{Namespace: "default"})
 	require.NoError(t, err)
 	assert.Empty(t, tools)
 }
 
-// Env is templated from the run context, so a per-run credential reaches the
-// process that needs it — the stdio counterpart of a header.
-func TestStdioTransport_EnvIsResolvedFromRunContext(t *testing.T) {
+// Env is templated from the scope, so who the process runs for reaches it —
+// the stdio counterpart of a header.
+func TestStdioTransport_EnvIsResolvedFromScope(t *testing.T) {
 	ctx := context.Background()
 
 	client, err := newServer(ctx, "stdio", "",
 		withCommand(os.Args[0], "-test.run=TestStdioServerHelper"),
-		withEnv(map[string]string{"MCP_STDIO_HELPER": "1", "WHOAMI": "{{caller}}"}),
+		withEnv(map[string]string{"MCP_STDIO_HELPER": "1", "WHOAMI": "{{Principal.tenant}}"}),
 	)
 	require.NoError(t, err)
 
-	runContext := map[string]any{"caller": "tenant-42"}
+	scope := agents.Scope{Namespace: "default", Principal: agents.Principal{"tenant": "tenant-42"}}
 	t.Cleanup(func() {
-		conn, err := client.connFor(context.Background(), "default", runContext)
+		conn, err := client.connFor(context.Background(), scope)
 		require.NoError(t, err)
 		globalPool.Remove(conn)
 	})
 
-	tools, err := client.ListTools(ctx, "default", runContext)
+	tools, err := client.ListTools(ctx, scope)
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 

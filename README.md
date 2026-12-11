@@ -809,7 +809,8 @@ client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
     Name: "sample", Endpoint: "http://localhost:9001/sse", Transport: mcpclient.TransportSSE,
     ToolPrefix: "sample__",
     ToolFilter: mcpclient.ToolFilter{Include: []string{"list_users", "get_user"}},
-    Meta: map[string]any{"thread_id": "{{thread_id}}", "run_id": "{{run_id}}"},
+    Headers: map[string]string{"X-Tenant": "{{Principal.tenant}}", "X-User": "{{Principal.user}}"},
+    Meta: map[string]any{"thread_id": "{{Thread.ID}}", "run_id": "{{run_id}}"},
 }))
 
 agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
@@ -821,10 +822,36 @@ agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
 
 `NewFileStore(path)` reads `{"servers": [ ... ]}` from one file on every
 listing, so an edit appears on the next run. Both stores serve the same
-servers to every namespace. A store receives the namespace and run
-context, so a host's own `mcpclient.Store`, such as one over a database, can add
-servers for one namespace; those are held to user rules, and the host serves
-its own routes to manage them.
+servers to every namespace. A store receives the run's scope, so a host's own
+`mcpclient.Store`, such as one over a database, can add servers for one
+namespace; those are held to user rules, and the host serves its own routes to
+manage them.
+
+#### Scope: what a connection may depend on
+
+An `agents.Scope` is who a run acts for and where it runs: its `Principal`,
+`Namespace`, `ThreadID` and `SessionID`. The agent builds it from the
+`AgentInput` (`in.Scope()`), and it is all that a connection to something
+outside the agent sees: an MCP server's `Headers` and `Env` templates, a
+`CredentialProvider`, an `mcpclient.Store` and a `skills.Store`. The run
+context is not part of it. A principal and a thread are therefore enough to
+start or resume a run that reaches every connector, which is what a sub-agent,
+a background wake and a scheduled run have.
+
+Header and env templates read these keys. One that is not set resolves to the
+empty string; a template naming anything else fails the connection:
+
+| Template | Value |
+| --- | --- |
+| `{{Principal.<key>}}` | a fact on the run's principal, under the key you gave it |
+| `{{Thread.ID}}`, `{{Thread.SessionID}}` | the conversation |
+| `{{Namespace}}` | the run's storage partition |
+
+Put what a connector needs to know about the caller on the principal, in your
+`PrincipalResolver`. Its keys are yours to name; one a template reads must be
+a plain identifier (`tenant`, `account_id`). A key the principal does not carry
+reads as empty, so a misspelled one is not caught: check it where you build
+the principal.
 
 `client.Only(servers)` gives an agent only the named servers, each narrowed to
 the tools it names, such as
@@ -850,11 +877,15 @@ contract, selection, caching, and connector management APIs.
 
 #### Per-call MCP metadata
 
-`ServerConfig.Meta` supports nested `{{key}}` string templates resolved from
-`ToolCall.RunContext` immediately before execution. Use it for changing thread/run
-IDs instead of headers: metadata does not affect connection or schema cache keys.
-The MCP server reads `req.Params.Meta`. Resolution happens inside Temporal
-activities or Restate steps, so retries use the persisted run context.
+`ServerConfig.Meta` supports nested `{{key}}` string templates resolved
+immediately before execution, from the call's scope over its
+`ToolCall.RunContext`: the scope keys above, plus whatever the turn put in its
+run context. The scope's keys win. Use it for what belongs to one call of one
+turn, such as a run ID, instead of headers: metadata does not affect connection
+or schema cache keys. The MCP server reads `req.Params.Meta`. Resolution
+happens inside Temporal activities or Restate steps, so retries use the
+persisted call. A template naming a value the call does not have resolves to
+the empty string.
 
 #### MCP servers over stdio
 
@@ -864,7 +895,7 @@ Developer-owned configs can start an MCP process on demand:
 client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
     Name: "filesystem", Transport: mcpclient.TransportStdio,
     Command: []string{"npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
-    Env: map[string]string{"WORKSPACE": "{{workspace}}"},
+    Env: map[string]string{"TENANT": "{{Principal.tenant}}"},
     ToolPrefix: "fs__",
 }))
 ```
@@ -1290,7 +1321,7 @@ Notes:
 
 - **Answering is a return, not an error.** Return a result without calling `next` and the real call never happens; the model reads what you returned. An error of your own ends the run, and under Temporal or Restate it is not retried — what you refused once you would refuse again (`agents.IsToolCallAborted`, `agents.IsModelCallAborted`). An error `next` hands back is the tool's or the provider's — pass it through as it came, wrapped or not, and it keeps the classification the runtime gives that kind of failure.
 - **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: a `map[string]string` of your own named facts about the caller, such as `{"tenant": "acme", "user": "ada@acme.io"}`. The SDK reads no key itself; it is saved and traced with the run (one `principal.<key>` span attribute per fact), so keep secrets out of it. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. With AG-UI, name it per request with `agui.WithPrincipalResolver`; a routine's with `routines.AgentExecutor.PrincipalResolver`.
-- **Run context comes along too.** `call.RunContext` is the per-run map you set on `AgentInput`: data for prompts and MCP header templates. It is not identity; use `Principal` for that.
+- **Run context comes along too.** `call.RunContext` is the per-run map you set on `AgentInput`: data for prompts and per-call MCP metadata. It is not identity and no connection depends on it; use `Principal` for that.
 - **Every model call a run makes goes through `WrapModelCall`.** The loop's calls have an empty `call.Purpose`. A summary of older history is the run's call as well, marked `agents.ModelCallPurposeSummary`: the summarizer owns no provider, and makes its call through the run. Calls with a purpose never stream to the client. To make a one-off call outside any run through the same middleware, use `agent.CallModel(ctx, &agents.ModelCall{Principal: who, Purpose: "..."}, request)`.
 - **The tool arrives as plain data.** `tool` is the same `*agents.BaseTool` its `GetToolDescriptor` returns — name, schema, annotations, meta — because the real tool may be a proxy for one running in another process. It is always non-nil.
 - **Middlewares nest in registration order, the first outermost.** The first registered sees a request first and a result last. A middleware that answers without calling `next` skips every middleware inside it.
@@ -1409,6 +1440,27 @@ Migration: nothing about who a model call is for travels on a
   `HandleStreamingRequest`, taking the `llm.Request` that names the principal.
 - `LLMClient.NewStreamingResponsesForModel(ctx, target, req)` is
   `client.For(llm.Call{Target: target}).NewStreamingResponses(ctx, req)`.
+
+Migration: MCP servers, credential providers and stores take an `agents.Scope`
+where they took a namespace and a run context.
+
+- Header and env templates read the scope only. Move `{{Header.X_Tenant}}` and
+  the like to `{{Principal.<key>}}` or `{{Thread.ID}}`, and set those keys on
+  `AgentInput.Principal`. A value that is only known per turn belongs in
+  `ServerConfig.Meta`, which still reads the run context.
+- `agents.MCPClient.ListTools(ctx, scope, selection...)`,
+  `agents.MCPToolset.ListTools(ctx, scope)`,
+  `agents.SkillClient.ListSkills(ctx, scope)` and `GetSkillTools(scope, skills)`.
+- `mcpclient.Store.ListServerConfigs(ctx, scope)`,
+  `mcpclient.CredentialProvider.Resolve(ctx, scope, server)`,
+  `mcpclient.Client.ListServers(ctx, scope)`.
+- `skills.Store.ListSkills(ctx, scope)` and `ReadSkill(ctx, scope, name, file)`.
+- A header or env template that names something the scope does not hold fails
+  the connection; it used to be sent as written or as `<no value>`. A metadata
+  template naming a value the call lacks resolves to the empty string.
+- Temporal: the MCP and skill activities take a scope, so their argument lists
+  changed. Let in-flight workflows drain before deploying, or an activity
+  scheduled by the old code fails to decode under the new.
 
 #### Limiting tool response size
 
