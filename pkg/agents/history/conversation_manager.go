@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/bytedance/sonic"
@@ -840,6 +841,20 @@ func (cm *ConversationRunManager) processIncoming(ctx context.Context, message M
 	// every incoming bundle already passes and where the run state is to hand.
 	// Both ways a result can arrive reach this: the turn that opens a run
 	// woken by one, and the queue a run already going drains.
+	if len(message.StateUpdates) > 0 {
+		// A result's state changes are its task's to make, and only once: a
+		// bundle that claims a task the thread is not waiting on changes
+		// nothing.
+		if cm.RunState != nil {
+			if _, waiting := cm.RunState.BackgroundTasks[message.BackgroundTaskID]; waiting {
+				if cm.State == nil {
+					cm.State = map[string]string{}
+				}
+				maps.Copy(cm.State, message.StateUpdates)
+			}
+		}
+		message.StateUpdates = nil
+	}
 	cm.RunState.CompleteBackgroundTask(message.BackgroundTaskID)
 
 	// Process incoming message, and extract tool approvals and user messages

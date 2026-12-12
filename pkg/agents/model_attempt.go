@@ -149,6 +149,14 @@ type ModelTargetProvider interface {
 	NewStreamingResponsesForModel(context.Context, string, *responses.Request) (chan *responses.ResponseChunk, error)
 }
 
+// ModelCallProvider is a provider that answers for the call it is in, not only
+// the request: one that is no model, and needs the thread and run it speaks
+// for, such as a remote agent's proxy (see RemoteAgentProxy). InvokeModelCall
+// hands it the call.
+type ModelCallProvider interface {
+	NewStreamingResponsesForCall(context.Context, *ModelCall, *responses.Request) (chan *responses.ResponseChunk, error)
+}
+
 // InvokeModelCall calls the provider with a request copy and records whether
 // any stream chunk was published.
 func InvokeModelCall(ctx context.Context, provider llm.Provider, call *ModelCall, request *responses.Request, publish func(*responses.ResponseChunk)) (*responses.Response, error) {
@@ -163,6 +171,8 @@ func InvokeModelCall(ctx context.Context, provider llm.Provider, call *ModelCall
 			return nil, &ModelCallError{Cause: fmt.Errorf("model provider does not support explicit target %q", call.Target), PolicyFinished: true}
 		}
 		stream, err = router.NewStreamingResponsesForModel(attemptCtx, call.Target, &prepared)
+	} else if answerer, ok := provider.(ModelCallProvider); ok && call != nil {
+		stream, err = answerer.NewStreamingResponsesForCall(attemptCtx, call, &prepared)
 	} else {
 		stream, err = provider.NewStreamingResponses(attemptCtx, &prepared)
 	}

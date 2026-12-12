@@ -41,6 +41,7 @@ type (
 	RemoteAgent           = agents.RemoteAgent
 	RemoteAgentOptions    = agents.RemoteAgentOptions
 	RemoteAgentTool       = agents.RemoteAgentTool
+	AsyncRemoteAgentTool  = agents.AsyncRemoteAgentTool
 	RemoteAgentToolOption = agents.RemoteAgentToolOption
 )
 
@@ -52,4 +53,9 @@ func NewRemoteAgent(opts RemoteAgentOptions) (*RemoteAgent, error) {
 // NewRemoteAgentTool is agents.NewRemoteAgentTool.
 func NewRemoteAgentTool(name string, description string, remote *RemoteAgent, contextMode SubAgentContextMode, opts ...RemoteAgentToolOption) *RemoteAgentTool {
 	return agents.NewRemoteAgentTool(name, description, remote, contextMode, opts...)
+}
+
+// NewAsyncRemoteAgentTool is agents.NewAsyncRemoteAgentTool.
+func NewAsyncRemoteAgentTool(name string, description string, remote *RemoteAgent, contextMode SubAgentContextMode, opts ...RemoteAgentToolOption) *AsyncRemoteAgentTool {
+	return agents.NewAsyncRemoteAgentTool(name, description, remote, contextMode, opts...)
 }
