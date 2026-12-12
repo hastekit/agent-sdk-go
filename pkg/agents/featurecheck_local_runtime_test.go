@@ -538,7 +538,8 @@ func TestFeaturecheck_SteeringAnAsyncSelfSpawnedCopy(t *testing.T) {
 // --- cancellation ----------------------------------------------------------------
 
 // Stopping the root while a waited-on sub-agent is at work ends the root run
-// with the cancellation notice and no further model call.
+// with the cancellation notice and no further model call, and stops the
+// sub-agent's run too.
 func TestFeaturecheck_StopRootWhileSubAgentWorks(t *testing.T) {
 	const streamID = "fc-stop-root"
 	broker := streambroker.NewMemoryStreamBroker()
@@ -575,10 +576,11 @@ func TestFeaturecheck_StopRootWhileSubAgentWorks(t *testing.T) {
 
 	select {
 	case <-childCancelled:
-		t.Log("the sub-agent's in-flight tool was cancelled too")
 	case <-time.After(2 * time.Second):
-		t.Log("OBSERVATION: the sub-agent's in-flight tool was not cancelled within 2s of the root's stop")
+		t.Fatal("the sub-agent's in-flight tool was not cancelled within 2s of the root's stop")
 	}
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, 1, childLLM.callCount(), "the stopped sub-agent made no further model call")
 }
 
 // --- tracing ---------------------------------------------------------------------

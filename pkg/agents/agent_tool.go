@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
@@ -311,26 +312,43 @@ func (t *AgentTool) input(params *ToolCall, threadID, previousRunID string, mess
 }
 
 // run runs the sub-agent to its answer, which is the call's result.
+//
+// The call's ctx ends when the caller's run is stopped, and that stops the
+// sub-agent's run too. The sub-agent runs on a ctx that is never cancelled,
+// so it ends as a stopped run does rather than dying mid-save.
 func (t *AgentTool) run(ctx context.Context, params *ToolCall, input *AgentInput) (*ToolCallResponse, error) {
+	if input.StreamID == "" {
+		input.StreamID = uuid.NewString()
+	}
+	if broker := t.agent.StreamBroker(); broker != nil {
+		stopWatch := context.AfterFunc(ctx, func() {
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = broker.Stop(stopCtx, input.StreamID)
+		})
+		defer stopWatch()
+	}
+	runCtx := context.WithoutCancel(ctx)
+
 	var result *AgentOutput
 	var err error
 	if t.withoutTracing {
-		result, err = t.agent.ExecuteWithoutTrace(ctx, input)
-		if err != nil {
-			return nil, err
-		}
+		result, err = t.agent.ExecuteWithoutTrace(runCtx, input)
 	} else {
-		handle, err := t.agent.Execute(ctx, input)
-		if err != nil {
-			return nil, err
+		var handle *AgentHandle
+		if handle, err = t.agent.Execute(runCtx, input); err == nil {
+			// The parent agent reports tool output, not chunks. Result drains
+			// the sub-agent's chunk stream and returns the aggregated output.
+			result, err = handle.Result()
 		}
-
-		// The parent agent reports tool output, not chunks. Result drains
-		// the sub-agent's chunk stream and returns the aggregated output.
-		result, err = handle.Result()
-		if err != nil {
-			return nil, err
-		}
+	}
+	// A sub-agent that ended because its caller was stopped was cancelled,
+	// whatever it answered.
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	return t.responseFromResult(params, result, input.ThreadID)

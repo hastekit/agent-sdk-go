@@ -255,8 +255,8 @@ func TestFeatureCheck_StopWhileToolRunning(t *testing.T) {
 	assert.Contains(t, text, "stopped by the user while this tool was running")
 }
 
-// 8b. Stopping a run while it waits on a sync sub-agent ends the parent run.
-// Whether the child's own run is stopped is recorded too.
+// 8b. Stopping a run while it waits on a sync sub-agent ends the parent run
+// and stops the child's run.
 func TestFeatureCheck_StopWhileSyncSubAgentRunning(t *testing.T) {
 	broker := streambroker.NewMemoryStreamBroker()
 	started := make(chan struct{})
@@ -294,10 +294,11 @@ func TestFeatureCheck_StopWhileSyncSubAgentRunning(t *testing.T) {
 	t.Logf("parent stopped after %s", time.Since(begin))
 	select {
 	case <-childCancelled:
-		t.Logf("child's running tool was cancelled")
 	case <-time.After(3 * time.Second):
-		t.Logf("OBSERVATION: the child's run was NOT stopped when the parent was (its tool still running)")
+		t.Fatal("the child's run was not stopped when the parent was (its tool still running)")
 	}
+	time.Sleep(200 * time.Millisecond)
+	assert.Len(t, childLLM.Seen(), 1, "the stopped child made no further model call")
 }
 
 func fcOutputText(out *agents.AgentOutput) string {

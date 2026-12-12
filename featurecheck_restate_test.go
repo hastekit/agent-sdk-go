@@ -802,9 +802,12 @@ func TestZZRestate_StopWhileWaitingOnSyncSubAgent(t *testing.T) {
 	t.Logf("parent ended %s after stop, status=%s", time.Since(begin), out.Status)
 	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 	assert.Len(t, parentProvider.Seen(), 1, "parent made no model call after the stop")
+	require.Eventually(t, func() bool {
+		cs := log.of("child_slow")
+		return len(cs) == 1 && cs[0].Cancelled
+	}, 10*time.Second, 100*time.Millisecond, "the child's tool was cancelled with the parent's stop")
 	time.Sleep(2 * time.Second)
-	cs := log.of("child_slow")
-	t.Logf("child tool cancelled=%v, child model calls=%d", len(cs) == 1 && cs[0].Cancelled, len(childProvider.Seen()))
+	assert.Len(t, childProvider.Seen(), 1, "the stopped child made no further model call")
 }
 
 func TestZZRestate_StopAsyncSubAgentRun(t *testing.T) {
@@ -1082,7 +1085,9 @@ func TestZZLocal_StopWhileWaitingOnSyncSubAgent(t *testing.T) {
 	defer cancel()
 	out, err := handle.Wait(ctx)
 	require.NoError(t, err)
-	time.Sleep(2 * time.Second)
-	cs := log.of("child_slow")
-	t.Logf("local: parent ended %s after stop, status=%s; child tool cancelled=%v", time.Since(begin), out.Status, len(cs) == 1 && cs[0].Cancelled)
+	t.Logf("local: parent ended %s after stop, status=%s", time.Since(begin), out.Status)
+	require.Eventually(t, func() bool {
+		cs := log.of("child_slow")
+		return len(cs) == 1 && cs[0].Cancelled
+	}, 5*time.Second, 50*time.Millisecond, "local: the child's tool was cancelled with the parent's stop")
 }
