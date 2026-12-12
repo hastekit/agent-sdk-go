@@ -1,3 +1,5 @@
+//go:build featurecheck
+
 package temporal_agent_builder_test
 
 import (

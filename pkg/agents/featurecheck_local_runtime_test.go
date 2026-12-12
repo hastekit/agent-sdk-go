@@ -1,3 +1,5 @@
+//go:build featurecheck
+
 package agents_test
 
 // Feature checks: the agent loop's features exercised under the local
@@ -155,7 +157,7 @@ func waitDone(t *testing.T, done <-chan struct{}, what string) {
 // A waited-on sub-agent (a separate agent, each on the local runtime) acts for
 // the caller's principal and gets its forwarded props, app state and turn
 // context, on its tool calls and its model calls.
-func TestFeaturecheck_SyncSubAgentGetsTheCallersIdentityAndProps(t *testing.T) {
+func TestFeatureCheck_SyncSubAgentGetsTheCallersIdentityAndProps(t *testing.T) {
 	probe := newFcProbe("probe", false)
 	childLLM := &routedLLM{route: func(_ agents.ModelCall, _ *responses.Request, n int) *responses.Response {
 		return []*responses.Response{toolCallResponse("call_probe", "probe", "{}"), textResponse("child answer")}[min(n, 1)]
@@ -193,7 +195,7 @@ func TestFeaturecheck_SyncSubAgentGetsTheCallersIdentityAndProps(t *testing.T) {
 // the background (async). The copy acts for the run's principal and gets its
 // forwarded props (MCP per-call meta reads {{ForwardedProps.x}}), app state
 // and turn context; its answer reaches the caller.
-func TestFeaturecheck_SelfSpawnCopyGetsTheRunsIdentityAndProps(t *testing.T) {
+func TestFeatureCheck_SelfSpawnCopyGetsTheRunsIdentityAndProps(t *testing.T) {
 	for _, async := range []bool{false, true} {
 		t.Run(map[bool]string{false: "sync", true: "async"}[async], func(t *testing.T) {
 			root := "thread-spawn-" + map[bool]string{false: "sync", true: "async"}[async]
@@ -243,7 +245,7 @@ func TestFeaturecheck_SelfSpawnCopyGetsTheRunsIdentityAndProps(t *testing.T) {
 
 // A waited-on sub-agent's approval pauses the root, and the approval resumes
 // both, under the local runtime; the child's tool runs for the principal.
-func TestFeaturecheck_ApprovalInSyncSubAgentBubblesAndResolves(t *testing.T) {
+func TestFeatureCheck_ApprovalInSyncSubAgentBubblesAndResolves(t *testing.T) {
 	danger := newFcProbe("child_danger", true)
 	childLLM := &scriptedLLM{script: []*responses.Response{
 		toolCallResponse("call_child_danger", "child_danger", "{}"),
@@ -277,7 +279,7 @@ func TestFeaturecheck_ApprovalInSyncSubAgentBubblesAndResolves(t *testing.T) {
 
 // A form elicitation raised inside a waited-on self-spawned copy pauses the
 // root with the form, and the submitted form reaches the copy's tool.
-func TestFeaturecheck_ElicitationInSelfSpawnedCopyBubblesAndResolves(t *testing.T) {
+func TestFeatureCheck_ElicitationInSelfSpawnedCopyBubblesAndResolves(t *testing.T) {
 	const root = "thread-spawn-elicit"
 	book := newElicitingTool("book_flight")
 	model := &routedLLM{route: func(call agents.ModelCall, _ *responses.Request, n int) *responses.Response {
@@ -313,7 +315,7 @@ func TestFeaturecheck_ElicitationInSelfSpawnedCopyBubblesAndResolves(t *testing.
 
 // A copy working in the background cannot be asked: its approval is reported
 // as its answer, the tool never runs, and nothing hangs.
-func TestFeaturecheck_ApprovalInAsyncSelfSpawnedCopyIsReported(t *testing.T) {
+func TestFeatureCheck_ApprovalInAsyncSelfSpawnedCopyIsReported(t *testing.T) {
 	const root = "thread-spawn-async-approval"
 	danger := newFcProbe("danger", true)
 	model := &routedLLM{route: func(call agents.ModelCall, _ *responses.Request, n int) *responses.Response {
@@ -350,7 +352,7 @@ func TestFeaturecheck_ApprovalInAsyncSelfSpawnedCopyIsReported(t *testing.T) {
 // approval pauses the run, and a resume sent to the root agent (as a host
 // addressing the thread's agent does) reaches the specialist with
 // StickyHandoff on.
-func TestFeaturecheck_HandoffWithStateAndApproval(t *testing.T) {
+func TestFeatureCheck_HandoffWithStateAndApproval(t *testing.T) {
 	hist := fcHistory()
 	broker := streambroker.NewMemoryStreamBroker()
 	bDanger := newFcProbe("b_danger", true)
@@ -397,7 +399,7 @@ func TestFeaturecheck_HandoffWithStateAndApproval(t *testing.T) {
 // A background task under the local runtime: the call answers at once, its
 // progress is published on the task's stream, and its result wakes the
 // thread for the same principal, props and context.
-func TestFeaturecheck_BackgroundToolProgressAndWake(t *testing.T) {
+func TestFeatureCheck_BackgroundToolProgressAndWake(t *testing.T) {
 	tool := newBackgroundTool("index", "task-1")
 	tool.progress = []agents.ToolProgress{{Progress: 1, Total: 2, Message: "half"}, {Progress: 2, Total: 2, Message: "all"}}
 	recorded := &modelCalls{}
@@ -444,7 +446,7 @@ func TestFeaturecheck_BackgroundToolProgressAndWake(t *testing.T) {
 // --- steering ------------------------------------------------------------------
 
 // A message queued on a running run's stream joins it at its next model call.
-func TestFeaturecheck_SteeringJoinsTheRunningRun(t *testing.T) {
+func TestFeatureCheck_SteeringJoinsTheRunningRun(t *testing.T) {
 	const streamID = "fc-steer-stream"
 	broker := streambroker.NewMemoryStreamBroker()
 	gather := newFakeTool("gather", false, "gather done")
@@ -469,7 +471,7 @@ var threadIDPattern = regexp.MustCompile(`Thread ID: ([0-9a-f-]{36})`)
 
 // A follow-up to an async self-spawned copy still at work is steered into its
 // current task: no second task, and the copy's next model call reads it.
-func TestFeaturecheck_SteeringAnAsyncSelfSpawnedCopy(t *testing.T) {
+func TestFeatureCheck_SteeringAnAsyncSelfSpawnedCopy(t *testing.T) {
 	const root = "thread-fc-steer-copy"
 	slowStarted, release := make(chan struct{}), make(chan struct{})
 	var startOnce sync.Once
@@ -540,7 +542,7 @@ func TestFeaturecheck_SteeringAnAsyncSelfSpawnedCopy(t *testing.T) {
 // Stopping the root while a waited-on sub-agent is at work ends the root run
 // with the cancellation notice and no further model call, and stops the
 // sub-agent's run too.
-func TestFeaturecheck_StopRootWhileSubAgentWorks(t *testing.T) {
+func TestFeatureCheck_StopRootWhileSubAgentWorks(t *testing.T) {
 	const streamID = "fc-stop-root"
 	broker := streambroker.NewMemoryStreamBroker()
 	started := make(chan struct{})
@@ -608,7 +610,7 @@ func (a answeringGateway) HandleStreamingRequest(gateway.StreamingRequestHandler
 // Through a gateway client with tracing, every model call of the root and of
 // its sub-agent is a span stamped with the run's principal, in the root's
 // trace beside the agents' invoke_agent and execute_tool spans.
-func TestFeaturecheck_TracingCarriesThePrincipalForRootAndChild(t *testing.T) {
+func TestFeatureCheck_TracingCarriesThePrincipalForRootAndChild(t *testing.T) {
 	exporter := recordingSpans(t)
 	provider := testutil.NewScriptedProvider(
 		testutil.Step{Tool: "child_agent", Arguments: `{"message":"do it"}`},
@@ -661,7 +663,7 @@ func TestFeaturecheck_TracingCarriesThePrincipalForRootAndChild(t *testing.T) {
 
 // A deferred tool activated with ToolSearch stays offered across an approval
 // pause and resume, into the next turn, and to an agent handed the run.
-func TestFeaturecheck_DeferredActivationAcrossPauseTurnsAndHandoff(t *testing.T) {
+func TestFeatureCheck_DeferredActivationAcrossPauseTurnsAndHandoff(t *testing.T) {
 	sendEmail := deferredTool("send_email", "Send an email").(*fakeTool)
 	sendEmail.RequiresApproval = true
 	sendEmail.execute = func(_ context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -706,7 +708,7 @@ func TestFeaturecheck_DeferredActivationAcrossPauseTurnsAndHandoff(t *testing.T)
 
 // App state and tool records last for the thread across turns, and across an
 // approval pause in between; forwarded props stay with their request.
-func TestFeaturecheck_AppStateAndToolStateAcrossTurnsAndPause(t *testing.T) {
+func TestFeatureCheck_AppStateAndToolStateAcrossTurnsAndPause(t *testing.T) {
 	var mu sync.Mutex
 	var seen []fcSeen
 	note := newFakeTool("note", true, "noted")

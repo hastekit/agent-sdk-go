@@ -1,3 +1,5 @@
+//go:build featurecheck
+
 package temporal_runtime
 
 // Feature-check helpers: a scripted, principal-recording LLM, a probe tool,
