@@ -22,7 +22,7 @@ var (
 	// ErrStopped is what Execute returns for an occurrence that was stopped.
 	ErrStopped = errors.New("routine run stopped")
 	// ErrNotRunning refuses to stop a routine that has no occurrence running.
-	ErrNotRunning = fmt.Errorf("%w: routine has no running occurrence", ErrConflict)
+	ErrNotRunning = errors.New("routine has no running occurrence")
 )
 
 type Schedule struct {

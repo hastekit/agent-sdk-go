@@ -155,7 +155,7 @@ func respond(w http.ResponseWriter, status int, v any, err error) {
 		case errors.Is(err, ErrInvalid):
 			status = 400
 			message = err.Error()
-		case errors.Is(err, ErrConflict):
+		case errors.Is(err, ErrConflict), errors.Is(err, ErrNotRunning):
 			status = 409
 			message = err.Error()
 		}
