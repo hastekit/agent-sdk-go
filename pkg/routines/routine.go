@@ -19,6 +19,10 @@ var (
 	ErrNotFound = errors.New("routine not found")
 	ErrConflict = errors.New("routine changed concurrently")
 	ErrInvalid  = errors.New("invalid routine")
+	// ErrStopped is what Execute returns for an occurrence that was stopped.
+	ErrStopped = errors.New("routine run stopped")
+	// ErrNotRunning refuses to stop a routine that has no occurrence running.
+	ErrNotRunning = fmt.Errorf("%w: routine has no running occurrence", ErrConflict)
 )
 
 type Schedule struct {
@@ -113,6 +117,12 @@ type Store interface {
 type Executor interface {
 	HasAgent(ctx context.Context, namespace, name string) (bool, error)
 	Execute(context.Context, Routine, Run) error
+}
+
+// RunStopper is an Executor that can stop an occurrence while it runs. Execute
+// then returns ErrStopped for it.
+type RunStopper interface {
+	StopRun(context.Context, Routine, Run) error
 }
 
 type Service struct {

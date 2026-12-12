@@ -36,7 +36,25 @@ type AgentExecutor struct {
 	PrincipalResolver func(context.Context, Routine) (agents.Principal, error)
 }
 
-var _ AgentLister = (*AgentExecutor)(nil)
+var (
+	_ AgentLister = (*AgentExecutor)(nil)
+	_ RunStopper  = (*AgentExecutor)(nil)
+)
+
+// StopRun stops the occurrence's agent run through its thread's stream.
+func (e *AgentExecutor) StopRun(ctx context.Context, r Routine, run Run) error {
+	if e == nil || e.Registry == nil {
+		return errors.New("no agent registry")
+	}
+	agent, ok, err := e.Registry.Agent(ctx, r.Namespace, r.Agent)
+	if err != nil {
+		return fmt.Errorf("load agent %q: %w", r.Agent, err)
+	}
+	if !ok {
+		return fmt.Errorf("agent %q no longer available", r.Agent)
+	}
+	return agent.Stop(ctx, agents.StreamIDForThread(r.Namespace, run.ID))
+}
 
 func (e *AgentExecutor) HasAgent(ctx context.Context, namespace, name string) (bool, error) {
 	if e == nil || e.Registry == nil {
@@ -77,12 +95,20 @@ func (e *AgentExecutor) Execute(ctx context.Context, r Routine, run Run) error {
 			return err
 		}
 	}
+	// The thread's own stream, so StopRun can reach the occurrence.
+	stream := agents.StreamIDForThread(r.Namespace, run.ID)
 	result, err := agent.Run(ctx, &agents.AgentInput{
 		GroupID: r.ID, Namespace: r.Namespace, ThreadID: run.ID, ConversationID: run.ID, RunID: run.AgentRunID,
 		Message:        history.Message{ID: run.ID, SenderID: "routine:" + r.ID, Messages: []responses.InputMessageUnion{responses.UserMessage(r.Instruction)}},
 		ForwardedProps: props,
 		Principal:      who,
+		StreamID:       stream,
 	})
+	if ctx.Err() == nil {
+		if stopped, _ := agent.StreamBroker().IsStopped(ctx, stream); stopped {
+			return ErrStopped
+		}
+	}
 	if err != nil {
 		return err
 	}

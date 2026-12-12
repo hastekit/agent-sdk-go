@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,6 +30,10 @@ type Scheduler interface {
 	Status(context.Context, string, string) (RoutineState, error)
 	// RunNow queues an enabled routine without changing its scheduled occurrence.
 	RunNow(context.Context, string, string) (Run, error)
+	// StopRun stops the routine's running occurrence, which is then recorded
+	// as stopped; later occurrences are unaffected. ErrNotRunning when none is
+	// running.
+	StopRun(context.Context, string, string) (Run, error)
 }
 
 type SchedulerConfig struct {
@@ -126,6 +131,24 @@ type stateBackend interface {
 	Save(context.Context, string, scheduledRoutine) error
 	Delete(context.Context, string) error
 	Due(context.Context, time.Time) ([]string, error)
+}
+
+// runQueue is a backend other processes can queue manual runs on, for the
+// scheduler that owns it to take up.
+type runQueue interface {
+	queuedRuns(context.Context) ([]queuedRun, error)
+	dropQueuedRuns(context.Context, int) error
+}
+
+type queuedRun struct {
+	Namespace string `json:"namespace"`
+	ID        string `json:"id"`
+	Run       Run    `json:"run"`
+}
+
+func newManualRun() Run {
+	now := time.Now().UTC()
+	return Run{ID: uuid.NewString(), Manual: true, ScheduledAt: now, RetryAt: now, Status: "queued"}
 }
 
 type manualRequest struct {
@@ -303,8 +326,74 @@ func (e *schedulerEngine) run(ctx context.Context) error {
 		}
 		return nil
 	}
+	// enqueue makes run the routine's pending run; an empty run is a new one.
+	enqueue := func(reqCtx context.Context, ns, id string, run Run) (Run, error) {
+		if err := reqCtx.Err(); err != nil {
+			return Run{}, err
+		}
+		definition, err := e.service.Get(reqCtx, ns, id)
+		if err != nil {
+			return Run{}, err
+		}
+		if !definition.Enabled {
+			return Run{}, fmt.Errorf("%w: resume the routine before running it", ErrConflict)
+		}
+		k := key(ns, id)
+		r, ok := rows[k]
+		if active[k] != nil || (ok && r.State.Pending != nil) {
+			return Run{}, fmt.Errorf("%w: routine already has a pending run", ErrConflict)
+		}
+		if !ok || r.Routine.Version != definition.Version {
+			r, err = newScheduled(definition, time.Now().UTC())
+			if err != nil {
+				return Run{}, err
+			}
+		}
+		if r.State.Paused {
+			return Run{}, fmt.Errorf("%w: routine is waiting for input", ErrConflict)
+		}
+		if run.ID == "" {
+			run = newManualRun()
+		}
+		r.State = copyState(r.State)
+		r.State.Pending = &run
+		if err := e.backend.Save(ctx, k, r); err != nil {
+			return Run{}, err
+		}
+		rows[k] = r
+		return run, nil
+	}
+	// takeQueued moves the manual runs other processes queued onto their
+	// routines. One already taken, by a poll that died before dropping it from
+	// the queue, is not taken twice.
+	takeQueued := func() error {
+		queue, ok := e.backend.(runQueue)
+		if !ok {
+			return nil
+		}
+		queued, err := queue.queuedRuns(ctx)
+		if err != nil || len(queued) == 0 {
+			return err
+		}
+		for _, q := range queued {
+			if q.ID == "" {
+				continue
+			}
+			if r, ok := rows[key(q.Namespace, q.ID)]; ok && (r.State.Pending != nil && r.State.Pending.ID == q.Run.ID ||
+				r.State.LastRun != nil && r.State.LastRun.ID == q.Run.ID) {
+				continue
+			}
+			if _, err := enqueue(ctx, q.Namespace, q.ID, q.Run); err != nil {
+				slog.WarnContext(ctx, "queued routine run dropped", slog.String("routine_id", q.ID), slog.String("run_id", q.Run.ID), slog.Any("error", err))
+			}
+		}
+		return queue.dropQueuedRuns(ctx, len(queued))
+	}
 	tick := func() error {
 		if err := reconcile(); err != nil {
+			return err
+		}
+		if err := takeQueued(); err != nil {
 			return err
 		}
 		return dispatch()
@@ -323,41 +412,6 @@ func (e *schedulerEngine) run(ctx context.Context) error {
 		close(stopped)
 		e.manualMu.Unlock()
 	}()
-	enqueue := func(req manualRequest) (Run, error) {
-		if err := req.ctx.Err(); err != nil {
-			return Run{}, err
-		}
-		definition, err := e.service.Get(req.ctx, req.ns, req.id)
-		if err != nil {
-			return Run{}, err
-		}
-		if !definition.Enabled {
-			return Run{}, fmt.Errorf("%w: resume the routine before running it", ErrConflict)
-		}
-		k := key(req.ns, req.id)
-		r, ok := rows[k]
-		if active[k] != nil || (ok && r.State.Pending != nil) {
-			return Run{}, fmt.Errorf("%w: routine already has a pending run", ErrConflict)
-		}
-		if !ok || r.Routine.Version != definition.Version {
-			r, err = newScheduled(definition, time.Now().UTC())
-			if err != nil {
-				return Run{}, err
-			}
-		}
-		if r.State.Paused {
-			return Run{}, fmt.Errorf("%w: routine is waiting for input", ErrConflict)
-		}
-		now := time.Now().UTC()
-		run := Run{ID: uuid.NewString(), Manual: true, ScheduledAt: now, RetryAt: now, Status: "queued"}
-		r.State = copyState(r.State)
-		r.State.Pending = &run
-		if err := e.backend.Save(ctx, k, r); err != nil {
-			return Run{}, err
-		}
-		rows[k] = r
-		return run, nil
-	}
 	timer := time.NewTicker(e.config.PollInterval)
 	defer timer.Stop()
 	for {
@@ -365,7 +419,7 @@ func (e *schedulerEngine) run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case req := <-requests:
-			run, err := enqueue(req)
+			run, err := enqueue(req.ctx, req.ns, req.id, Run{})
 			req.reply <- manualResult{run, err}
 			if err == nil {
 				if err := dispatch(); err != nil {
@@ -420,6 +474,10 @@ func executeAttempt(ctx context.Context, executor Executor, r Routine, run Run, 
 func finishAttempt(r scheduledRoutine, err error, now time.Time, c SchedulerConfig) (scheduledRoutine, error) {
 	r.State = copyState(r.State)
 	run := r.State.Pending
+	stopped := errors.Is(err, ErrStopped)
+	if stopped {
+		err = nil
+	}
 	if err != nil && !errors.Is(err, ErrPaused) && run.Attempts < c.MaxAttempts {
 		run.Status = "retrying"
 		run.Error = err.Error()
@@ -432,6 +490,9 @@ func finishAttempt(r scheduledRoutine, err error, now time.Time, c SchedulerConf
 	if err != nil {
 		run.Status = "failed"
 		run.Error = err.Error()
+	}
+	if stopped {
+		run.Status = "stopped"
 	}
 	r.State.LastRun = run
 	r.State.Pending = nil
@@ -501,6 +562,38 @@ func (s *LocalScheduler) Status(ctx context.Context, ns, id string) (RoutineStat
 }
 
 var _ Scheduler = (*LocalScheduler)(nil)
+
+func (s *LocalScheduler) StopRun(ctx context.Context, ns, id string) (Run, error) {
+	return stopRunning(ctx, s.engine.service, s.Status, ns, id)
+}
+
+// stopRunning asks the executor to stop the routine's running occurrence. The
+// scheduler running it records the outcome when the attempt returns.
+func stopRunning(ctx context.Context, service *Service, status func(context.Context, string, string) (RoutineState, error), ns, id string) (Run, error) {
+	r, err := service.Get(ctx, ns, id)
+	if err != nil {
+		return Run{}, err
+	}
+	state, err := status(ctx, ns, id)
+	if errors.Is(err, ErrNotFound) {
+		return Run{}, ErrNotRunning
+	}
+	if err != nil {
+		return Run{}, err
+	}
+	if state.Pending == nil || state.Pending.Status != "running" {
+		return Run{}, ErrNotRunning
+	}
+	stopper, ok := service.executor.(RunStopper)
+	if !ok {
+		return Run{}, errors.New("the routine executor cannot stop a running occurrence")
+	}
+	run := *state.Pending
+	if err := stopper.StopRun(ctx, r, run); err != nil {
+		return Run{}, err
+	}
+	return run, nil
+}
 
 func (s *LocalScheduler) RunNow(ctx context.Context, ns, id string) (Run, error) {
 	return s.engine.runNow(ctx, ns, id)

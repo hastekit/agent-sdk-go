@@ -13,7 +13,9 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
-func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
+// testRunNow runs a manual run through HTTP. stoppedCode is the answer before
+// the scheduler runs (0: not checked).
+func testRunNow(t *testing.T, stoppedCode int, makeScheduler func(*Service) Scheduler) {
 	t.Helper()
 	ctx := context.Background()
 	release := make(chan struct{})
@@ -43,8 +45,10 @@ func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
 		handler.ServeHTTP(response, req)
 		return response
 	}
-	if res := request("tenant"); res.Code != 503 {
-		t.Fatalf("stopped scheduler: %d %s", res.Code, res.Body.String())
+	if stoppedCode != 0 {
+		if res := request("tenant"); res.Code != stoppedCode {
+			t.Fatalf("stopped scheduler: %d %s", res.Code, res.Body.String())
+		}
 	}
 	stop := startScheduler(t, scheduler)
 	defer stop()
@@ -95,13 +99,14 @@ func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
 }
 
 func TestLocalRunNowHTTP(t *testing.T) {
-	testRunNow(t, func(service *Service) Scheduler {
+	testRunNow(t, 503, func(service *Service) Scheduler {
 		return NewLocalScheduler(service, testStateStore(t), SchedulerConfig{PollInterval: time.Millisecond})
 	})
 }
 func TestRedisRunNowHTTP(t *testing.T) {
 	client, prefix := redisTestClient(t)
-	testRunNow(t, func(service *Service) Scheduler {
+	// Queued for the scheduler instead; see TestRedisRunNowFromAnotherProcess.
+	testRunNow(t, 0, func(service *Service) Scheduler {
 		return NewRedisScheduler(service, client, RedisSchedulerConfig{Prefix: prefix, SchedulerConfig: SchedulerConfig{PollInterval: time.Millisecond}})
 	})
 }

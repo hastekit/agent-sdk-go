@@ -23,8 +23,10 @@ type HTTPConfig struct {
 
 // NewHTTPHandler exposes /routines and /routines/{id}, plus POST
 // /routines/{id}/pause and /resume, and GET /routines/agents. With a scheduler,
-// POST /routines/{id}/run durably queues a manual run and returns 202 with its ID.
-// The scheduler must be running in this process. Mount behind the
+// POST /routines/{id}/run durably queues a manual run and returns 202 with its ID;
+// POST /routines/{id}/stop stops the running occurrence (409 when none runs).
+// With the local scheduler both need it running in this process; the Redis
+// scheduler takes them from any process. Mount behind the
 // application's authentication middleware. A namespace is not authentication.
 func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 	if config.MaxBodyBytes <= 0 {
@@ -92,6 +94,10 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 				return
 			}
 			run, err := config.Scheduler.RunNow(r.Context(), ns, r.PathValue("id"))
+			respond(w, http.StatusAccepted, run, err)
+		}))
+		mux.HandleFunc("POST /routines/{id}/stop", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
+			run, err := config.Scheduler.StopRun(r.Context(), ns, r.PathValue("id"))
 			respond(w, http.StatusAccepted, run, err)
 		}))
 		mux.HandleFunc("GET /routines/{id}/status", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
