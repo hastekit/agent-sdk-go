@@ -151,6 +151,8 @@ export function createAGUITransport(
         ),
       runNow: (id, signal) =>
         routineRequest(`${routinePath(id)}/run`, "POST", undefined, signal),
+      stop: (id, signal) =>
+        routineRequest(`${routinePath(id)}/stop`, "POST", undefined, signal),
       status: (id, signal) =>
         routineRequest(`${routinePath(id)}/status`, "GET", undefined, signal),
       threads: async (id, signal) =>

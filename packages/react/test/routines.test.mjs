@@ -43,6 +43,7 @@ test("routine transport covers CRUD, scheduler operations, and history", async (
   await api.setEnabled("r/1", false, signal);
   await api.setEnabled("r/1", true, signal);
   await api.runNow("r/1", signal);
+  await api.stop("r/1", signal);
   await api.status("r/1", signal);
   assert.equal((await api.threads("r/1", signal))[0].agent_name, "original");
   assert.equal(await api.delete("r/1", signal), undefined);
@@ -59,6 +60,7 @@ test("routine transport covers CRUD, scheduler operations, and history", async (
       ["POST", "/api/agui/routines/r%2F1/pause"],
       ["POST", "/api/agui/routines/r%2F1/resume"],
       ["POST", "/api/agui/routines/r%2F1/run"],
+      ["POST", "/api/agui/routines/r%2F1/stop"],
       ["GET", "/api/agui/routines/r%2F1/status"],
       ["GET", "/api/agui/routines/r%2F1/threads"],
       ["DELETE", "/api/agui/routines/r%2F1"],
