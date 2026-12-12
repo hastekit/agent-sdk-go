@@ -94,16 +94,12 @@ func NewMCPNode(id string, cfg MCPNodeConfig) (Node, error) {
 				return nil, "", err
 			}
 			message := nodeCall(in, id, cfg.Tool, string(encoded))
-			cloned, err := integrationContext(in)
-			if err != nil {
-				return nil, "", err
-			}
-			call = agents.ToolCall{FunctionCallMessage: &message, Namespace: namespace(in), ThreadID: metadataString(in, "thread_id"), SessionID: metadataString(in, "session_id"), RunContext: cloned.(map[string]any), State: map[string]string{}}
+			call = agents.ToolCall{FunctionCallMessage: &message, Namespace: namespace(in), Principal: in.Principal.Clone(), ThreadID: metadataString(in, "thread_id"), ConversationID: metadataString(in, "session_id"), ForwardedProps: in.ForwardedProps, AppState: in.AppState}
 		}
 		if call.FunctionCallMessage == nil {
 			return nil, "", fmt.Errorf("missing MCP continuation call")
 		}
-		_, listed, err := server.ListTools(ctx, call.Namespace, call.RunContext)
+		_, listed, err := server.ListTools(ctx, call.Scope())
 		if err != nil {
 			return nil, "", err
 		}
@@ -144,12 +140,11 @@ func NewMCPNode(id string, cfg MCPNodeConfig) (Node, error) {
 			return nil, "", fmt.Errorf("background MCP tool results are not supported by workflow nodes")
 		}
 		if len(result.Interrupts) > 0 {
-			if call.State == nil {
-				call.State = map[string]string{}
+			// The tool's records travel with the paused call to its resume.
+			if call.RunState == nil {
+				call.RunState = agentstate.NewRunState()
 			}
-			for k, v := range result.StateUpdates {
-				call.State[k] = v
-			}
+			call.RunState.ApplyToolState(result.ToolStateUpdates)
 			return nil, "", Pause(map[string]any{"call": call, "interrupts": result.Interrupts})
 		}
 		return result.FunctionCallOutputMessage, DefaultPort, nil
@@ -195,11 +190,7 @@ func NewAgentNode(id string, cfg AgentNodeConfig) (Node, error) {
 			if !ok {
 				return nil, "", fmt.Errorf("agent message must be a string")
 			}
-			cloned, err := integrationContext(in)
-			if err != nil {
-				return nil, "", err
-			}
-			request = agents.AgentInput{Namespace: namespace(in), ThreadID: nodeCall(in, id, "", "").CallID, SessionID: metadataString(in, "session_id"), RunContext: cloned.(map[string]any), Message: history.Message{Messages: []responses.InputMessageUnion{{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: &text}}}}}}
+			request = agents.AgentInput{Namespace: namespace(in), Principal: in.Principal.Clone(), ThreadID: nodeCall(in, id, "", "").CallID, ConversationID: metadataString(in, "session_id"), ForwardedProps: in.ForwardedProps, AppState: in.AppState, Message: history.Message{Messages: []responses.InputMessageUnion{{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: &text}}}}}}
 		}
 		result, err := agent.Run(ctx, &request)
 		if err != nil {
@@ -219,15 +210,4 @@ func NewAgentNode(id string, cfg AgentNodeConfig) (Node, error) {
 		return result, DefaultPort, nil
 	}
 	return n, nil
-}
-
-// Preserve application run context for credential providers and nested agents.
-func integrationContext(in *Input) (any, error) {
-	if raw, exists := in.RunContext["context"]; exists {
-		if parent, ok := raw.(map[string]any); ok && parent != nil {
-			return jsonValue(parent)
-		}
-		return map[string]any{}, nil
-	}
-	return jsonValue(in.RunContext)
 }

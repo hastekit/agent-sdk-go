@@ -30,11 +30,11 @@ func TestBuildAgentWrapsOnlyThePicks(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, real.Tools, 1)
 	assert.Equal(t, testutil.FixturePickedTool, real.Tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
-	skills, err := real.SkillClient.ListSkills(ctx, testutil.FixtureNamespace, nil)
+	skills, err := real.SkillClient.ListSkills(ctx, agents.Scope{Namespace: testutil.FixtureNamespace})
 	require.NoError(t, err)
 	require.Len(t, skills, 1)
 	assert.Equal(t, testutil.FixturePickedSkill, skills[0].Name)
-	_, tools, err := real.MCPClient.ListTools(ctx, testutil.FixtureNamespace, nil)
+	_, tools, err := real.MCPClient.ListTools(ctx, agents.Scope{Namespace: testutil.FixtureNamespace})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	assert.Equal(t, testutil.FixturePickedMCP, tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
@@ -112,7 +112,7 @@ func TestAsyncSubAgentIsWaitedOnByTheBackgroundService(t *testing.T) {
 	require.NoError(t, err)
 	call := &agents.ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{ID: "call-1", CallID: "call-1", Name: testutil.FixtureAgent, Arguments: `{"message":"look it up"}`},
-		AgentName:           "orchestrator", Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", SessionID: "session-1",
+		AgentName:           "orchestrator", Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", ConversationID: "session-1",
 	}
 	started, err := real.Execute(ctx, call)
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestAsyncSubAgentIsWaitedOnByTheBackgroundService(t *testing.T) {
 	require.NoError(t, err)
 	result, err := waiting.AwaitTask(ctx, agents.BackgroundTaskRef{
 		TaskID: started.TaskID, CallID: "call-1", ToolName: testutil.FixtureAgent, AgentName: "orchestrator",
-		Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", SessionID: "session-1", Payload: started.TaskPayload,
+		Namespace: testutil.FixtureNamespace, ThreadID: "thread-1", ConversationID: "session-1", Payload: started.TaskPayload,
 	}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, result.Output)

@@ -20,7 +20,7 @@ type annotatedToolset struct{ tools []agents.Tool }
 
 func (s *annotatedToolset) GetName() string { return "annotated" }
 
-func (s *annotatedToolset) ListTools(ctx context.Context, namespace string, runContext map[string]any) ([]agents.Tool, error) {
+func (s *annotatedToolset) ListTools(ctx context.Context, scope agents.Scope) ([]agents.Tool, error) {
 	return s.tools, nil
 }
 
@@ -59,7 +59,7 @@ func TestListMCPToolsActivity_CarriesAnnotations(t *testing.T) {
 	env := suite.NewTestActivityEnvironment()
 	env.RegisterActivity(server.ListTools)
 
-	val, err := env.ExecuteActivity(server.ListTools, &agents.AgentInput{Namespace: "default", RunContext: map[string]any{}})
+	val, err := env.ExecuteActivity(server.ListTools, &agents.AgentInput{Namespace: "default"})
 	require.NoError(t, err)
 
 	var listing agents.MCPListing

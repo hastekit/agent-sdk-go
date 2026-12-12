@@ -19,6 +19,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2acompat/a2av0"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/stretchr/testify/require"
 )
@@ -190,7 +191,7 @@ func remoteCall(namespace, threadID string, state map[string]string, args string
 		AgentName:           "main",
 		Namespace:           namespace,
 		ThreadID:            threadID,
-		State:               state,
+		RunState:            &agentstate.RunState{ToolState: state},
 	}
 }
 
@@ -209,7 +210,7 @@ func applyState(state map[string]string, response *agents.ToolCallResponse) map[
 	for k, v := range state {
 		merged[k] = v
 	}
-	for k, v := range response.StateUpdates {
+	for k, v := range response.ToolStateUpdates {
 		merged[k] = v
 	}
 	return merged
@@ -243,7 +244,7 @@ func TestRemoteAgentTool_StreamedTaskAnswer(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "You asked: how do I reset my password?", resultText(t, response))
 	require.Equal(t, "call_1", response.CallID)
-	require.Empty(t, response.StateUpdates)
+	require.Empty(t, response.ToolStateUpdates)
 	require.Equal(t, []string{"Asking support", "Looking that up"}, progress.updates)
 
 	received := fake.messages()
@@ -365,8 +366,8 @@ func TestRemoteAgentTool_QuestionIsAnsweredByTheNextCall(t *testing.T) {
 	// A task that is over cannot be continued: the message starts another in
 	// the same conversation instead of failing.
 	stale := map[string]string{}
-	for key := range asked.StateUpdates {
-		stale[key] = asked.StateUpdates[key]
+	for key := range asked.ToolStateUpdates {
+		stale[key] = asked.ToolStateUpdates[key]
 	}
 	fresh, err := tool.Execute(t.Context(), remoteCall("acme", "thread-1", stale, `{"message":"and again"}`))
 	require.NoError(t, err)
@@ -404,7 +405,7 @@ func TestRemoteAgentTool_AuthorizationIsWaitedForAcrossCalls(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, resultText(t, still), "waiting for an authorization")
 	require.Contains(t, resultText(t, still), "the message of this call was not sent")
-	require.Empty(t, still.StateUpdates)
+	require.Empty(t, still.ToolStateUpdates)
 
 	close(authorized)
 	var done *agents.ToolCallResponse
@@ -660,7 +661,7 @@ func TestRemoteAgentTool_HeadersAreAllTheCallerSends(t *testing.T) {
 
 	call := remoteCall("acme", "thread-1", nil, `{"message":"hi"}`)
 	// What the run's caller supplied is not forwarded: only Headers decides.
-	call.RunContext = map[string]any{"Header": map[string]string{"X_User": "mallory", "Authorization": "Bearer theirs"}}
+	call.ForwardedProps = map[string]any{"Header": map[string]string{"X_User": "mallory", "Authorization": "Bearer theirs"}}
 	_, err := tool.Execute(t.Context(), call)
 	require.NoError(t, err)
 

@@ -48,7 +48,6 @@ func (t *CustomTool) Execute(ctx context.Context, params *agents.ToolCall) (*age
 				OfString: utils.Ptr("Bob"),
 			},
 		},
-		StateUpdates: map[string]string{},
 	}, nil
 }
 

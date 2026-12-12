@@ -35,7 +35,7 @@ func TestBackgroundMiddlewareWrapsTheWait(t *testing.T) {
 				BaseTool: &agents.BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{Name: "render"}}},
 				wait: func(ctx context.Context, ref agents.BackgroundTaskRef) (agents.BackgroundResult, error) {
 					order = append(order, "wait")
-					require.Equal(t, "updated", ref.RunContext["value"])
+					require.Equal(t, "updated", ref.ForwardedProps["value"])
 					return agents.BackgroundResult{Output: agents.BackgroundText("finished")}, nil
 				},
 			}
@@ -49,17 +49,17 @@ func TestBackgroundMiddlewareWrapsTheWait(t *testing.T) {
 						return agents.ToolCallResult(call, "cached"), nil
 					}
 					copy := *call
-					copy.RunContext = map[string]any{"value": "updated"}
+					copy.ForwardedProps = map[string]any{"value": "updated"}
 					result, err := next(ctx, tool, &copy)
 					order = append(order, "after")
 					return result, err
 				}
 			})
 			bound := agents.WrapBackgroundTool("specialist", tool, middleware)
-			ref := agents.BackgroundTaskRef{AgentName: "owner", Namespace: "tenant", ToolName: "render", RunContext: map[string]any{"value": "original"}}
+			ref := agents.BackgroundTaskRef{AgentName: "owner", Namespace: "tenant", ToolName: "render", ForwardedProps: map[string]any{"value": "original"}}
 			result, err := bound.AwaitTask(t.Context(), ref, nil)
 			require.NoError(t, err)
-			require.Equal(t, "original", ref.RunContext["value"])
+			require.Equal(t, "original", ref.ForwardedProps["value"])
 			if shortCircuit {
 				require.Equal(t, []string{"before"}, order)
 				require.Equal(t, "cached", *result.Output.Output.OfString)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -41,9 +42,9 @@ type BackgroundTaskRef struct {
 	// After a handoff that is not the agent whose loop called the tool.
 	AgentName string `json:"agent_name"`
 
-	Namespace string `json:"namespace"`
-	ThreadID  string `json:"thread_id"`
-	SessionID string `json:"session_id"`
+	Namespace      string `json:"namespace"`
+	ThreadID       string `json:"thread_id"`
+	ConversationID string `json:"conversation_id"`
 	// GroupID is the calling thread's group, which threads the task starts
 	// join, as they would from the call itself.
 	GroupID string `json:"group_id,omitempty"`
@@ -62,9 +63,22 @@ type BackgroundTaskRef struct {
 	// is usually finished by the time the task is.
 	RunID string `json:"run_id,omitempty"`
 
-	// RunContext is the run context of the call that started the task, so a
-	// run started by its completion carries the same per-tenant data.
-	RunContext map[string]any `json:"run_context,omitempty"`
+	// ForwardedProps are those of the call that started the task, so a run
+	// started by its completion carries the same per-request data.
+	ForwardedProps map[string]any `json:"forwarded_props,omitempty"`
+
+	// AppState is the app's state when the task started, which an async
+	// sub-agent starts from, as a sync one does. The run its completion
+	// starts reads the thread's own instead.
+	AppState map[string]any `json:"app_state,omitempty"`
+
+	// Context is the context of the turn that started the task; the task's
+	// wait and the run its completion starts carry it.
+	Context []ContextItem `json:"context,omitempty"`
+
+	// Principal is who the run that started the task acts for; the task's
+	// wait and the run its completion starts act for the same.
+	Principal Principal `json:"principal,omitzero"`
 
 	// ClientTools are the tools the client offered the run that started the
 	// task. A run started by its completion offers them again: the server
@@ -380,15 +394,17 @@ func (s *backgroundSupervisor) deliver(ctx context.Context, agent *Agent, ref Ba
 	}
 
 	handle, err := agent.Execute(ctx, &AgentInput{
-		Namespace:   ref.Namespace,
-		ThreadID:    ref.ThreadID,
-		SessionID:   ref.SessionID,
-		StreamID:    ref.ThreadStreamID,
-		RunContext:  ref.RunContext,
-		Skills:      ref.Skills,
-		MCP:         ref.MCP,
-		ClientTools: ref.ClientTools,
-		Message:     msg,
+		Namespace:      ref.Namespace,
+		ThreadID:       ref.ThreadID,
+		ConversationID: ref.ConversationID,
+		StreamID:       ref.ThreadStreamID,
+		ForwardedProps: ref.ForwardedProps,
+		Context:        ref.Context,
+		Principal:      ref.Principal,
+		Skills:         ref.Skills,
+		MCP:            ref.MCP,
+		ClientTools:    ref.ClientTools,
+		Message:        msg,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to start a run for a background task result",
@@ -491,12 +507,15 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 		AgentName:      owner.Name,
 		Namespace:      in.Namespace,
 		ThreadID:       in.ThreadID,
-		SessionID:      in.SessionID,
+		ConversationID: in.ConversationID,
 		GroupID:        pe.ToolCall.GroupID,
 		TaskStreamID:   StreamIDForTask(in.Namespace, in.ThreadID, taskID),
 		ThreadStreamID: in.StreamID,
 		RunID:          runID,
-		RunContext:     in.RunContext,
+		ForwardedProps: in.ForwardedProps,
+		AppState:       maps.Clone(pe.ToolCall.AppState),
+		Context:        in.Context,
+		Principal:      in.Principal,
 		ClientTools:    slices.Clone(in.ClientTools),
 		MCP:            in.MCP.Clone(),
 		Skills:         SkillSelection{Disable: slices.Clone(in.Skills.Disable)},

@@ -156,10 +156,10 @@ func withCommand(command string, args ...string) serverOption {
 // environment this process already has — the command still needs to be findable,
 // so PATH and the rest are inherited rather than replaced.
 //
-// Values are templated against the run context the same way headers are, so a
-// per-run credential reaches the server it belongs to:
+// Values are templated against the scope the same way headers are, so the
+// process learns who it runs for:
 //
-//	mcpclient.WithEnv(map[string]string{"GITHUB_TOKEN": "{{github_token}}"})
+//	mcpclient.WithEnv(map[string]string{"TENANT": "{{Principal.Attributes.tenant}}"})
 func withEnv(env map[string]string) serverOption {
 	return func(srv *server) {
 		srv.Env = env
@@ -204,8 +204,11 @@ func withSchemaCache(cache SchemaCache) serverOption {
 }
 
 // withMeta configures tools/call metadata. String values (including nested maps
-// and arrays) use the same {{key}} templates as headers, resolved against each
-// ToolCall.RunContext at execution time. Non-string values retain their types.
+// and arrays) are {{key}} templates resolved per call, against the call's scope
+// over its turn's context and run context (agents.ToolCall.TemplateData):
+// metadata belongs to one call of one turn, where headers belong to the
+// connection. Non-string values
+// retain their types.
 // Resolved values never enter schema caches, tool descriptors, or connection keys.
 func withMeta(m map[string]any) serverOption {
 	return func(srv *server) {
@@ -254,8 +257,8 @@ func (srv *server) shareable(scope string) bool {
 	return scope == CacheScopePublic
 }
 
-func (srv *server) ListTools(ctx context.Context, namespace string, runContext map[string]any) ([]agents.Tool, error) {
-	conn, err := srv.connFor(ctx, namespace, runContext)
+func (srv *server) ListTools(ctx context.Context, scope agents.Scope) ([]agents.Tool, error) {
+	conn, err := srv.connFor(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -345,8 +348,8 @@ func (srv *server) cacheTTL(listing toolListing) time.Duration {
 // there is nothing to resolve: tool.Name is the name the server knows, already
 // free of any prefix the model-facing name carries. The current filter is checked
 // again because configuration edits can revoke a previously listed tool.
-func (srv *server) CallToolDirect(ctx context.Context, runContext map[string]any, tool *agents.BaseTool, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
-	// The call carries the execution namespace required to resolve credentials.
+func (srv *server) CallToolDirect(ctx context.Context, tool *agents.BaseTool, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
+	// The call carries the scope its connection is made for.
 	if params == nil {
 		return nil, errors.New("mcp: tool call is required")
 	}
@@ -358,15 +361,7 @@ func (srv *server) CallToolDirect(ctx context.Context, runContext map[string]any
 		return nil, fmt.Errorf("mcp: tool %q is excluded by the current filter for server %q", tool.Name, srv.Name)
 	}
 
-	// The run context comes in as its own argument on this path — a durable
-	// runtime's workflow holds only a serialized tool definition and calls back
-	// here to execute. Put it on the call so anything downstream reads it in
-	// the one place it reads it everywhere else.
-	if params.RunContext == nil {
-		params.RunContext = runContext
-	}
-
-	conn, err := srv.connFor(ctx, params.Namespace, runContext)
+	conn, err := srv.connFor(ctx, params.Scope())
 	if err != nil {
 		return nil, err
 	}
@@ -380,11 +375,11 @@ func (srv *server) CallToolDirect(ctx context.Context, runContext map[string]any
 }
 
 // InvalidateToolCache removes cached tool schemas for this MCP server.
-func (srv *server) InvalidateToolCache(ctx context.Context, namespace string, runContext map[string]any) error {
+func (srv *server) InvalidateToolCache(ctx context.Context, scope agents.Scope) error {
 	if srv.schemaCache == nil {
 		return nil
 	}
-	conn, err := srv.connFor(ctx, namespace, runContext)
+	conn, err := srv.connFor(ctx, scope)
 	if err != nil {
 		return err
 	}
@@ -393,25 +388,34 @@ func (srv *server) InvalidateToolCache(ctx context.Context, namespace string, ru
 }
 
 // connFor builds the description of this server that the transport and the pool
-// both work from. Headers and env are resolved against the run context here, so
-// a per-run credential reaches the server whichever transport carries it, and
-// so does the token source — see credentialsFor for why that matters under a
-// durable runtime.
-func (srv *server) connFor(ctx context.Context, namespace string, runContext map[string]any) (serverConn, error) {
-	tokens, principal, err := srv.credentialsFor(ctx, namespace, runContext)
+// both work from. Headers and env are resolved against the run's scope here,
+// never its run context, so a principal and a thread are all a connection
+// needs. The token source is resolved here too — see credentialsFor for why
+// that matters under a durable runtime.
+func (srv *server) connFor(ctx context.Context, scope agents.Scope) (serverConn, error) {
+	tokens, principal, err := srv.credentialsFor(ctx, scope)
 	if err != nil {
 		return serverConn{}, err
 	}
 
 	// Scope sessions by configuration owner without retaining configuration versions.
+	data := scope.TemplateData()
+	headers, err := resolveScoped(srv.Headers, data)
+	if err != nil {
+		return serverConn{}, fmt.Errorf("mcp: server %q header: %w", srv.Name, err)
+	}
+	env, err := resolveScoped(srv.Env, data)
+	if err != nil {
+		return serverConn{}, fmt.Errorf("mcp: server %q env: %w", srv.Name, err)
+	}
 	return serverConn{
 		Name:                 srv.Name,
 		Namespace:            srv.config.Namespace,
 		Transport:            srv.Transport,
 		Endpoint:             srv.Endpoint,
-		Headers:              srv.resolveHeaders(runContext),
+		Headers:              headers,
 		Command:              srv.Command,
-		Env:                  resolveTemplates(srv.Env, runContext),
+		Env:                  env,
 		TokenSource:          tokens,
 		Principal:            principal,
 		AuthorizationKey:     authorizationDigest(srv.config.Authorization, srv.credentials),
@@ -419,21 +423,21 @@ func (srv *server) connFor(ctx context.Context, namespace string, runContext map
 	}, nil
 }
 
-// resolveHeaders resolves template variables in headers using the runContext.
-func (srv *server) resolveHeaders(runContext map[string]any) map[string]string {
-	return resolveTemplates(srv.Headers, runContext)
-}
-
-// resolveTemplates fills a set of configured values in from the run context.
-func resolveTemplates(values map[string]string, runContext map[string]any) map[string]string {
+// resolveScoped fills a connection's headers or env in from the scope. A
+// template naming something a scope does not hold is a configuration error.
+func resolveScoped(values map[string]string, data map[string]any) (map[string]string, error) {
 	if len(values) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make(map[string]string, len(values))
 	for k, v := range values {
-		out[k] = utils.TryAndParseAsTemplate(v, runContext)
+		resolved, err := utils.ResolveTemplate(v, data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", k, err)
+		}
+		out[k] = resolved
 	}
-	return out
+	return out, nil
 }
 
 // schemaCacheKeys are the two keys a listing may live under.

@@ -55,6 +55,10 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 	if input == nil {
 		return nil, restate.TerminalError(fmt.Errorf("%w: no agent input", agentconfig.ErrInvalid))
 	}
+	// A run that names no namespace takes its principal's, as Agent.Run does.
+	if input.Namespace == "" {
+		input.Namespace = input.Principal.Namespace
+	}
 	if err := input.Snapshot.Check(input.Namespace); err != nil {
 		return nil, restate.TerminalError(err)
 	}
@@ -78,10 +82,13 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 		Hidden:         input.Hidden,
 		RunID:          input.RunID,
 		ThreadID:       input.ThreadID,
-		SessionID:      input.SessionID,
+		ConversationID: input.ConversationID,
 		PreviousRunID:  input.PreviousRunID,
 		Message:        input.Message,
-		RunContext:     input.RunContext,
+		ForwardedProps: input.ForwardedProps,
+		AppState:       input.AppState,
+		Context:        input.Context,
+		Principal:      input.Principal,
 		Skills:         input.Skills,
 		MCP:            input.MCP,
 		ClientTools:    input.ClientTools,
@@ -152,9 +159,9 @@ func (b *AgentBuilder) buildAgent(ctx restate.WorkflowContext, input *Input, str
 		DurableStep:  restate_runtime.NewRestateDurableStep(ctx),
 		// A task's wait outlives this run, so it goes to an invocation of the
 		// background service, carrying the snapshot; see background.go.
-		BackgroundRunner: &backgroundRunner{ctx: ctx, snapshot: input.Snapshot, providerConfigKey: input.ProviderConfigKey},
+		BackgroundRunner: &backgroundRunner{ctx: ctx, snapshot: input.Snapshot},
 	}
-	llm := restate_runtime.NewRestateLLM(ctx, real.LLM, input.ProviderConfigKey, b.broker, streamID, agents.ModelCallMiddlewaresOf(middlewares)...)
+	llm := restate_runtime.NewRestateLLM(ctx, real.LLM, b.broker, streamID, agents.ModelCallMiddlewaresOf(middlewares)...)
 	agent := agents.NewAgent(options).WithLLM(llm)
 	built[name] = agent
 

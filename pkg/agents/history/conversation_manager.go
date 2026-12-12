@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"go.opentelemetry.io/otel"
 )
 
@@ -156,14 +157,12 @@ type ConversationRunManager struct {
 	// AsInput).
 	staleToolOutputs int
 
-	// runContext
-	runContext map[string]any
-
 	// agentName is the agent the run entered at (see WithAgentName).
 	agentName string
 
-	// State is used to store any key-value pairs that need to be persisted along with the run
-	State map[string]string
+	// AppState is the application's state for the thread: seeded from what a
+	// run's caller sends, written by its tools, and saved with each run.
+	AppState map[string]any
 
 	// RunState is used to store the state of the run, such as the current step and the usage of the run
 	RunState *agentstate.RunState
@@ -199,7 +198,7 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		steeringNotices:                cm.SteeringNotices,
 		msgIdToRunId:                   make(map[string]string),
 		groupID:                        DefaultGroupID,
-		State:                          make(map[string]string),
+		AppState:                       map[string]any{},
 	}
 
 	// Load messages
@@ -235,7 +234,13 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		var lastAgent string
 		var contextTokens, pendingContextTokens int
 		var backgroundTasks map[string]agentstate.BackgroundTask
+		var activated []string
+		var toolState map[string]string
 		if cr.RunState != nil {
+			// Deferred tools a search made available stay so for the thread,
+			// and so do the records the SDK's tools keep.
+			activated = cr.RunState.ActivatedDeferredTools
+			toolState = cr.RunState.ToolState
 			lastAgent = cr.RunState.LastAgentName
 			backgroundTasks = cr.RunState.BackgroundTasks
 			contextTokens = cr.RunState.ContextTokens
@@ -254,6 +259,8 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		cr.RunState.ContextTokens = contextTokens
 		cr.RunState.PendingContextTokens = pendingContextTokens
 		cr.RunState.BackgroundTasks = backgroundTasks
+		cr.RunState.ActivatedDeferredTools = activated
+		cr.RunState.ToolState = toolState
 	} else {
 		// Continuing the previous run
 		runID = cr.previousRunId
@@ -344,10 +351,6 @@ func WithConversationID(cid string) RunOption {
 	}
 }
 
-// RunContextMetaKey is the saved row meta entry under which
-// SaveMessages records the run's RunContext (see WithRunContext).
-const RunContextMetaKey = "run_context"
-
 // AgentMetaKey is the saved row meta entry under which SaveMessages records
 // the agent the run entered at (see WithAgentName).
 const AgentMetaKey = "agent_name"
@@ -361,16 +364,6 @@ const AgentMetaKey = "agent_name"
 func WithAgentName(name string) RunOption {
 	return func(cm *ConversationRunManager) {
 		cm.agentName = name
-	}
-}
-
-// WithRunContext records the run's RunContext, which SaveMessages
-// stores in the saved row's meta under RunContextMetaKey. It is
-// persistence-only — never sent to the provider — so later reads can
-// recover the context a turn ran under (e.g. the inbound sender).
-func WithRunContext(rc map[string]any) RunOption {
-	return func(cm *ConversationRunManager) {
-		cm.runContext = rc
 	}
 }
 
@@ -425,11 +418,13 @@ func (cm *ConversationRunManager) AddMessagesToQueue(ctx context.Context, msgs [
 	}
 }
 
-func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName string, observer SummarizationObserver) ([]responses.InputMessageUnion, error) {
+// GetMessages is the conversation to send agentName's model, summarized first
+// when the summarizer says so, for who the run acts for.
+func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName string, who principal.Principal, observer SummarizationObserver) ([]responses.InputMessageUnion, error) {
 	cm.RunState.LastAgentName = agentName
 
 	if cm.summarizer != nil {
-		if err := cm.summarize(ctx, observer); err != nil {
+		if err := cm.summarize(ctx, who, observer); err != nil {
 			return nil, err
 		}
 	}
@@ -482,7 +477,7 @@ func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName str
 // it here would leave a hole in the thread's history. Both shipped summarizers
 // keep the most recent run whole and every in-flight message belongs to it, so
 // the partition below defends an invariant rather than changing behaviour.
-func (cm *ConversationRunManager) summarize(ctx context.Context, observer SummarizationObserver) (err error) {
+func (cm *ConversationRunManager) summarize(ctx context.Context, who principal.Principal, observer SummarizationObserver) (err error) {
 	candidates := make([]Message, 0, len(cm.oldMessages)+len(cm.newMessages))
 	candidates = append(candidates, cm.oldMessages...)
 	candidates = append(candidates, cm.newMessages...)
@@ -500,7 +495,7 @@ func (cm *ConversationRunManager) summarize(ctx context.Context, observer Summar
 		}
 	}()
 
-	result, err = cm.summarizer.Summarize(ctx, cm.msgIdToRunId, candidates, cm.contextTokens())
+	result, err = cm.summarizer.Summarize(ctx, who, cm.msgIdToRunId, candidates, cm.contextTokens())
 	if err != nil {
 		return err
 	}
@@ -692,13 +687,8 @@ func (cm *ConversationRunManager) SaveMessages(ctx context.Context) error {
 		meta = map[string]any{}
 	}
 
-	meta["state"] = cm.State
+	meta["app_state"] = cm.AppState
 
-	// Record the run's RunContext (persistence-only; never sent to the
-	// provider) so later reads recover the turn's context.
-	if len(cm.runContext) > 0 {
-		meta[RunContextMetaKey] = cm.runContext
-	}
 	if cm.agentName != "" {
 		meta[AgentMetaKey] = cm.agentName
 	}
@@ -809,7 +799,7 @@ func (cm *ConversationRunManager) accumulateUsage(usage *responses.Usage) {
 }
 
 func (cm *ConversationRunManager) loadSubAgentContext(ctx context.Context) {
-	data := cm.lastMessageMeta["state"]
+	data := cm.lastMessageMeta["app_state"]
 
 	if data == nil {
 		return
@@ -821,7 +811,7 @@ func (cm *ConversationRunManager) loadSubAgentContext(ctx context.Context) {
 		return
 	}
 
-	if err = sonic.Unmarshal(buf, &cm.State); err != nil {
+	if err = sonic.Unmarshal(buf, &cm.AppState); err != nil {
 		slog.ErrorContext(ctx, "failed to unmarshal state", "error", err)
 		return
 	}

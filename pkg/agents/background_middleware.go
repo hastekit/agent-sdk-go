@@ -28,16 +28,18 @@ func (t *backgroundToolMiddleware) AwaitTask(ctx context.Context, ref Background
 		Namespace:           ref.Namespace,
 		ThreadID:            ref.ThreadID,
 		GroupID:             ref.GroupID, // as the loop set it for the call that started the task
-		SessionID:           ref.SessionID,
+		ConversationID:      ref.ConversationID,
 		StreamID:            ref.TaskStreamID,
-		RunContext:          ref.RunContext,
+		ForwardedProps:      ref.ForwardedProps,
+		Context:             ref.Context,
+		Principal:           ref.Principal,
 		Progress:            progress,
 	}
 	output, err := ExecuteWithTrace(ctx, t.BackgroundTool, call, func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
 		return ExecuteToolCallWithMiddleware(ctx, t.middlewares, serializeTool(ExecutableToolCall{Tool: t.BackgroundTool, ToolCall: call}), call,
 			func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
 				waitRef := ref
-				waitRef.RunContext = call.RunContext
+				waitRef.ForwardedProps = call.ForwardedProps
 				result, err := t.BackgroundTool.AwaitTask(ctx, waitRef, call.Progress)
 				return &ToolCallResponse{FunctionCallOutputMessage: result.Output}, err
 			})

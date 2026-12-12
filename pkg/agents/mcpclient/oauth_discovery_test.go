@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -99,7 +100,7 @@ func TestOAuthHandlerDiscoversAndRegisters(t *testing.T) {
 	as := newAuthServer(t, false)
 	provider, store := oauthTestProvider(t, "")
 	config := discoveredConfig(as.URL + "/mcp")
-	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
+	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "ada"}, nil }))
 
 	connect := func() (*url.URL, *http.Cookie) {
 		t.Helper()
@@ -139,7 +140,7 @@ func TestOAuthHandlerDiscoversAndRegisters(t *testing.T) {
 	require.Equal(t, as.URL+"/token", client.TokenURL)
 
 	// Runs use it.
-	credential, err := provider.Resolve(t.Context(), "ada", config, nil)
+	credential, err := provider.Resolve(t.Context(), agents.Scope{Namespace: "ada"}, config)
 	require.NoError(t, err)
 	current, err := credential.TokenSource.Token()
 	require.NoError(t, err)
@@ -182,7 +183,7 @@ func TestOAuthHandlerForgetsAClientTheServerNoLongerKnows(t *testing.T) {
 	config := discoveredConfig(as.URL + "/mcp")
 	key := OAuthCredentialKey(config)
 	require.NoError(t, store.SaveOAuthClient(t.Context(), "ada", key, &OAuthClient{ClientID: "forgotten", TokenURL: as.URL + "/token"}))
-	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
+	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "ada"}, nil }))
 
 	location, cookie := connectTo(t, handler, "notes")
 	require.Equal(t, "forgotten", location.Query().Get("client_id"), "the earlier registration is reused")
@@ -200,7 +201,7 @@ func TestOAuthHandlerChecksTheIssuer(t *testing.T) {
 	as := newAuthServer(t, false)
 	provider, store := oauthTestProvider(t, "")
 	config := discoveredConfig(as.URL + "/mcp")
-	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
+	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "ada"}, nil }))
 
 	location, cookie := connectTo(t, handler, "notes")
 	query := url.Values{"code": {"code"}, "state": {location.Query().Get("state")}, "iss": {"https://elsewhere.example"}}
@@ -215,7 +216,7 @@ func TestOAuthHandlerChecksTheIssuer(t *testing.T) {
 func TestOAuthHandlerWithoutRegistration(t *testing.T) {
 	as := newAuthServer(t, true)
 	provider, _ := oauthTestProvider(t, "")
-	handler := NewHandler(NewClient(NewInlineStore(discoveredConfig(as.URL+"/mcp"))), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return "ada", nil }))
+	handler := NewHandler(NewClient(NewInlineStore(discoveredConfig(as.URL+"/mcp"))), WithOAuth(provider), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "ada"}, nil }))
 
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/notes/connect", nil))

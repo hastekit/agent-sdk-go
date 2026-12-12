@@ -6,6 +6,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
@@ -118,7 +119,7 @@ func TestSlidingWindowUsesContiguousGrouping(t *testing.T) {
 	a1, b1, a3 := msg("a1"), msg("b1"), msg("a3")
 	runOf := map[string]string{"a1": "A", "b1": "B", "a3": "A"}
 
-	result, err := sw.Summarize(t.Context(), runOf, []messages.Message{a1, b1, a3}, 0)
+	result, err := sw.Summarize(t.Context(), principal.Principal{}, runOf, []messages.Message{a1, b1, a3}, 0)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -160,19 +161,20 @@ func (f fakePrompt) GetPrompt(ctx context.Context, _ *agents.Dependencies) (stri
 // "(Agent) … said:".
 func TestSummaryBundleCarriesID(t *testing.T) {
 	llmUsage := &responses.Usage{InputTokens: 5000, OutputTokens: 200, TotalTokens: 5200}
-	s := NewLLMHistorySummarizer(&LLMHistorySummarizerOptions{
-		LLM: &fakeProvider{resp: &responses.Response{
-			Output: []responses.OutputMessageUnion{{
-				OfOutputMessage: &responses.OutputMessage{
-					ID:   "msg-1",
-					Role: constants.RoleAssistant,
-					Content: &responses.OutputContent{
-						{OfOutputText: &responses.OutputTextContent{Text: "a summary"}},
-					},
+	llm := &fakeProvider{resp: &responses.Response{
+		Output: []responses.OutputMessageUnion{{
+			OfOutputMessage: &responses.OutputMessage{
+				ID:   "msg-1",
+				Role: constants.RoleAssistant,
+				Content: &responses.OutputContent{
+					{OfOutputText: &responses.OutputTextContent{Text: "a summary"}},
 				},
-			}},
-			Usage: llmUsage,
+			},
 		}},
+		Usage: llmUsage,
+	}}
+	s := NewLLMHistorySummarizer(&LLMHistorySummarizerOptions{
+		LLM:             llm,
 		Instruction:     fakePrompt("summarize this"),
 		TokenThreshold:  1000,
 		KeepRecentCount: 2,
@@ -181,7 +183,7 @@ func TestSummaryBundleCarriesID(t *testing.T) {
 	msgs := []messages.Message{msg("a"), msg("b"), msg("c"), msg("d")}
 	runOf := map[string]string{"a": "A", "b": "B", "c": "C", "d": "D"}
 
-	result, err := s.Summarize(t.Context(), runOf, msgs, 50000)
+	result, err := s.Summarize(t.Context(), principal.Principal{}, runOf, msgs, 50000)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}

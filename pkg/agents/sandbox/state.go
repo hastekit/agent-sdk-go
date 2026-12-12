@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-// StateKey holds the authoritative sandbox reference in run.State.
+// StateKey holds the authoritative sandbox reference in RunState.ToolState.
 const StateKey = "sandbox_reference"
 
 // State records resource identity and the scope in which it may be reused.

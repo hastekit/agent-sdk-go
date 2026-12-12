@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,7 +20,6 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
-	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/routines"
 )
@@ -36,8 +36,9 @@ type options struct {
 	mcpOptions         []mcpclient.HandlerOption
 	agentConfigs       bool
 	agentConfigOptions []agentconfig.HandlerOption
-	namespaceResolver  NamespaceResolver
+	principalResolver  PrincipalResolver
 	senderID           string
+	contextResolver    ContextResolver
 	fullHistory        bool
 	keepalive          time.Duration
 }
@@ -45,7 +46,7 @@ type options struct {
 // WithRoutines enables routine management APIs and the embedded UI. The optional
 // scheduler exposes execution status and Run now; callers own its startup and
 // shutdown. Manual runs require the scheduler to be running in this process.
-// Routines use WithNamespaceResolver, like agent runs. Protect management routes
+// Routines live in the principal's namespace, like agent runs. Protect management routes
 // with application authorization middleware.
 func WithRoutines(service *routines.Service, schedulers ...routines.Scheduler) Option {
 	return func(o *options) {
@@ -60,7 +61,7 @@ func WithRoutines(service *routines.Service, schedulers ...routines.Scheduler) O
 // WithAttachmentStore enables upload/download endpoints and owned file references.
 // Give the same store to the agent's middleware.NewAttachmentMiddleware, which resolves
 // the references on their way to the model. Files live under the handler's
-// namespace (see WithNamespaceResolver), the same one its runs read them under.
+// namespace (see WithPrincipalResolver), the same one its runs read them under.
 func WithAttachmentStore(store attachments.UploadStore) Option {
 	return func(o *options) { o.attachmentStore = store }
 }
@@ -105,24 +106,39 @@ func WithAttachmentUploadLimit(n int64) Option {
 // Option configures the AG-UI handler.
 type Option func(*options)
 
-// NamespaceResolver derives a namespace from a request, typically using identity
-// placed in its context by authentication middleware. It must be safe for
-// concurrent requests. Returning an empty or whitespace-only namespace selects
-// "default". Returning an error rejects the request with HTTP 403.
-type NamespaceResolver func(*http.Request) (string, error)
+// PrincipalResolver names who a request acts for and their namespace,
+// typically from identity that authentication middleware placed on the
+// request. It must be safe for concurrent requests. Returning an error rejects
+// the request with HTTP 403; it never falls back to the default namespace.
+type PrincipalResolver func(*http.Request) (agents.Principal, error)
 
-// WithNamespaceResolver resolves the namespace once per API request, after route
-// matching (so PathValue is available). A nil resolver uses "default". Errors
-// never fall back to the default namespace. Authentication and authorization
+// WithPrincipalResolver resolves the principal once per API request, after
+// route matching (so PathValue is available). Its Namespace partitions runs,
+// history, thread listing, stream rejoining, attachments, connectors,
+// routines and agent configs; an empty one, or a nil resolver, uses
+// "default". A run the request starts carries it as AgentInput.Principal, to
+// its model calls, tool calls, sub-agents and background runs, and its turn is
+// recorded as sent by the principal's ID. Authentication and authorization
 // remain the application's responsibility.
-func WithNamespaceResolver(resolve NamespaceResolver) Option {
-	return func(o *options) { o.namespaceResolver = resolve }
+func WithPrincipalResolver(resolve PrincipalResolver) Option {
+	return func(o *options) { o.principalResolver = resolve }
 }
 
-// WithSenderID sets the sender attribution for messages POSTed by
-// AG-UI clients (default "user").
+// WithSenderID labels the turns of a request whose principal has no ID
+// (default "user"). A turn is otherwise recorded as sent by Principal.ID.
 func WithSenderID(id string) Option {
 	return func(o *options) { o.senderID = id }
+}
+
+// ContextResolver is the context a run starts its turn with, given the
+// request and the context the client sent: what the host adds to it, keeps
+// out of it, or replaces. Returning an error rejects the request with HTTP 500.
+type ContextResolver func(r *http.Request, threadID string, items []agents.ContextItem) ([]agents.ContextItem, error)
+
+// WithContextResolver settles each run's turn context (AgentInput.Context)
+// on the server, so the host need not rewrite the request body.
+func WithContextResolver(resolve ContextResolver) Option {
+	return func(o *options) { o.contextResolver = resolve }
 }
 
 // WithFullHistory forwards the client's complete message list into
@@ -194,8 +210,9 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 	o.mountMCPCredentials(mux)
 	if o.routineService != nil {
 		h := routines.NewHTTPHandler(o.routineService, routines.HTTPConfig{
-			Scheduler:         o.routineScheduler,
-			NamespaceResolver: o.namespaceResolver,
+			Scheduler: o.routineScheduler,
+			// These routes are not wrapped by withNamespace; they resolve it themselves.
+			PrincipalResolver: o.principalResolver,
 		})
 		mux.Handle("/routines", h)
 		mux.Handle("/routines/", h)
@@ -214,7 +231,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 		}
 		handlerOptions = append(handlerOptions, o.agentConfigOptions...)
 		// Last, so no option can replace the authenticated namespace.
-		handlerOptions = append(handlerOptions, agentconfig.WithNamespaceResolver(func(r *http.Request) (string, error) { return requestNamespace(r), nil }))
+		handlerOptions = append(handlerOptions, agentconfig.WithPrincipalResolver(routePrincipal))
 		h := o.withNamespace(agentconfig.NewHandler(configs.Store(), handlerOptions...))
 		mux.Handle("/agent-configs", h)
 		mux.Handle("/agent-configs/", h)
@@ -227,6 +244,8 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 			func(r *http.Request) (string, error) { return requestNamespace(r), nil }))
 		mux.Handle("/attachments", h)
 		mux.Handle("/attachments/", h)
+	} else {
+		notEnabled(mux, "/attachments", "file uploads are not enabled")
 	}
 
 	if o.routineService != nil {
@@ -412,7 +431,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 		case nil:
 			servers = []mcpclient.ListedServer{}
 		case mcpclient.ServerLister:
-			listed, err := client.ListServers(r.Context(), requestNamespace(r), map[string]any{"Header": collectHeaders(r.Header)})
+			listed, err := client.ListServers(r.Context(), requestScope(r))
 			if err != nil {
 				writeJSONError(w, http.StatusInternalServerError, "unable to list the agent's connectors")
 				return
@@ -723,13 +742,22 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if o.contextResolver != nil {
+		items, err := o.contextResolver(r, input.ThreadID, slices.Clone(input.Context))
+		if err != nil {
+			slog.ErrorContext(r.Context(), "agui: resolving the turn's context", slog.String("thread_id", input.ThreadID), slog.Any("error", err))
+			writeJSONError(w, http.StatusInternalServerError, "unable to resolve the turn's context")
+			return
+		}
+		input.Context = items
+	}
 
 	// The thread ID is the session of a new thread; one with history keeps
 	// its own, which the run settles from the history it loads. Attachments
 	// are validated against the session before the run, so only a turn that
 	// carries some looks it up here. Bookkeeping before the run exists stays
 	// out of the trace: see untraced.
-	sessionID := input.ThreadID
+	conversationID := input.ThreadID
 	if hasAttachments(input.Messages) {
 		resolved, err := attachmentSessionID(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID)
 		if err != nil {
@@ -737,9 +765,9 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 			writeJSONError(w, http.StatusInternalServerError, "unable to resolve conversation")
 			return
 		}
-		sessionID = resolved
+		conversationID = resolved
 	}
-	if err := validateMessageAttachments(r.Context(), requestNamespace(r), sessionID, input.Messages, o.attachmentStore); err != nil {
+	if err := validateMessageAttachments(r.Context(), requestNamespace(r), conversationID, input.Messages, o.attachmentStore); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid or inaccessible message attachments")
 		return
 	}
@@ -762,11 +790,6 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		sdkMessages = input.ToSDKMessages()
 	}
 
-	// Surface the AG-UI grounding context to the model as a content
-	// block on the user message, wrapped in <context></context>, in
-	// addition to exposing it to prompt templates via RunContext below.
-	appendContextBlock(sdkMessages, input.Context)
-
 	// A thread always streams on the same channel, so a client that
 	// reconnects can find the run without having kept the id.
 	streamID := agents.StreamIDForThread(requestNamespace(r), input.ThreadID)
@@ -785,7 +808,12 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		}
 		sdkMessages = kept
 	}
-	turn := messages.New(o.senderID, sdkMessages)
+	// The turn is recorded as sent by whoever the run acts for.
+	sender := o.senderID
+	if who := requestPrincipal(r); who.ID != "" {
+		sender = who.ID
+	}
+	turn := messages.New(sender, sdkMessages)
 
 	// A turn arriving while the thread is already running folds into that
 	// run rather than starting a second one on the same channel. 204: the
@@ -819,25 +847,24 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 	selection, _ := input.SkillSelection() // validated before claiming the run
 	mcpSelection, _ := input.MCPSelection()
 	in := &agents.AgentInput{
-		Skills:      selection,
-		MCP:         mcpSelection,
-		ClientTools: input.ClientTools(),
-		Namespace:   requestNamespace(r),
-		RunID:       runID,
-		ThreadID:    input.ThreadID,
-		SessionID:   sessionID,
-		StreamID:    streamID,
-		Message:     turn,
-		// Fold AG-UI context into the prompt RunContext. forwardedProps
-		// and state land at top-level keys so prompt templates can
-		// reach them via {{State.x}} / {{ForwardedProps.y}}.
+		Skills:         selection,
+		MCP:            mcpSelection,
+		ClientTools:    input.ClientTools(),
+		Namespace:      requestNamespace(r),
+		RunID:          runID,
+		ThreadID:       input.ThreadID,
+		ConversationID: conversationID,
+		StreamID:       streamID,
+		Message:        turn,
+		Principal:      requestPrincipal(r),
+		// The AG-UI grounding context is the turn's context: the agent
+		// renders it on the user message and hands it to tool calls.
+		Context: input.Context,
 		GroupID: history.DefaultGroupID,
-		RunContext: map[string]any{
-			"Context":        contextFromAGUI(input.Context),
-			"ForwardedProps": input.ForwardedProps,
-			"State":          input.State,
-			"Header":         collectHeaders(r.Header),
-		},
+		// forwardedProps are this request's; state is the app's state, laid
+		// over what the thread's earlier runs left.
+		ForwardedProps: asObject(input.ForwardedProps),
+		AppState:       asObject(input.State),
 	}
 
 	ctx := r.Context()
@@ -865,78 +892,30 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 	})
 }
 
-// appendContextBlock renders the AG-UI grounding context as a
-// <context></context> text block and appends it to the last user
-// message's content, so the model sees it inline with the turn. It is
-// a no-op when there is no context or no user message to attach it to.
-func appendContextBlock(msgs []responses.InputMessageUnion, items []InputContext) {
-	block := contextBlock(items)
-	if block == "" {
-		return
-	}
-	for i := len(msgs) - 1; i >= 0; i-- {
-		im := msgs[i].OfInputMessage
-		if im == nil || im.Role != constants.RoleUser {
-			continue
-		}
-		im.Content = append(im.Content, responses.InputContentUnion{
-			OfInputText: &responses.InputTextContent{Text: block},
-		})
-		return
-	}
-}
-
-// contextBlock formats the AG-UI context list as a single
-// <context></context> string, one "description: value" line per item.
-// Returns "" when there is nothing to render.
-func contextBlock(items []InputContext) string {
-	var b strings.Builder
-	for _, c := range items {
-		if c.Description == "" && c.Value == "" {
-			continue
-		}
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		if c.Description != "" {
-			b.WriteString(c.Description)
-			b.WriteString(": ")
-		}
-		b.WriteString(c.Value)
-	}
-	if b.Len() == 0 {
-		return ""
-	}
-	return "<context>\n" + b.String() + "\n</context>"
-}
-
-// contextFromAGUI turns the AG-UI context list into a description→value
-// map suitable for prompt template substitution.
-func contextFromAGUI(items []InputContext) map[string]any {
-	out := make(map[string]any, len(items))
-	for _, c := range items {
-		if c.Description == "" {
-			continue
-		}
-		out[c.Description] = c.Value
-	}
-	return out
-}
-
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": msg})
 }
 
-func collectHeaders(headers http.Header) map[string]string {
-	out := make(map[string]string, len(headers))
-	for k, v := range headers {
-		if name, ok := agents.RunContextHeaderName(k); ok && len(v) > 0 {
-			out[name] = v[0]
-		}
+// asObject is v as a JSON object, nil when it is none: AG-UI's state and
+// forwardedProps are objects by convention, not by type.
+func asObject(v any) map[string]any {
+	switch v := v.(type) {
+	case map[string]any:
+		return v
+	case nil:
+		return nil
 	}
-	return out
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	var object map[string]any
+	if json.Unmarshal(data, &object) != nil {
+		return nil
+	}
+	return object
 }
 
 // AgentSkill is one of an agent's skills, as /agents/{agent}/skills lists it.
@@ -948,7 +927,7 @@ type AgentSkill struct {
 // agentSkills splits the skills the agent has in the request's namespace into
 // those always on and those a run may turn off.
 func agentSkills(r *http.Request, agent *agents.Agent) (always, optional []AgentSkill, err error) {
-	catalog, err := agent.ListSkills(r.Context(), requestNamespace(r), map[string]any{"Header": collectHeaders(r.Header)}, agents.SkillSelection{})
+	catalog, err := agent.ListSkills(r.Context(), requestScope(r), agents.SkillSelection{})
 	if err != nil {
 		return nil, nil, err
 	}

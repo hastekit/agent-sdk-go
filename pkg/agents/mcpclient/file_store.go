@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 )
 
 // FileStore serves the servers defined in one JSON file to every namespace:
@@ -51,7 +53,7 @@ func NewFileStore(path string) (*FileStore, error) {
 
 // ListServerConfigs reads the file again and returns its servers, whatever
 // the namespace.
-func (s *FileStore) ListServerConfigs(ctx context.Context, _ string, _ map[string]any) ([]ServerConfig, error) {
+func (s *FileStore) ListServerConfigs(ctx context.Context, _ agents.Scope) ([]ServerConfig, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

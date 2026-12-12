@@ -45,7 +45,9 @@ func a2aClient(t *testing.T, endpoint, tenant string) *a2aclient.Client {
 	require.NoError(t, err)
 	return client
 }
-func tenantNamespace(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }
+func tenantNamespace(r *http.Request) (agents.Principal, error) {
+	return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+}
 
 func TestA2ADiscoverySendAndTaskIsolation(t *testing.T) {
 	inputs := make(chan *agents.AgentInput, 4)
@@ -55,7 +57,7 @@ func TestA2ADiscoverySendAndTaskIsolation(t *testing.T) {
 	})
 	first := agents.NewAgent(&agents.AgentOptions{Name: "Helper", Runtime: runtime})
 	second := agents.NewAgent(&agents.AgentOptions{Name: "Other", Runtime: runtime})
-	server := httptest.NewServer(Handler(registry{"Helper": first, "Other": second}, agui.WithNamespaceResolver(tenantNamespace)))
+	server := httptest.NewServer(Handler(registry{"Helper": first, "Other": second}, agui.WithPrincipalResolver(tenantNamespace)))
 	defer server.Close()
 	res, err := http.Get(server.URL + APIPrefix + "/a2a/")
 	require.NoError(t, err)
@@ -232,7 +234,7 @@ func TestA2ARejectsUnknownAgentAndNamespaceFailures(t *testing.T) {
 		want    int
 	}{
 		{"unknown", nil, "/a2a/missing/.well-known/agent-card.json", 404},
-		{"forbidden", []agui.Option{agui.WithNamespaceResolver(func(*http.Request) (string, error) { return "", errors.New("unauthorized") })}, "/a2a/Helper/.well-known/agent-card.json", 403},
+		{"forbidden", []agui.Option{agui.WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{}, errors.New("unauthorized") })}, "/a2a/Helper/.well-known/agent-card.json", 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -286,8 +288,8 @@ func TestA2AJSONContentAndOutput(t *testing.T) {
 		if *in.Message.Messages[0].OfEasyInput.Content.OfString != `{"question":"hello"}` {
 			return nil, errors.New("lost JSON input")
 		}
-		if in.RunContext["Header"].(map[string]string)["X_Tenant"] != "alice" {
-			return nil, errors.New("missing caller header")
+		if _, ok := in.ForwardedProps["A2A"]; !ok {
+			return nil, errors.New("missing the A2A request's details")
 		}
 		return a2aOutput(`{"answer":"world"}`), nil
 	})})
@@ -299,4 +301,34 @@ func TestA2AJSONContentAndOutput(t *testing.T) {
 	task := result.(*a2a.Task)
 	require.Equal(t, a2a.TaskStateCompleted, task.Status.State)
 	require.Equal(t, map[string]any{"answer": "world"}, task.Artifacts[0].Parts[0].Data())
+}
+
+// An A2A message's run acts for the principal the request resolved, as a chat
+// run does; an unresolvable one is refused before any run starts.
+func TestA2ARunsActForTheRequestsPrincipal(t *testing.T) {
+	inputs := make(chan *agents.AgentInput, 2)
+	runtime := a2aRuntime(func(ctx context.Context, a *agents.Agent, in *agents.AgentInput) (*agents.AgentOutput, error) {
+		inputs <- in
+		return a2aOutput("ok"), nil
+	})
+	helper := agents.NewAgent(&agents.AgentOptions{Name: "Helper", Runtime: runtime})
+	server := httptest.NewServer(Handler(registry{"Helper": helper},
+		agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+			if r.Header.Get("X-Tenant") == "mallory" {
+				return agents.Principal{}, errors.New("no session")
+			}
+			return agents.Principal{ID: r.Header.Get("X-Tenant") + "@acme.io", Namespace: r.Header.Get("X-Tenant"), Attributes: map[string]string{"tenant": r.Header.Get("X-Tenant")}}, nil
+		})))
+	defer server.Close()
+	endpoint := server.URL + APIPrefix + "/a2a/Helper"
+
+	_, err := a2aClient(t, endpoint, "alice").SendMessage(t.Context(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hi"))})
+	require.NoError(t, err)
+	in := <-inputs
+	require.Equal(t, agents.Principal{ID: "alice@acme.io", Namespace: "alice", Attributes: map[string]string{"tenant": "alice"}}, in.Principal)
+	require.Equal(t, "alice", in.Namespace)
+
+	_, err = a2aClient(t, endpoint, "mallory").SendMessage(t.Context(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hi"))})
+	require.Error(t, err)
+	require.Empty(t, inputs, "a refused request starts nothing")
 }

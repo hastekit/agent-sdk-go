@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
@@ -40,13 +41,22 @@ type ModelCallFunc func(ctx context.Context, call *ModelCall, request *responses
 // ModelCall describes the call a wrap is around: which agent, thread and run
 // it belongs to, the model, and what the run has used so far.
 type ModelCall struct {
-	AgentName  string         `json:"agent_name"`
-	Namespace  string         `json:"namespace"`
-	ThreadID   string         `json:"thread_id"`
-	SessionID  string         `json:"session_id,omitempty"`
-	StreamID   string         `json:"stream_id,omitempty"`
-	RunID      string         `json:"run_id,omitempty"`
-	RunContext map[string]any `json:"run_context,omitempty"`
+	AgentName      string         `json:"agent_name"`
+	Namespace      string         `json:"namespace"`
+	ThreadID       string         `json:"thread_id"`
+	ConversationID string         `json:"conversation_id,omitempty"`
+	StreamID       string         `json:"stream_id,omitempty"`
+	RunID          string         `json:"run_id,omitempty"`
+	ForwardedProps map[string]any `json:"forwarded_props,omitempty"`
+
+	// Principal is who the run acts for.
+	Principal Principal `json:"principal,omitzero"`
+
+	// Purpose is empty for the agent loop's calls, and names what any other
+	// call is for (see Agent.CallModel). Only the loop's calls stream to the
+	// client, and only they are answered in the model's place when the
+	// gateway declines them.
+	Purpose string `json:"purpose,omitempty"`
 
 	// Model is the model the request is addressed to.
 	Model string `json:"model"`
@@ -65,11 +75,9 @@ type ModelCall struct {
 	// Usage is what the run has consumed so far, across all its calls.
 	Usage responses.Usage `json:"usage"`
 
-	// State is a snapshot of the run's key-value scratchpad, the same one
-	// tools read through ToolCall.State and write through
-	// ToolCallResponse.StateUpdates. A wrap reads it; writes to the copy
-	// reach nothing.
-	State map[string]string `json:"state,omitempty"`
+	// AppState is a copy of the application's state for the thread; tools
+	// write it through ToolCallResponse.AppStateUpdates.
+	AppState map[string]any `json:"app_state,omitempty"`
 }
 
 // ModelCallText builds a reply of a single assistant message and no tool
@@ -113,6 +121,11 @@ func ExecuteModelCallWithMiddleware(ctx context.Context, middlewares []ModelCall
 	ctx = context.WithValue(ctx, modelPublicationKey{}, &atomic.Bool{})
 	inner := func(ctx context.Context, call *ModelCall, request *responses.Request) (*responses.Response, error) {
 		response, err := invoke(ctx, call, request)
+		// A request the gateway declined is answered in the model's place on
+		// the loop's calls; other calls get the error.
+		if declined, ok := llm.AsDeclined(err); ok && call.Purpose == "" {
+			return ModelCallText(declined.Reply), nil
+		}
 		if err != nil {
 			if IsModelStreamTransformError(err) {
 				return nil, err

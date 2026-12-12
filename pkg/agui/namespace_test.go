@@ -29,13 +29,13 @@ func (f namespaceRuntime) Run(ctx context.Context, _ *agents.Agent, in *agents.A
 func TestNamespaceResolverDefaultsAndSingleAgent(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		resolve NamespaceResolver
+		resolve PrincipalResolver
 		want    string
 	}{
 		{name: "missing", want: "default"},
-		{name: "empty", resolve: func(*http.Request) (string, error) { return "", nil }, want: "default"},
-		{name: "blank", resolve: func(*http.Request) (string, error) { return " \t", nil }, want: "default"},
-		{name: "custom", resolve: func(*http.Request) (string, error) { return "tenant", nil }, want: "tenant"},
+		{name: "empty", resolve: func(*http.Request) (agents.Principal, error) { return agents.Principal{}, nil }, want: "default"},
+		{name: "blank", resolve: func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: " \t"}, nil }, want: "default"},
+		{name: "custom", resolve: func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "tenant"}, nil }, want: "tenant"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			received := make(chan string, 1)
@@ -43,7 +43,7 @@ func TestNamespaceResolverDefaultsAndSingleAgent(t *testing.T) {
 				received <- in.Namespace
 				return &agents.AgentOutput{}, nil
 			})})
-			h := AgentHandler(a, WithNamespaceResolver(tc.resolve))
+			h := AgentHandler(a, WithPrincipalResolver(tc.resolve))
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest("POST", "/custom", strings.NewReader(`{"threadId":"thread","messages":[{"id":"m","role":"user","content":"hello"}]}`)))
 			require.Equal(t, 200, w.Code, w.Body.String())
@@ -57,12 +57,12 @@ func TestNamespaceResolverErrorsRejectEveryEndpoint(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	calls := 0
-	resolve := WithNamespaceResolver(func(r *http.Request) (string, error) {
+	resolve := WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		calls++
 		if strings.Contains(r.URL.Path, "/Helper/") {
 			require.Equal(t, "Helper", r.PathValue("agent"))
 		}
-		return "", errors.New("private identity error")
+		return agents.Principal{}, errors.New("private identity error")
 	})
 	a := agents.NewAgent(&agents.AgentOptions{Name: "Helper"})
 	h := NewHandler(registry{"Helper": a}, resolve, WithAttachmentStore(store))
@@ -93,9 +93,9 @@ func TestNamespaceResolverConcurrentRunsHistoryAndRejoin(t *testing.T) {
 	}
 	a := agents.NewAgent(&agents.AgentOptions{Name: "Helper"}).WithLLM(&scriptedLLM{steps: steps})
 	var calls atomic.Int64
-	h := NewHandler(registry{"Helper": a}, WithNamespaceResolver(func(r *http.Request) (string, error) {
+	h := NewHandler(registry{"Helper": a}, WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		calls.Add(1)
-		return r.Header.Get("X-Test-Tenant"), nil
+		return agents.Principal{Namespace: r.Header.Get("X-Test-Tenant")}, nil
 	}))
 	request := func(method, path, tenant, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -162,7 +162,10 @@ func TestNamespaceResolverAttachmentUploadDownloadAndRun(t *testing.T) {
 		return &agents.AgentOutput{}, nil
 	})})
 	calls := 0
-	h := http.StripPrefix("/api/agui", NewHandler(registry{"Helper": a}, WithAttachmentStore(store), WithNamespaceResolver(func(r *http.Request) (string, error) { calls++; return r.Header.Get("X-Test-Tenant"), nil })))
+	h := http.StripPrefix("/api/agui", NewHandler(registry{"Helper": a}, WithAttachmentStore(store), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		calls++
+		return agents.Principal{Namespace: r.Header.Get("X-Test-Tenant")}, nil
+	})))
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	file, err := form.CreateFormFile("file", "note.txt")

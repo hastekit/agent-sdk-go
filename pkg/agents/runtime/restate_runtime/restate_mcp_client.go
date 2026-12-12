@@ -19,13 +19,13 @@ func NewRestateMCPClient(ctx restate.WorkflowContext, client agents.MCPClient, b
 	return &RestateMCPClient{ctx: ctx, client: client, middlewares: append([]agents.ToolCallMiddleware{agents.StopMiddleware{Watcher: agents.StopWatcherFrom(broker)}, agents.TimestampMiddleware{}}, middlewares...)}
 }
 
-func (c *RestateMCPClient) ListTools(_ context.Context, namespace string, runContext map[string]any, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+func (c *RestateMCPClient) ListTools(_ context.Context, scope agents.Scope, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
 	// Configurations and credentials stay inside the step; only descriptors and statuses are journaled.
 	if len(selection) > 1 {
 		return nil, nil, errors.New("MCP listing accepts at most one selection")
 	}
 	result, err := restate.Run(c.ctx, func(ctx restate.RunContext) (*agents.MCPListing, error) {
-		return c.listTools(ctx, namespace, runContext, selection...)
+		return c.listTools(ctx, scope, selection...)
 	}, restate.WithName("MCPListTools"))
 	if err != nil {
 		return nil, nil, err
@@ -38,9 +38,9 @@ func (c *RestateMCPClient) ListTools(_ context.Context, namespace string, runCon
 }
 
 // listTools is the discovery step body, keeping transport objects outside the journal.
-func (c *RestateMCPClient) listTools(ctx context.Context, namespace string, runContext map[string]any, selection ...agents.MCPSelection) (*agents.MCPListing, error) {
+func (c *RestateMCPClient) listTools(ctx context.Context, scope agents.Scope, selection ...agents.MCPSelection) (*agents.MCPListing, error) {
 	// Resolve the current catalog and preserve connector failures as status data.
-	statuses, tools, err := c.client.ListTools(ctx, namespace, runContext, selection...)
+	statuses, tools, err := c.client.ListTools(ctx, scope, selection...)
 	if err != nil {
 		return nil, err
 	}

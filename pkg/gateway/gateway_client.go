@@ -16,40 +16,12 @@ import (
 	utils2 "github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
-// LLMGatewayAdapter is the interface for making LLM calls.
-// Similar to ConversationPersistenceAdapter, it can be implemented by:
-// - InternalLLMProvider: uses the internal gateway (for server-side)
-// - ExternalLLMProvider: calls agent-server via HTTP (for SDK consumers)
+// LLMGatewayAdapter is what an LLMClient sends its requests through. The
+// request names who it is for (llm.Request.Principal), so an adapter needs
+// nothing from the context to tell. *LLMGateway is the in-process one.
 type LLMGatewayAdapter interface {
-	// NewResponses makes a non-streaming LLM call
-	NewResponses(ctx context.Context, provider llm.ProviderName, key string, req *responses.Request) (*responses.Response, error)
-
-	// NewStreamingResponses makes a streaming LLM call
-	NewStreamingResponses(ctx context.Context, provider llm.ProviderName, key string, req *responses.Request) (chan *responses.ResponseChunk, error)
-
-	// NewEmbedding
-	NewEmbedding(ctx context.Context, providerName llm.ProviderName, key string, req *embeddings.Request) (*embeddings.Response, error)
-
-	// NewChatCompletion
-	NewChatCompletion(ctx context.Context, providerName llm.ProviderName, key string, req *chat_completion.Request) (*chat_completion.Response, error)
-
-	// NewStreamingChatCompletion
-	NewStreamingChatCompletion(ctx context.Context, providerName llm.ProviderName, key string, req *chat_completion.Request) (chan *chat_completion.ResponseChunk, error)
-
-	// NewSpeech
-	NewSpeech(ctx context.Context, providerName llm.ProviderName, key string, req *speech.Request) (*speech.Response, error)
-
-	// NewStreamingSpeech
-	NewStreamingSpeech(ctx context.Context, providerName llm.ProviderName, key string, req *speech.Request) (chan *speech.ResponseChunk, error)
-
-	// NewTranscription
-	NewTranscription(ctx context.Context, providerName llm.ProviderName, key string, req *transcription.Request) (*transcription.Response, error)
-
-	// NewImageGeneration
-	NewImageGeneration(ctx context.Context, providerName llm.ProviderName, key string, req *image_generation.Request) (*image_generation.Response, error)
-
-	// NewImageEdit
-	NewImageEdit(ctx context.Context, providerName llm.ProviderName, key string, req *image_edit.Request) (*image_edit.Response, error)
+	HandleRequest(ctx context.Context, providerName llm.ProviderName, key string, r *llm.Request) (*llm.Response, error)
+	HandleStreamingRequest(ctx context.Context, providerName llm.ProviderName, key string, r *llm.Request) (*llm.StreamingResponse, error)
 }
 
 // LLMClient wraps an LLMGatewayAdapter and provides a high-level interface
@@ -60,7 +32,12 @@ type LLMClient struct {
 	provider llm.ProviderName
 	key      string
 	model    string
+
+	// call is what For bound this client to.
+	call llm.Call
 }
+
+var _ llm.CallProvider = (*LLMClient)(nil)
 
 type LLMClientOption func(*LLMClient)
 
@@ -91,142 +68,190 @@ func NewLLMClient(p LLMGatewayAdapter, configStore ConfigStore, opts ...LLMClien
 	return cli
 }
 
+// For returns a client making its requests for call: the same adapter and
+// config store, for call's principal, sent to call's target when it names one.
+// A key bound to a different provider is never reused for a target.
+func (c *LLMClient) For(call llm.Call) llm.Provider {
+	bound := *c
+	bound.call = call
+	return &bound
+}
+
 func (c *LLMClient) NewResponses(ctx context.Context, in *responses.Request) (*responses.Response, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
+	in = c.ownRequest(in)
 	in.Model = model
-
 	in.Stream = utils2.Ptr(false)
 	in.Store = utils2.Ptr(false)
-	return c.LLMGatewayAdapter.NewResponses(ctx, providerName, c.getKey(ctx, providerName), in)
+
+	resp, err := c.HandleRequest(ctx, providerName, key, c.request(&llm.Request{OfResponsesInput: in}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.OfResponsesOutput, nil
 }
 
 // NewStreamingResponses invokes the LLM and streams responses via callback
 func (c *LLMClient) NewStreamingResponses(ctx context.Context, in *responses.Request) (chan *responses.ResponseChunk, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
+	in = c.ownRequest(in)
 	in.Model = model
-
 	in.Stream = utils2.Ptr(true)
 	in.Store = utils2.Ptr(false)
-	return c.LLMGatewayAdapter.NewStreamingResponses(ctx, providerName, c.getKey(ctx, providerName), in)
-}
 
-// NewStreamingResponsesForModel explicitly routes one call through this client's
-// adapter and config store. A key bound to a different provider is never reused.
-func (c *LLMClient) NewStreamingResponsesForModel(ctx context.Context, target string, in *responses.Request) (chan *responses.ResponseChunk, error) {
-	parts := strings.SplitN(target, "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return nil, errors.New("model target must be Provider/model")
+	resp, err := c.HandleStreamingRequest(ctx, providerName, key, c.request(&llm.Request{OfResponsesInput: in}))
+	if err != nil {
+		return nil, err
 	}
-	provider := llm.ProviderName(parts[0])
-	key := c.key
-	if provider != c.provider {
-		key = ""
-	}
-	if key == "" {
-		if c.configStore == nil {
-			return nil, errors.New("no provider config store for model target")
-		}
-		cfg, err := c.configStore.GetProviderConfig(ctx, provider, ProviderConfigKeyFromContext(ctx))
-		if err != nil {
-			return nil, err
-		}
-		key = SelectAPIKey(cfg)
-	}
-	prepared := *in
-	prepared.Model = parts[1]
-	prepared.Stream = utils2.Ptr(true)
-	prepared.Store = utils2.Ptr(false)
-	return c.LLMGatewayAdapter.NewStreamingResponses(ctx, provider, key, &prepared)
+	return resp.ResponsesStreamData, nil
 }
 
 func (c *LLMClient) NewEmbedding(ctx context.Context, in *embeddings.Request) (*embeddings.Response, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
 	in.Model = model
 
-	return c.LLMGatewayAdapter.NewEmbedding(ctx, providerName, c.getKey(ctx, providerName), in)
+	resp, err := c.HandleRequest(ctx, providerName, key, c.request(&llm.Request{OfEmbeddingsInput: in}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.OfEmbeddingsOutput, nil
 }
 
 func (c *LLMClient) NewChatCompletion(ctx context.Context, in *chat_completion.Request) (*chat_completion.Response, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
 	in.Model = model
 
-	return c.LLMGatewayAdapter.NewChatCompletion(ctx, providerName, c.getKey(ctx, providerName), in)
+	resp, err := c.HandleRequest(ctx, providerName, key, c.request(&llm.Request{OfChatCompletionInput: in}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.OfChatCompletionOutput, nil
 }
 
 func (c *LLMClient) NewStreamingChatCompletion(ctx context.Context, in *chat_completion.Request) (chan *chat_completion.ResponseChunk, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
 	in.Model = model
 
-	return c.LLMGatewayAdapter.NewStreamingChatCompletion(ctx, providerName, c.getKey(ctx, providerName), in)
+	resp, err := c.HandleStreamingRequest(ctx, providerName, key, c.request(&llm.Request{OfChatCompletionInput: in}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.ChatCompletionStreamData, nil
 }
 
 func (c *LLMClient) NewSpeech(ctx context.Context, in *speech.Request) (*speech.Response, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
 	in.Model = model
 
-	return c.LLMGatewayAdapter.NewSpeech(ctx, providerName, c.getKey(ctx, providerName), in)
+	resp, err := c.HandleRequest(ctx, providerName, key, c.request(&llm.Request{OfSpeech: in}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.OfSpeech, nil
 }
 
 func (c *LLMClient) NewStreamingSpeech(ctx context.Context, in *speech.Request) (chan *speech.ResponseChunk, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
 	in.Model = model
 
-	return c.LLMGatewayAdapter.NewStreamingSpeech(ctx, providerName, c.getKey(ctx, providerName), in)
+	resp, err := c.HandleStreamingRequest(ctx, providerName, key, c.request(&llm.Request{OfSpeech: in}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.SpeechStreamData, nil
 }
 
 func (c *LLMClient) NewTranscription(ctx context.Context, in *transcription.Request) (*transcription.Response, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
 	in.Model = model
 
-	return c.LLMGatewayAdapter.NewTranscription(ctx, providerName, c.getKey(ctx, providerName), in)
+	resp, err := c.HandleRequest(ctx, providerName, key, c.request(&llm.Request{OfTranscription: in}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.OfTranscription, nil
 }
 
 func (c *LLMClient) NewImageGeneration(ctx context.Context, in *image_generation.Request) (*image_generation.Response, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
 	in.Model = model
 
-	return c.LLMGatewayAdapter.NewImageGeneration(ctx, providerName, c.getKey(ctx, providerName), in)
+	resp, err := c.HandleRequest(ctx, providerName, key, c.request(&llm.Request{OfImageGeneration: in}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.OfImageGeneration, nil
 }
 
 func (c *LLMClient) NewImageEdit(ctx context.Context, in *image_edit.Request) (*image_edit.Response, error) {
-	providerName, model, err := c.getProviderAndModelName(in.Model)
+	providerName, key, model, err := c.route(ctx, in.Model)
 	if err != nil {
 		return nil, err
 	}
 	in.Model = model
 
-	return c.LLMGatewayAdapter.NewImageEdit(ctx, providerName, c.getKey(ctx, providerName), in)
+	resp, err := c.HandleRequest(ctx, providerName, key, c.request(&llm.Request{OfImageEdit: in}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.OfImageEdit, nil
+}
+
+// request names who r is for.
+func (c *LLMClient) request(r *llm.Request) *llm.Request {
+	r.Principal = c.call.Principal
+	return r
+}
+
+// ownRequest copies in when the call names a target, so sending it elsewhere
+// leaves the caller's request as it was.
+func (c *LLMClient) ownRequest(in *responses.Request) *responses.Request {
+	if c.call.Target == "" {
+		return in
+	}
+	out := *in
+	return &out
+}
+
+// route picks the provider, API key and model for a request naming requested.
+func (c *LLMClient) route(ctx context.Context, requested string) (llm.ProviderName, string, string, error) {
+	providerName, model, err := c.getProviderAndModelName(requested)
+	if err != nil {
+		return "", "", "", err
+	}
+	return providerName, c.getKey(ctx, providerName), model, nil
 }
 
 func (c *LLMClient) getKey(ctx context.Context, providerName llm.ProviderName) string {
-	if c.key != "" {
+	// The client's own key is for the provider it was bound to.
+	if c.key != "" && (c.call.Target == "" || providerName == c.provider) {
 		return c.key
 	}
 
@@ -234,7 +259,7 @@ func (c *LLMClient) getKey(ctx context.Context, providerName llm.ProviderName) s
 		return ""
 	}
 
-	providerConfig, err := c.configStore.GetProviderConfig(ctx, providerName, ProviderConfigKeyFromContext(ctx))
+	providerConfig, err := c.configStore.GetProviderConfig(ctx, c.call.Principal, providerName, "")
 	if err != nil {
 		return ""
 	}
@@ -264,6 +289,14 @@ func SelectAPIKey(cfg *ProviderConfig) string {
 }
 
 func (c *LLMClient) getProviderAndModelName(input string) (llm.ProviderName, string, error) {
+	if target := c.call.Target; target != "" {
+		parts := strings.SplitN(target, "/", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return "", "", errors.New("model target must be Provider/model")
+		}
+		return llm.ProviderName(parts[0]), parts[1], nil
+	}
+
 	if c.provider != "" {
 		return c.provider, c.model, nil
 	}

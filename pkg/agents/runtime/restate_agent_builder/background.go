@@ -26,10 +26,6 @@ type BackgroundInput struct {
 	SubAgent bool                     `json:"sub_agent,omitempty"`
 	Ref      agents.BackgroundTaskRef `json:"ref"`
 
-	// ProviderConfigKey travels with the task as it travels with a run:
-	// Restate has no context propagator.
-	ProviderConfigKey string `json:"provider_config_key,omitempty"`
-
 	// TraceContext is the span of the run that started the task.
 	TraceContext restate_runtime.TraceContext `json:"trace_context,omitempty"`
 }
@@ -74,18 +70,19 @@ func (b *Background) Await(ctx restate.Context, in *BackgroundInput) (restate.Vo
 	restate.WorkflowSend(ctx, ServiceName, restate.UUID(ctx).String(), "Run").Send(&Input{
 		Snapshot: in.Snapshot,
 		WorkflowInput: restate_runtime.WorkflowInput{
-			AgentName:         in.Snapshot.Root,
-			Namespace:         in.Ref.Namespace,
-			ThreadID:          in.Ref.ThreadID,
-			SessionID:         in.Ref.SessionID,
-			Message:           decision.Message,
-			RunContext:        in.Ref.RunContext,
-			Skills:            in.Ref.Skills,
-			MCP:               in.Ref.MCP,
-			ClientTools:       in.Ref.ClientTools,
-			StreamID:          in.Ref.ThreadStreamID,
-			ProviderConfigKey: in.ProviderConfigKey,
-			TraceContext:      in.TraceContext,
+			AgentName:      in.Snapshot.Root,
+			Namespace:      in.Ref.Namespace,
+			ThreadID:       in.Ref.ThreadID,
+			ConversationID: in.Ref.ConversationID,
+			Message:        decision.Message,
+			ForwardedProps: in.Ref.ForwardedProps,
+			Context:        in.Ref.Context,
+			Principal:      in.Ref.Principal,
+			Skills:         in.Ref.Skills,
+			MCP:            in.Ref.MCP,
+			ClientTools:    in.Ref.ClientTools,
+			StreamID:       in.Ref.ThreadStreamID,
+			TraceContext:   in.TraceContext,
 		},
 	})
 	return restate.Void{}, nil
@@ -142,9 +139,8 @@ func (t *backgroundTool) AwaitTask(context.Context, agents.BackgroundTaskRef, ag
 // backgroundRunner hands a task's wait to the background service, one-way, so
 // it outlives the run that started it.
 type backgroundRunner struct {
-	ctx               restate.WorkflowContext
-	snapshot          *agentconfig.Snapshot
-	providerConfigKey string
+	ctx      restate.WorkflowContext
+	snapshot *agentconfig.Snapshot
 }
 
 var _ agents.BackgroundRunner = (*backgroundRunner)(nil)
@@ -155,13 +151,12 @@ func (r *backgroundRunner) StartTask(_ context.Context, tool agents.BackgroundTo
 		return fmt.Errorf("background tool for task %s is not a config-built agent's catalog tool or sub-agent", ref.TaskID)
 	}
 	restate.ServiceSend(r.ctx, BackgroundServiceName, "Await").Send(&BackgroundInput{
-		Snapshot:          r.snapshot,
-		Agent:             proxy.agent,
-		Tool:              proxy.key,
-		SubAgent:          proxy.subAgent,
-		Ref:               ref,
-		ProviderConfigKey: r.providerConfigKey,
-		TraceContext:      restate_runtime.TraceContextFrom(r.ctx),
+		Snapshot:     r.snapshot,
+		Agent:        proxy.agent,
+		Tool:         proxy.key,
+		SubAgent:     proxy.subAgent,
+		Ref:          ref,
+		TraceContext: restate_runtime.TraceContextFrom(r.ctx),
 	})
 	return nil
 }

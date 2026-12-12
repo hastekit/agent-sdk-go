@@ -49,7 +49,7 @@ func main() {
 
 	// A run can turn any of the store's skills off.
 	selection := hastekit.SkillSelection{Disable: []string{"writing"}}
-	catalog, err := agent.ListSkills(context.Background(), "default", nil, selection)
+	catalog, err := agent.ListSkills(context.Background(), agents.Scope{Namespace: "default"}, selection)
 	if err != nil {
 		log.Fatal(err)
 	}

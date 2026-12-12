@@ -13,7 +13,7 @@ import (
 )
 
 // contextBlockRE matches a <context>...</context> block (the grounding
-// context appendContextBlock injects into user messages before a run).
+// context the agent renders onto a turn's user message; see agents.ContextBlock).
 // These are model-facing scaffolding, not authored content, so they are
 // stripped back out when a thread is rehydrated for a client.
 var contextBlockRE = regexp.MustCompile(`(?s)\s*<context>.*?</context>\s*`)

@@ -52,7 +52,7 @@ func TestTemporalLLMActivityDoesNotRetryAMiddlewaresOwnError(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestActivityEnvironment()
 	env.RegisterActivity(worker.NewStreamingResponsesActivity)
-	_, err = env.ExecuteActivity(worker.NewStreamingResponsesActivity, missingAttachmentRequest(), &agents.ModelCall{ThreadID: "thread", SessionID: "thread", Namespace: "test"})
+	_, err = env.ExecuteActivity(worker.NewStreamingResponsesActivity, missingAttachmentRequest(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Namespace: "test"})
 
 	var appErr *temporal.ApplicationError
 	require.True(t, errors.As(err, &appErr))

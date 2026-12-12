@@ -38,7 +38,9 @@ func TestOAuthHandlerAuthorization(t *testing.T) {
 	}))
 	defer tokenServer.Close()
 	provider, store := oauthTestProvider(t, tokenServer.URL)
-	handler := NewHandler(oauthTestClient(tokenServer.URL), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
+	handler := NewHandler(oauthTestClient(tokenServer.URL), WithOAuth(provider), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("Subject")}, nil
+	}))
 
 	// Starting consent sets a browser-bound cookie and never puts the namespace or secrets in state.
 	request := httptest.NewRequest(http.MethodGet, "/gmail/connect", nil)
@@ -119,7 +121,9 @@ func TestOAuthHandlerAuthorizationForScripts(t *testing.T) {
 	}))
 	defer tokenServer.Close()
 	provider, store := oauthTestProvider(t, tokenServer.URL)
-	handler := NewHandler(oauthTestClient(tokenServer.URL), WithOAuth(provider), WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("Subject"), nil }))
+	handler := NewHandler(oauthTestClient(tokenServer.URL), WithOAuth(provider), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("Subject")}, nil
+	}))
 
 	start := func(server string) string {
 		t.Helper()
@@ -189,7 +193,7 @@ func TestOAuthHandlerRejectsExpiredState(t *testing.T) {
 	}))
 	defer tokens.Close()
 	provider, store := oauthTestProvider(t, "https://accounts.example/token")
-	handler := &oauthHandler{provider: provider, client: oauthTestClient("https://accounts.example/token"), namespace: func(*http.Request) (string, error) { return "ada", nil }}
+	handler := &oauthHandler{provider: provider, client: oauthTestClient("https://accounts.example/token"), scope: func(*http.Request) (agents.Scope, error) { return agents.Scope{Namespace: "ada"}, nil }}
 	state, err := provider.states.seal("ada", "gmail", authorizationAttempt{
 		GrantKey: oauthTestKey("gmail", "https://accounts.example/token"), StartedByBrowser: true, Expires: time.Now().Add(-time.Second).Unix(),
 		Client: &OAuthClient{ClientID: "client", TokenURL: tokens.URL},
@@ -207,47 +211,43 @@ func TestOAuthHandlerRejectsExpiredState(t *testing.T) {
 	require.ErrorIs(t, err, ErrCredentialNotFound)
 }
 
-// CallToolDirect derives credential identity from the serialized call rather than free-form context.
-func TestCallToolDirectUsesCallNamespace(t *testing.T) {
-	var receivedNamespace string
+// CallToolDirect resolves credentials for the call's own scope, whatever its run context says.
+func TestCallToolDirectResolvesCredentialsForTheCallsScope(t *testing.T) {
+	var received agents.Scope
 	client := newTestClient(t, "https://example.test/mcp", withCredentials(CredentialProviderFn(
-		func(ctx context.Context, namespace string, connector ServerConfig, runContext map[string]any) (*Credential, error) {
-			receivedNamespace = namespace
-			require.Equal(t, "spoofed", runContext["namespace"])
+		func(_ context.Context, scope agents.Scope, _ ServerConfig) (*Credential, error) {
+			received = scope
 			return nil, ErrCredentialNotFound
 		})))
-	runContext := map[string]any{"namespace": "spoofed"}
 	call := echoCall("echo")
-	call.Namespace = "authenticated-user"
-	_, err := client.CallToolDirect(t.Context(), runContext, &agents.BaseTool{Name: "echo"}, call)
+	call.Principal = agents.Principal{ID: "ada", Attributes: map[string]string{"tenant": "acme"}}
+	call.Namespace, call.ThreadID, call.ConversationID = "authenticated-user", "thread", "session"
+	call.ForwardedProps = map[string]any{"namespace": "spoofed", "Principal": map[string]any{"tenant": "spoofed"}}
+	_, err := client.CallToolDirect(t.Context(), &agents.BaseTool{Name: "echo"}, call)
 	require.ErrorIs(t, err, ErrCredentialNotFound)
-	require.Equal(t, "authenticated-user", receivedNamespace)
-	require.Equal(t, "spoofed", runContext["namespace"])
+	require.Equal(t, agents.Scope{Principal: call.Principal, Namespace: "authenticated-user", ThreadID: "thread", ConversationID: "session"}, received)
 }
 
-func TestListingAndInvalidationPassNamespaceToProvider(t *testing.T) {
-	// Authentication must receive an explicit subject while application metadata remains unchanged.
+func TestListingAndInvalidationPassScopeToProvider(t *testing.T) {
 	for _, operation := range []string{"list", "invalidate"} {
 		t.Run(operation, func(t *testing.T) {
-			var receivedNamespace string
+			var received agents.Scope
 			client := newTestClient(t, "https://example.test/mcp", withSchemaCache(newMemCache()), withCredentials(CredentialProviderFn(
-				func(_ context.Context, namespace string, _ ServerConfig, rc map[string]any) (*Credential, error) {
-					receivedNamespace = namespace
-					require.Equal(t, "spoofed", rc["namespace"])
+				func(_ context.Context, scope agents.Scope, _ ServerConfig) (*Credential, error) {
+					received = scope
 					return nil, ErrCredentialNotFound
 				})))
-			rc := map[string]any{"namespace": "spoofed"}
+			scope := agents.Scope{Principal: agents.Principal{ID: "ada"}, Namespace: "authenticated-user"}
 
 			// Stop at credential resolution so this test never contacts an MCP server.
 			var err error
 			if operation == "list" {
-				_, err = client.ListTools(t.Context(), "authenticated-user", rc)
+				_, err = client.ListTools(t.Context(), scope)
 			} else {
-				err = client.InvalidateToolCache(t.Context(), "authenticated-user", rc)
+				err = client.InvalidateToolCache(t.Context(), scope)
 			}
 			require.ErrorIs(t, err, ErrCredentialNotFound)
-			require.Equal(t, "authenticated-user", receivedNamespace)
-			require.Equal(t, "spoofed", rc["namespace"])
+			require.Equal(t, scope, received)
 		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	restate "github.com/restatedev/sdk-go"
 )
 
@@ -13,16 +14,15 @@ type RestateConversationSummarizer struct {
 	wrappedSummarizer history.HistorySummarizer
 }
 
+// NewRestateConversationSummarizer runs the summarizer as one durable step,
+// which makes its model call with the summarizer's own LLM.
 func NewRestateConversationSummarizer(restateCtx restate.WorkflowContext, wrappedSummarizer history.HistorySummarizer) *RestateConversationSummarizer {
-	return &RestateConversationSummarizer{
-		restateCtx:        restateCtx,
-		wrappedSummarizer: wrappedSummarizer,
-	}
+	return &RestateConversationSummarizer{restateCtx: restateCtx, wrappedSummarizer: wrappedSummarizer}
 }
 
-func (t *RestateConversationSummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int) (*history.SummaryResult, error) {
+func (t *RestateConversationSummarizer) Summarize(ctx context.Context, who principal.Principal, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int) (*history.SummaryResult, error) {
 	return restate.Run(t.restateCtx, func(ctx restate.RunContext) (*history.SummaryResult, error) {
-		return t.wrappedSummarizer.Summarize(ctx, msgIdToRunId, msgs, contextTokens)
+		return t.wrappedSummarizer.Summarize(ctx, who, msgIdToRunId, msgs, contextTokens)
 	})
 }
 

@@ -44,7 +44,7 @@ type sessionLLM struct {
 
 func (s *sessionLLM) NewStreamingResponses(_ context.Context, call *agents.ModelCall, _ *responses.Request, cb func(*responses.ResponseChunk)) (*responses.Response, error) {
 	s.mu.Lock()
-	s.sessions = append(s.sessions, call.SessionID)
+	s.sessions = append(s.sessions, call.ConversationID)
 	s.mu.Unlock()
 	for _, c := range []*responses.ResponseChunk{messageAdded("msg"), textDelta("msg", "ok"), messageDone("msg")} {
 		cb(c)

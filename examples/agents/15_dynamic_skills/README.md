@@ -44,9 +44,9 @@ For custom AG-UI clients:
   always on, `optional` may be turned off.
 - Send `forwardedProps.skills: { disable: ["writing"] }` on runs and approval
   resumes. Always-on skills stay on server-side, so naming one has no effect.
-- The run endpoint provides `Namespace`, `Header`, `State`, `Context`, and
-  `ForwardedProps` in the run context. Use a server-controlled namespace and
-  your authentication layer for tenant access.
+- The run endpoint maps the request's `forwardedProps` to the run's
+  `ForwardedProps`, its `state` to `AppState`, and its `context` to the turn's
+  `Context`. Use a server-controlled principal and namespace for tenant access.
 
 Skill selection controls instruction availability. It does not grant or revoke
 tool permissions, and it cannot erase skill text already stored in conversation history.

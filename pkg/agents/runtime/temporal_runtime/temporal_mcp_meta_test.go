@@ -27,7 +27,7 @@ func TestMCPMetaTemplatesInsideActivity(t *testing.T) {
 	client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: t.Name(),
 		Endpoint:  hs.URL,
 		Transport: mcpclient.TransportStreamableHTTP,
-		Meta:      map[string]any{"thread_id": "{{thread_id}}", "run_id": "{{run_id}}"}}))
+		Meta:      map[string]any{"thread_id": "{{Thread.ID}}", "run_id": "{{ForwardedProps.run_id}}"}}))
 	wrapper := temporal_runtime.NewTemporalMCPClient(client, nil)
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestActivityEnvironment()
@@ -39,8 +39,9 @@ func TestMCPMetaTemplatesInsideActivity(t *testing.T) {
 			Name: "echo", Parameters: map[string]any{"type": "object"},
 		}},
 	}, &agents.ToolCall{
-		ThreadID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{Name: "echo", Arguments: "{}"},
-	}, map[string]any{"run_id": "run", "thread_id": "thread"})
+		ThreadID: "thread", ForwardedProps: map[string]any{"run_id": "run"},
+		FunctionCallMessage: &responses.FunctionCallMessage{Name: "echo", Arguments: "{}"},
+	})
 	require.NoError(t, err)
 	var result agents.ToolCallResponse
 	require.NoError(t, encoded.Get(&result))

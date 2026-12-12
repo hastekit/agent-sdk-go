@@ -26,16 +26,16 @@ func NewRestateSkillClient(restateCtx restate.WorkflowContext, client agents.Ski
 	return &RestateSkillClient{restateCtx: restateCtx, client: client, broker: broker, middlewares: middlewares}
 }
 
-func (s *RestateSkillClient) ListSkills(_ context.Context, namespace string, rc map[string]any) ([]agents.Skill, error) {
+func (s *RestateSkillClient) ListSkills(_ context.Context, scope agents.Scope) ([]agents.Skill, error) {
 	return restate.Run(s.restateCtx, func(ctx restate.RunContext) ([]agents.Skill, error) {
-		return s.client.ListSkills(ctx, namespace, rc)
+		return s.client.ListSkills(ctx, scope)
 	}, restate.WithName("ListSkills"))
 }
 
 // GetSkillTools wraps each of the client's skill tools so every call runs in
 // a step, with tracing and middleware, once and never on replay.
-func (s *RestateSkillClient) GetSkillTools(namespace string, rc map[string]any, skills []agents.Skill) []agents.Tool {
-	tools := s.client.GetSkillTools(namespace, rc, skills)
+func (s *RestateSkillClient) GetSkillTools(scope agents.Scope, skills []agents.Skill) []agents.Tool {
+	tools := s.client.GetSkillTools(scope, skills)
 	wrapped := make([]agents.Tool, len(tools))
 	for i, tool := range tools {
 		if tool != nil {

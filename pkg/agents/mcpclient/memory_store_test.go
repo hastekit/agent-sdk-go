@@ -6,6 +6,8 @@ import (
 	"sort"
 	"sync"
 	"testing"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 )
 
 // memoryStore is the kind of Store a host writes: the developer's servers,
@@ -62,7 +64,8 @@ func (s *memoryStore) Delete(_ context.Context, namespace, name string) error {
 
 // ListServerConfigs lists the developer's servers, then namespace's own that
 // none of them shadows, each by name.
-func (s *memoryStore) ListServerConfigs(ctx context.Context, namespace string, _ map[string]any) ([]ServerConfig, error) {
+func (s *memoryStore) ListServerConfigs(ctx context.Context, scope agents.Scope) ([]ServerConfig, error) {
+	namespace := scope.Namespace
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	scopes := []string{""}
@@ -101,6 +104,7 @@ type namespaceStore struct {
 	as    string
 }
 
-func (s namespaceStore) ListServerConfigs(ctx context.Context, _ string, rc map[string]any) ([]ServerConfig, error) {
-	return s.store.ListServerConfigs(ctx, s.as, rc)
+func (s namespaceStore) ListServerConfigs(ctx context.Context, scope agents.Scope) ([]ServerConfig, error) {
+	scope.Namespace = s.as
+	return s.store.ListServerConfigs(ctx, scope)
 }

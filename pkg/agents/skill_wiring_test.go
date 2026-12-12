@@ -8,9 +8,9 @@ import (
 )
 
 func testSkillStore() stubSkillStore {
-	return stubSkillStore{List: func(context.Context, string, map[string]any) ([]Skill, error) {
+	return stubSkillStore{List: func(context.Context, Scope) ([]Skill, error) {
 		return []Skill{{Name: "pdf", Description: "Fill and read PDF forms.", AlwaysOn: true}}, nil
-	}, Read: func(_ context.Context, _ string, _ map[string]any, name, file string) (string, error) {
+	}, Read: func(_ context.Context, _ Scope, name, file string) (string, error) {
 		if file != "" {
 			return "field syntax\n", nil
 		}
@@ -45,11 +45,11 @@ func TestAgentWithoutSkillsIsUnchanged(t *testing.T) {
 // toolsSkillClient lists one skill and hands out the given tools.
 type toolsSkillClient struct{ tools []Tool }
 
-func (c toolsSkillClient) ListSkills(context.Context, string, map[string]any) ([]Skill, error) {
+func (c toolsSkillClient) ListSkills(context.Context, Scope) ([]Skill, error) {
 	return []Skill{{Name: "pdf"}}, nil
 }
 
-func (c toolsSkillClient) GetSkillTools(string, map[string]any, []Skill) []Tool { return c.tools }
+func (c toolsSkillClient) GetSkillTools(Scope, []Skill) []Tool { return c.tools }
 
 func (c toolsSkillClient) GetSkillHint() string { return "" }
 

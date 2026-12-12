@@ -88,9 +88,9 @@ func TestRestateLLMStepResolvesReferencesUnderTheTrustedScope(t *testing.T) {
 	middleware := agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{InlineAttachments: true, Store: store})
 
 	provider := &capturingProvider{}
-	step := NewRestateLLM(nil, provider, "", nil, "stream", middleware).(*RestateLLM)
+	step := NewRestateLLM(nil, provider, nil, "stream", middleware).(*RestateLLM)
 	// The namespace comes from the call the loop hands the step.
-	_, err = step.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", SessionID: "thread", Namespace: "tenant"}, request, func(*responses.ResponseChunk) {})
+	_, err = step.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Namespace: "tenant"}, request, func(*responses.ResponseChunk) {})
 	require.NoError(t, err)
 
 	sent, err := json.Marshal(provider.seen)
@@ -104,8 +104,8 @@ func TestRestateLLMStepResolvesReferencesUnderTheTrustedScope(t *testing.T) {
 	require.NotContains(t, string(kept), "base64", "the request the handler journals carries no bytes")
 
 	other := &capturingProvider{}
-	stranger := NewRestateLLM(nil, other, "", nil, "stream", middleware).(*RestateLLM)
-	_, err = stranger.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", SessionID: "thread", Namespace: "other-tenant"}, request, func(*responses.ResponseChunk) {})
+	stranger := NewRestateLLM(nil, other, nil, "stream", middleware).(*RestateLLM)
+	_, err = stranger.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Namespace: "other-tenant"}, request, func(*responses.ResponseChunk) {})
 	require.Error(t, err)
 	require.Nil(t, other.seen, "the provider is never contacted for a reference the step may not read")
 }
@@ -120,10 +120,10 @@ func TestRestateLLMStepReturnsOnlyGeneratedImageReference(t *testing.T) {
 	raw := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xkAAAAASUVORK5CYII="
 	provider := &generatedImageProvider{result: raw}
 	middleware := agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{Store: store})
-	step := NewRestateLLM(nil, provider, "", nil, "stream", middleware).(*RestateLLM)
+	step := NewRestateLLM(nil, provider, nil, "stream", middleware).(*RestateLLM)
 
 	var published []*responses.ResponseChunk
-	got, err := step.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", SessionID: "thread", Namespace: "tenant"}, &responses.Request{}, func(chunk *responses.ResponseChunk) {
+	got, err := step.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Namespace: "tenant"}, &responses.Request{}, func(chunk *responses.ResponseChunk) {
 		published = append(published, chunk)
 	})
 	require.NoError(t, err)

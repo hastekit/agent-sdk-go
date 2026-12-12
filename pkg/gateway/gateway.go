@@ -5,12 +5,15 @@ import (
 	"errors"
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // ConfigStore is the interface required by LLMGateway to get provider and virtual key configurations.
 type ConfigStore interface {
-	// GetProviderConfig returns provider configuration and associated API keys.
-	GetProviderConfig(ctx context.Context, providerName llm.ProviderName, key string) (*ProviderConfig, error)
+	// GetProviderConfig returns a provider's configuration and API keys for
+	// who, the principal the request is made for: zero when the caller named
+	// none. key is the key the request carries, empty while one is chosen.
+	GetProviderConfig(ctx context.Context, who principal.Principal, providerName llm.ProviderName, key string) (*ProviderConfig, error)
 
 	// GetVirtualKey returns virtual key configuration for access control.
 	GetVirtualKey(ctx context.Context, secretKey string) (*VirtualKeyConfig, error)

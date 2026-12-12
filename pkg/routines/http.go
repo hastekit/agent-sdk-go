@@ -5,40 +5,49 @@ import (
 	"errors"
 	"io"
 	"net/http"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 type HTTPConfig struct {
 	// Scheduler optionally exposes status and POST /routines/{id}/run.
 	// Run must be active in this process to accept manual runs.
 	Scheduler Scheduler
-	// Resolve the authenticated tenant. Empty/nil uses default (single tenant).
-	NamespaceResolver func(*http.Request) (string, error)
+	// PrincipalResolver names who a request acts for. Routines live in the
+	// principal's namespace ("default" when it names none, or without a
+	// resolver), and one it creates or redefines acts for them. An error
+	// refuses the request.
+	PrincipalResolver func(*http.Request) (principal.Principal, error)
 	MaxBodyBytes      int64
 }
 
 // NewHTTPHandler exposes /routines and /routines/{id}, plus POST
 // /routines/{id}/pause and /resume, and GET /routines/agents. With a scheduler,
-// POST /routines/{id}/run durably queues a manual run and returns 202 with its ID.
-// The scheduler must be running in this process. Mount behind the
+// POST /routines/{id}/run durably queues a manual run and returns 202 with its ID;
+// POST /routines/{id}/stop stops the running occurrence (409 when none runs).
+// With the local scheduler both need it running in this process; the Redis
+// scheduler takes them from any process. Mount behind the
 // application's authentication middleware. A namespace is not authentication.
 func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 	if config.MaxBodyBytes <= 0 {
 		config.MaxBodyBytes = 1 << 20
 	}
 	mux := http.NewServeMux()
-	wrap := func(fn func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	wrapAs := func(fn func(http.ResponseWriter, *http.Request, string, principal.Principal)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			ns := "default"
-			if config.NamespaceResolver != nil {
-				value, err := config.NamespaceResolver(r)
-				if err != nil {
-					writeJSON(w, 403, map[string]string{"error": "namespace access denied"})
+			var who principal.Principal
+			if config.PrincipalResolver != nil {
+				var err error
+				if who, err = config.PrincipalResolver(r); err != nil {
+					writeJSON(w, 403, map[string]string{"error": "principal access denied"})
 					return
 				}
-				ns = namespace(value)
 			}
-			fn(w, r, ns)
+			fn(w, r, namespace(who.Namespace), who)
 		}
+	}
+	wrap := func(fn func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+		return wrapAs(func(w http.ResponseWriter, r *http.Request, ns string, _ principal.Principal) { fn(w, r, ns) })
 	}
 	decode := func(w http.ResponseWriter, r *http.Request, d any) bool {
 		r.Body = http.MaxBytesReader(w, r.Body, config.MaxBodyBytes)
@@ -70,12 +79,12 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 		}
 		writeJSON(w, 200, names)
 	}))
-	mux.HandleFunc("POST /routines", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
+	mux.HandleFunc("POST /routines", wrapAs(func(w http.ResponseWriter, r *http.Request, ns string, who principal.Principal) {
 		var d Definition
 		if !decode(w, r, &d) {
 			return
 		}
-		v, err := service.Create(r.Context(), ns, d)
+		v, err := service.Create(r.Context(), ns, who, d)
 		respond(w, 201, v, err)
 	}))
 	if config.Scheduler != nil {
@@ -85,6 +94,10 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 				return
 			}
 			run, err := config.Scheduler.RunNow(r.Context(), ns, r.PathValue("id"))
+			respond(w, http.StatusAccepted, run, err)
+		}))
+		mux.HandleFunc("POST /routines/{id}/stop", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
+			run, err := config.Scheduler.StopRun(r.Context(), ns, r.PathValue("id"))
 			respond(w, http.StatusAccepted, run, err)
 		}))
 		mux.HandleFunc("GET /routines/{id}/status", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
@@ -100,12 +113,12 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 		v, err := service.Get(r.Context(), ns, r.PathValue("id"))
 		respond(w, 200, v, err)
 	}))
-	mux.HandleFunc("PUT /routines/{id}", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
+	mux.HandleFunc("PUT /routines/{id}", wrapAs(func(w http.ResponseWriter, r *http.Request, ns string, who principal.Principal) {
 		var d Definition
 		if !decode(w, r, &d) {
 			return
 		}
-		v, err := service.Update(r.Context(), ns, r.PathValue("id"), d)
+		v, err := service.Update(r.Context(), ns, r.PathValue("id"), who, d)
 		respond(w, 200, v, err)
 	}))
 	mux.HandleFunc("DELETE /routines/{id}", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
@@ -142,12 +155,12 @@ func respond(w http.ResponseWriter, status int, v any, err error) {
 		case errors.Is(err, ErrInvalid):
 			status = 400
 			message = err.Error()
-		case errors.Is(err, ErrConflict):
+		case errors.Is(err, ErrConflict), errors.Is(err, ErrNotRunning):
 			status = 409
 			message = err.Error()
 		}
 		writeJSON(w, status, map[string]string{"error": message})
 		return
 	}
-	writeJSON(w, status, v)
+	writeJSON(w, status, shown(v))
 }

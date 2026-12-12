@@ -45,8 +45,11 @@ type Agent struct {
 	stickyHandoff        bool
 	singleTurn           bool
 	modelCallMiddlewares []ModelCallMiddleware
-	skillClient          SkillClient
-	clientTools          ClientToolOptions
+	// callerMiddlewares wrap the run's calls outside its loop: the agent's
+	// own, without the loop's stop and timestamp wraps.
+	callerMiddlewares []ModelCallMiddleware
+	skillClient       SkillClient
+	clientTools       ClientToolOptions
 
 	// background waits on the tasks this agent's tools start, and is nil where
 	// nothing can wait — see BackgroundRunner and ErrBackgroundUnsupported.
@@ -213,6 +216,7 @@ func NewAgent(opts *AgentOptions) *Agent {
 		stickyHandoff:        opts.StickyHandoff,
 		singleTurn:           opts.SingleTurn,
 		modelCallMiddlewares: modelMiddlewares,
+		callerMiddlewares:    ModelCallMiddlewaresOf(opts.Middlewares),
 		options:              opts,
 	}
 
@@ -270,7 +274,7 @@ func (e *Agent) PrepareMCPTools(ctx context.Context, in *AgentInput) ([]Connecto
 		return nil, nil, nil
 	}
 
-	return e.mcpClient.ListTools(ctx, in.Namespace, in.RunContext, in.MCP)
+	return e.mcpClient.ListTools(ctx, in.Scope(), in.MCP)
 }
 
 // AddHandoffs appends handoff edges to the agent after construction.
@@ -401,16 +405,32 @@ type AgentInput struct {
 	ThreadID      string          `json:"thread_id"`
 	PreviousRunID string          `json:"previous_run_id"`
 	Message       history.Message `json:"messages"`
-	RunContext    map[string]any  `json:"run_context"`
+
+	// ForwardedProps is what the request passes along for this run only, such
+	// as AG-UI's forwardedProps. Prompts and per-call MCP metadata read it as
+	// {{ForwardedProps.x}}, and tool calls carry it. It is not saved.
+	ForwardedProps map[string]any `json:"forwarded_props,omitempty"`
+	// AppState seeds the application's state for the thread, over what earlier
+	// runs left (see ConversationRunManager.AppState), such as AG-UI's state.
+	AppState map[string]any `json:"app_state,omitempty"`
+
+	// Context is what the turn tells the model about where it was sent from.
+	// The agent renders it as a <context> block on the turn's user message,
+	// except a background result's notice, and the run's tool calls carry it.
+	// Sub-agents and the runs a background result wakes get the same.
+	Context []ContextItem `json:"context,omitempty"`
+
+	// Principal is who the run acts for. See Principal.
+	Principal Principal `json:"principal,omitzero"`
 
 	// StreamID is the broker channel used for streaming chunks and for
 	// stop signaling. The runtime and the agent loop use it to publish
 	// and to poll IsStopped. Execute generates one if empty.
 	StreamID string `json:"stream_id,omitempty"`
 
-	// SessionID is the conversation ID shared by parent agents, sub-agents and
-	// forked threads. When provided, it also seeds new conversation history.
-	SessionID string `json:"shared_session_id"`
+	// ConversationID is the conversation shared by parent agents, sub-agents
+	// and forked threads. When provided, it also seeds new conversation history.
+	ConversationID string `json:"conversation_id,omitempty"`
 
 	// owner is the agent the run entered at, set by ExecuteLocal.
 	//
@@ -439,6 +459,9 @@ type AgentOutput struct {
 // (Temporal, Restate) call this directly after constructing their proxy
 // agent so it skips tracing setup.
 func (e *Agent) ExecuteWithoutTrace(ctx context.Context, in *AgentInput) (*AgentOutput, error) {
+	if err := settleNamespace(in); err != nil {
+		return nil, err
+	}
 	if e.runtime != nil {
 		return e.runtime.Run(ctx, e, in)
 	}
@@ -467,13 +490,16 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 		defer e.streamBroker.StartHeartbeat(ctx, in.StreamID)()
 	}
 
-	run, err := history.NewRun(ctx, e.history, in.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunContext(in.RunContext), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.SessionID), history.WithAgentName(in.owner.Name))
+	run, err := history.NewRun(ctx, e.history, in.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.ConversationID), history.WithAgentName(in.owner.Name))
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: ""}, err
 	}
 
-	// Add the incoming message to the run
-	run.AddMessages(ctx, in.Message, history.AsInput())
+	// What the caller sends of the app's state lies over what earlier runs left.
+	run.AppState = applyAppState(run.AppState, in.AppState)
+
+	// Add the incoming message to the run, with what the turn tells the model.
+	run.AddMessages(ctx, withContextBlock(in.Message, in.Context), history.AsInput())
 
 	// A turn made only of tool outputs that answer nothing — a client tool's
 	// result arriving after its run moved on — leaves the model nothing to
@@ -484,13 +510,13 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 
 	runId := run.GetRunID()
 
-	// The run's conversation is the session. A caller's SessionID only picks
+	// The thread's stored conversation wins. A caller's ConversationID only picks
 	// the conversation of a new thread (WithDefaultConversationID above); a
 	// thread with history keeps the one it is stored under, forks included,
 	// and everything the run hands its middleware and tools has to agree with
 	// what it saves.
 	if id := run.GetConversationID(); id != "" {
-		in.SessionID = id
+		in.ConversationID = id
 	}
 
 	// The run's trace id comes from the ambient span (an externally-provided
@@ -573,12 +599,13 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 
 	return e.ExecuteWithRun(ctx, in, run)
 }
+
 func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history.ConversationRunManager) (*AgentOutput, error) {
 	publish := e.publisher(in.StreamID)
 
 	// The run's conversation is the session: see ExecuteLocal.
 	if id := run.GetConversationID(); id != "" {
-		in.SessionID = id
+		in.ConversationID = id
 	}
 
 	// Prepare handoffs
@@ -591,9 +618,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: run.GetRunID()}, err
 	}
 
-	// Connect to MCP servers, and list the tools. A server that could not be
-	// listed is reported to the model through the prompt's Dependencies below
-	// rather than ending the run.
+	// Prepare MCP tools
 	connectorStatus, mcpTools, err := e.PrepareMCPTools(ctx, in)
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: run.GetRunID()}, err
@@ -674,12 +699,14 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		}
 
 		prompt, err := e.instruction.GetPrompt(ctx, &Dependencies{
-			RunContext:    in.RunContext,
-			Handoffs:      e.handoffs,
-			DeferredTools: deferredToolInfos,
-			Skills:        skills,
-			SkillHint:     skillHint,
-			Connectors:    connectorStatus,
+			ForwardedProps: in.ForwardedProps,
+			AppState:       maps.Clone(run.AppState),
+			Context:        in.Context,
+			Handoffs:       e.handoffs,
+			DeferredTools:  deferredToolInfos,
+			Skills:         skills,
+			SkillHint:      skillHint,
+			Connectors:     connectorStatus,
 		})
 		if err != nil {
 			return &AgentOutput{Status: agentstate.RunStatusError, RunID: runId}, err
@@ -797,7 +824,8 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		switch run.RunState.NextStep() {
 
 		case agentstate.StepCallLLM:
-			convMessages, err := run.GetMessages(ctx, e.Name, func(started bool, result *history.SummaryResult, err error) {
+			// A summary made on the way is made for whom the run acts.
+			convMessages, err := run.GetMessages(ctx, e.Name, in.Principal, func(started bool, result *history.SummaryResult, err error) {
 				e.durableStep.Do(func() {
 					if started {
 						publish(&responses.ResponseChunk{OfSummarizationStarted: &responses.ChunkSummarization[constants.ChunkTypeSummarizationStarted]{RunID: runId, AgentName: e.Name}})
@@ -821,14 +849,13 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			}
 
 			var activatedDeferredToolsDef []responses.ToolUnion
-			if str, ok := run.State["activated_deferred_tools"]; ok {
-				activatedToolNames := strings.Split(str, ",")
+			if activated := run.RunState.ActivatedDeferredTools; len(activated) > 0 {
 				for _, tool := range deferredTools {
 					descriptor := tool.GetToolDescriptor()
 					if descriptor == nil || descriptor.ToolUnion.OfFunction == nil {
 						continue
 					}
-					if slices.Contains(activatedToolNames, descriptor.ToolUnion.OfFunction.Name) {
+					if slices.Contains(activated, descriptor.ToolUnion.OfFunction.Name) {
 						activatedDeferredToolsDef = append(activatedDeferredToolsDef, descriptor.ToolUnion)
 					}
 				}
@@ -846,21 +873,9 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			// A wrap sees the call and the request. One that answers for the
 			// model (an exhausted budget, say) returns the reply without
 			// calling next, and the provider is never contacted.
-			resp, err := ExecuteModelCallWithMiddleware(ctx, e.modelCallMiddlewares, &ModelCall{
-				AgentName:     e.Name,
-				Namespace:     in.Namespace,
-				ThreadID:      in.ThreadID,
-				SessionID:     in.SessionID,
-				StreamID:      in.StreamID,
-				RunID:         runId,
-				RunContext:    in.RunContext,
-				Model:         request.Model,
-				LoopIteration: run.RunState.LoopIteration,
-				ContextTokens: run.ContextTokens(),
-				Usage:         run.RunState.Usage,
-				// A snapshot: a wrap reads the run's state and never writes it.
-				State: maps.Clone(run.State),
-			}, request, func(callCtx context.Context, call *ModelCall, prepared *responses.Request) (*responses.Response, error) {
+			call := e.modelCall(in, runId, run)
+			call.Model = request.Model
+			resp, err := ExecuteModelCallWithMiddleware(ctx, e.modelCallMiddlewares, call, request, func(callCtx context.Context, call *ModelCall, prepared *responses.Request) (*responses.Response, error) {
 				return e.llm.NewStreamingResponses(callCtx, call, prepared, publish)
 			})
 			if errors.Is(err, ErrModelCallStopped) {
@@ -1068,12 +1083,15 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							FunctionCallMessage: &toolCall,
 							AgentName:           e.Name,
 							Namespace:           in.Namespace,
-							SessionID:           in.SessionID,
+							ConversationID:      in.ConversationID,
 							ThreadID:            in.ThreadID,
 							GroupID:             run.GetGroupID(), // the calling thread's group, which threads this call starts join
 							StreamID:            in.StreamID,
-							RunContext:          in.RunContext,
-							State:               maps.Clone(run.State),
+							ForwardedProps:      in.ForwardedProps,
+							Context:             in.Context,
+							Principal:           in.Principal,
+							AppState:            maps.Clone(run.AppState),
+							RunState:            run.RunState.Clone(),
 							ShouldResume:        resuming,
 							ResumeMessages:      resumeMessages,
 							Progress:            e.progressReporter(in.StreamID, toolCall.CallID, toolCall.Name),
@@ -1149,10 +1167,11 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 					continue
 				}
 
-				// Merge sub-agent context if present
-				if toolResult.StateUpdates != nil {
-					maps.Copy(run.State, toolResult.StateUpdates)
-				}
+				// The tool's records, the app's state, and the tools it made
+				// available, for the rest of the run and the thread.
+				run.RunState.ApplyToolState(toolResult.ToolStateUpdates)
+				run.AppState = applyAppState(run.AppState, toolResult.AppStateUpdates)
+				run.RunState.ActivateDeferredTools(toolResult.ActivatedDeferredTools...)
 
 				// Tool had interrupts, don't count it as completed
 				if len(toolResult.Interrupts) > 0 {
@@ -1262,6 +1281,26 @@ func budgetReminder(remaining int) *responses.InputMessageUnion {
 				{OfInputText: &responses.InputTextContent{Text: text}},
 			},
 		},
+	}
+}
+
+// modelCall describes a model call made for the run at this point of its
+// loop. The caller fills in Model, and Purpose when it is not the loop's own.
+func (e *Agent) modelCall(in *AgentInput, runID string, run *history.ConversationRunManager) *ModelCall {
+	return &ModelCall{
+		AgentName:      e.Name,
+		Namespace:      in.Namespace,
+		ThreadID:       in.ThreadID,
+		ConversationID: in.ConversationID,
+		StreamID:       in.StreamID,
+		RunID:          runID,
+		ForwardedProps: in.ForwardedProps,
+		Principal:      in.Principal,
+		LoopIteration:  run.RunState.LoopIteration,
+		ContextTokens:  run.ContextTokens(),
+		Usage:          run.RunState.Usage,
+		// A snapshot: a wrap reads the app's state and never writes it.
+		AppState: maps.Clone(run.AppState),
 	}
 }
 
@@ -1378,4 +1417,20 @@ func (e *Agent) findHandoffAgent(name string, visited map[string]bool) *Agent {
 		}
 	}
 	return nil
+}
+
+// applyAppState writes updates into state, a nil value removing its key, and
+// returns it.
+func applyAppState(state, updates map[string]any) map[string]any {
+	for key, value := range updates {
+		if value == nil {
+			delete(state, key)
+			continue
+		}
+		if state == nil {
+			state = map[string]any{}
+		}
+		state[key] = value
+	}
+	return state
 }

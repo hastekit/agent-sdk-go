@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // InMemoryConfigStore implements gateway.ConfigStore for SDK use.
@@ -32,7 +33,7 @@ func NewInMemoryConfigStore(configs []ProviderConfig) *InMemoryConfigStore {
 	return store
 }
 
-func (s *InMemoryConfigStore) GetProviderConfig(_ context.Context, providerName llm.ProviderName, key string) (*ProviderConfig, error) {
+func (s *InMemoryConfigStore) GetProviderConfig(_ context.Context, _ principal.Principal, providerName llm.ProviderName, key string) (*ProviderConfig, error) {
 	config := s.providerConfigs[providerName]
 
 	if config == nil || len(config.ApiKeys) == 0 {

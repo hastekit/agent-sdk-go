@@ -68,6 +68,8 @@ export interface RoutineTransport {
     signal?: AbortSignal,
   ): Promise<Routine>;
   runNow(id: string, signal?: AbortSignal): Promise<RoutineRun>;
+  // Stops the routine's running occurrence; a 409 HTTPError when none runs.
+  stop(id: string, signal?: AbortSignal): Promise<RoutineRun>;
   status(id: string, signal?: AbortSignal): Promise<RoutineStatus>;
   threads(id: string, signal?: AbortSignal): Promise<Thread[]>;
 }

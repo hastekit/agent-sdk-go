@@ -7,6 +7,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // SummaryResult contains the result of summarization including metadata needed for saving
@@ -35,8 +36,10 @@ type HistorySummarizer interface {
 	// It runs locally, including during durable workflow replay: no I/O,
 	// model calls, wall-clock reads, or mutable external state.
 	ShouldSummarize(ctx context.Context, msgIdToRunId map[string]string, messages []messages.Message, contextTokens int) (bool, error)
-	// Summarize takes a list of messages and returns a summary result (nil when skipped).
-	Summarize(ctx context.Context, msgIdToRunId map[string]string, messages []messages.Message, contextTokens int) (*SummaryResult, error)
+	// Summarize takes a list of messages and returns a summary result (nil when
+	// skipped). who is whom the run acts for: a summarizer that calls a model
+	// makes the call for them, so it is billed and traced to them.
+	Summarize(ctx context.Context, who principal.Principal, msgIdToRunId map[string]string, messages []messages.Message, contextTokens int) (*SummaryResult, error)
 }
 
 // SummarizationObserver receives start and end notifications around a summarizer

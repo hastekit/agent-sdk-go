@@ -2,6 +2,7 @@ package summariser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -14,11 +15,15 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
+// LLMHistorySummarizer compacts older runs into a summary written by its own
+// LLM, for whom the run acts.
 type LLMHistorySummarizer struct {
 	llm             llm.Provider
+	modelName       string
 	instruction     agents.SystemPromptProvider
 	tokenThreshold  int
 	keepRecentCount int // Number of recent messages to keep unsummarized
@@ -26,7 +31,12 @@ type LLMHistorySummarizer struct {
 }
 
 type LLMHistorySummarizerOptions struct {
-	LLM             llm.Provider
+	// LLM writes the summaries. A gateway client is bound to whom each run
+	// acts for, so its middleware sees and may decline the call.
+	LLM llm.Provider
+	// ModelName routes the summary to another model than LLM's own, as
+	// "Provider/model". It needs an LLM that is an llm.CallProvider.
+	ModelName       string
 	Instruction     agents.SystemPromptProvider
 	TokenThreshold  int
 	KeepRecentCount int // Optional: defaults to 5
@@ -41,6 +51,7 @@ func NewLLMHistorySummarizer(opts *LLMHistorySummarizerOptions) *LLMHistorySumma
 
 	return &LLMHistorySummarizer{
 		llm:             opts.LLM,
+		modelName:       opts.ModelName,
 		instruction:     opts.Instruction,
 		tokenThreshold:  opts.TokenThreshold,
 		keepRecentCount: keepRecentCount,
@@ -109,7 +120,7 @@ func groupIntoRuns(msgIdToRunId map[string]string, msgs []messages.Message) []Ru
 	return runs
 }
 
-func (s *LLMHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int) (*history.SummaryResult, error) {
+func (s *LLMHistorySummarizer) Summarize(ctx context.Context, who principal.Principal, msgIdToRunId map[string]string, msgs []messages.Message, contextTokens int) (*history.SummaryResult, error) {
 	runs := groupIntoRuns(msgIdToRunId, msgs)
 
 	shouldSummarize, keepFromIndex := s.shouldSummarize(ctx, runs, contextTokens)
@@ -182,14 +193,21 @@ func (s *LLMHistorySummarizer) Summarize(ctx context.Context, msgIdToRunId map[s
 		},
 	}}
 
-	// Invoke LLM for summarization
-	resp, err := s.llm.NewResponses(ctx, &responses.Request{
+	provider, err := s.providerFor(who)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := provider.NewResponses(ctx, &responses.Request{
 		Instructions: utils.Ptr(instruction),
 		Input: responses.InputUnion{
 			OfInputMessageList: responses.InputMessageList{userMsg},
 		},
 		Parameters: s.parameters,
 	})
+	if _, declined := llm.AsDeclined(err); declined {
+		slog.InfoContext(ctx, "summary declined by the gateway; history left as is")
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -358,4 +376,19 @@ var summaryFrameClose = regexp.MustCompile(`(?i)</\s*conversation_summary`)
 // it records.
 func escapeSummaryFrame(text string) string {
 	return summaryFrameClose.ReplaceAllString(text, "&lt;/conversation_summary")
+}
+
+// providerFor is the summarizer's LLM, bound to who and its model where the
+// LLM can be.
+func (s *LLMHistorySummarizer) providerFor(who principal.Principal) (llm.Provider, error) {
+	if s.llm == nil {
+		return nil, errors.New("LLM summarizer has no LLM")
+	}
+	if bindable, ok := s.llm.(llm.CallProvider); ok {
+		return bindable.For(llm.Call{Principal: who, Target: s.modelName}), nil
+	}
+	if s.modelName != "" {
+		return nil, fmt.Errorf("summarizer LLM cannot route to model %q", s.modelName)
+	}
+	return s.llm, nil
 }

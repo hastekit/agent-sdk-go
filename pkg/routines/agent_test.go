@@ -32,7 +32,7 @@ func TestAgentExecutorDispatchesUserMessageAndTrustedContext(t *testing.T) {
 		return &agents.AgentOutput{Status: agentstate.RunStatusCompleted}, nil
 	})})
 	trusted := map[string]any{"credential": "trusted"}
-	ex := &AgentExecutor{Registry: static(agent), ContextResolver: func(_ context.Context, r Routine) (map[string]any, error) {
+	ex := &AgentExecutor{Registry: static(agent), ForwardedPropsResolver: func(_ context.Context, r Routine) (map[string]any, error) {
 		if r.Namespace != "tenant" {
 			t.Fatal("wrong namespace")
 		}
@@ -43,15 +43,15 @@ func TestAgentExecutorDispatchesUserMessageAndTrustedContext(t *testing.T) {
 	if err := ex.Execute(context.Background(), r, run); err != nil {
 		t.Fatal(err)
 	}
-	if input.GroupID != "routine" || input.Namespace != "tenant" || input.RunID != "attempt" || input.ThreadID != "occurrence" || input.SessionID != "occurrence" {
+	if input.GroupID != "routine" || input.Namespace != "tenant" || input.RunID != "attempt" || input.ThreadID != "occurrence" || input.ConversationID != "occurrence" {
 		t.Fatalf("%+v", input)
 	}
 	message := input.Message.Messages[0].OfInputMessage
 	if message.Role != "user" || message.Content[0].OfInputText.Text != r.Instruction {
 		t.Fatalf("%+v", message)
 	}
-	if input.RunContext["routine_id"] != "routine" || input.RunContext["routine_agent"] != "assistant" || input.RunContext["routine_occurrence_id"] != "occurrence" || input.RunContext["credential"] != "trusted" {
-		t.Fatal(input.RunContext)
+	if input.ForwardedProps["credential"] != "trusted" || len(input.ForwardedProps) != 1 {
+		t.Fatal(input.ForwardedProps)
 	}
 	if len(trusted) != 1 {
 		t.Fatal("mutated trusted context")
@@ -153,5 +153,30 @@ func TestRoutineExecutionPersistsGroup(t *testing.T) {
 	grouped, err = reopened.ListThreads(ctx, "tenant", routine.ID)
 	if err != nil || len(grouped) != 1 {
 		t.Fatalf("routine history missing after restart: %+v, %v", grouped, err)
+	}
+}
+
+// A routine's runs act for whoever its executor's resolver names.
+func TestAgentExecutorNamesThePrincipal(t *testing.T) {
+	var input *agents.AgentInput
+	agent := agents.NewAgent(&agents.AgentOptions{Name: "assistant", StreamBroker: streambroker.NewMemoryStreamBroker(), Runtime: runtimeFunc(func(_ context.Context, _ *agents.Agent, in *agents.AgentInput) (*agents.AgentOutput, error) {
+		input = in
+		return &agents.AgentOutput{Status: agentstate.RunStatusCompleted}, nil
+	})})
+	ex := &AgentExecutor{Registry: static(agent), PrincipalResolver: func(_ context.Context, r Routine) (agents.Principal, error) {
+		return agents.Principal{ID: "routine:" + r.ID, Attributes: map[string]string{"tenant": r.Namespace}}, nil
+	}}
+	r := Routine{Definition: definition(), ID: "routine", Namespace: "tenant"}
+	if err := ex.Execute(context.Background(), r, Run{ID: "occurrence", AgentRunID: "attempt"}); err != nil {
+		t.Fatal(err)
+	}
+	if input.Principal.Attributes["tenant"] != "tenant" || input.Principal.ID != "routine:routine" {
+		t.Fatalf("%+v", input.Principal)
+	}
+	ex.PrincipalResolver = func(context.Context, Routine) (agents.Principal, error) {
+		return agents.Principal{}, errors.New("unknown owner")
+	}
+	if err := ex.Execute(context.Background(), r, Run{ID: "occurrence-2", AgentRunID: "attempt-2"}); err == nil {
+		t.Fatal("a routine with no resolvable principal ran")
 	}
 }

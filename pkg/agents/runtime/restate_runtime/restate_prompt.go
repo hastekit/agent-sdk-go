@@ -12,11 +12,15 @@ type RestatePrompt struct {
 	wrappedPrompt agents.SystemPromptProvider
 }
 
+// NewRestatePrompt makes the prompt a durable step. With no instruction and
+// no prompt middleware it is nil, so the agent uses its default prompt, as it
+// does in process.
 func NewRestatePrompt(restateCtx restate.WorkflowContext, instruction agents.SystemPromptProvider, middlewares ...agents.PromptMiddleware) agents.SystemPromptProvider {
-	return &RestatePrompt{
-		restateCtx:    restateCtx,
-		wrappedPrompt: agents.WrapPromptProvider(instruction, middlewares...),
+	wrapped := agents.WrapPromptProvider(instruction, middlewares...)
+	if wrapped == nil {
+		return nil
 	}
+	return &RestatePrompt{restateCtx: restateCtx, wrappedPrompt: wrapped}
 }
 
 func (r *RestatePrompt) GetPrompt(ctx context.Context, deps *agents.Dependencies) (string, error) {

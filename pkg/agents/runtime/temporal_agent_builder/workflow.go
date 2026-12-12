@@ -129,6 +129,10 @@ func (a *AgentBuilder) Execute(ctx workflow.Context, snapshot *agentconfig.Snaps
 	if in == nil {
 		return nil, configError(fmt.Errorf("%w: no agent input", agentconfig.ErrInvalid))
 	}
+	// A run that names no namespace takes its principal's, as Agent.Run does.
+	if in.Namespace == "" {
+		in.Namespace = in.Principal.Namespace
+	}
 	if err := snapshot.Check(in.Namespace); err != nil {
 		return nil, configError(err)
 	}

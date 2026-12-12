@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
@@ -249,8 +250,8 @@ func (t *AgentTool) Execute(ctx context.Context, params *ToolCall) (*ToolCallRes
 // started.
 func (t *AgentTool) threadFor(params *ToolCall, args agentToolArgument, newThreadID string) (string, bool) {
 	switch {
-	case t.contextMode == SubAgentContextModeIsolated && params.State[t.getSubAgentThreadIdStateKey()] != "":
-		return params.State[t.getSubAgentThreadIdStateKey()], true
+	case t.contextMode == SubAgentContextModeIsolated && params.ToolState(t.getSubAgentThreadIdStateKey()) != "":
+		return params.ToolState(t.getSubAgentThreadIdStateKey()), true
 	case t.contextMode == SubAgentContextModeNone && args.ThreadID != "":
 		return args.ThreadID, true
 	}
@@ -259,12 +260,12 @@ func (t *AgentTool) threadFor(params *ToolCall, args agentToolArgument, newThrea
 
 // resume continues a waited-on call whose sub-agent paused.
 func (t *AgentTool) resume(ctx context.Context, params *ToolCall) (*ToolCallResponse, error) {
-	if params.State == nil {
-		return nil, fmt.Errorf("agent_tool: cannot resume — params.State missing")
+	if params.RunState == nil {
+		return nil, fmt.Errorf("agent_tool: cannot resume — params.RunState missing")
 	}
 
-	runStateRaw, ok := params.State[t.getRunStateKey(params.ID)]
-	if !ok || runStateRaw == "" {
+	runStateRaw := params.ToolState(t.getRunStateKey(params.ID))
+	if runStateRaw == "" {
 		return nil, fmt.Errorf("agent_tool: cannot resume — saved run state missing for tool call %s", params.ID)
 	}
 	var savedResult AgentOutput
@@ -275,8 +276,8 @@ func (t *AgentTool) resume(ctx context.Context, params *ToolCall) (*ToolCallResp
 		return nil, fmt.Errorf("agent_tool: saved run state has empty RunID for tool call %s", params.ID)
 	}
 
-	savedThreadId, ok := params.State[t.getResumeThreadIdStateKey(params.ID)]
-	if !ok || savedThreadId == "" {
+	savedThreadId := params.ToolState(t.getResumeThreadIdStateKey(params.ID))
+	if savedThreadId == "" {
 		return nil, fmt.Errorf("agent_tool: cannot resume — thread id missing for tool call %s", params.ID)
 	}
 
@@ -299,31 +300,55 @@ func (t *AgentTool) input(params *ToolCall, threadID, previousRunID string, mess
 		ThreadID:       threadID,
 		PreviousRunID:  previousRunID,
 		Message:        message,
-		SessionID:      params.SessionID,
+		ConversationID: params.ConversationID,
+		Principal:      params.Principal,
+		Context:        params.Context,
+		// The same request's props, and the app's state as the caller sees it.
+		// The sub-agent's RunState is its own thread's; the caller keeps only
+		// its records of the sub-agent, in its ToolState.
+		ForwardedProps: params.ForwardedProps,
+		AppState:       params.AppState,
 	}
 }
 
 // run runs the sub-agent to its answer, which is the call's result.
+//
+// The call's ctx ends when the caller's run is stopped, and that stops the
+// sub-agent's run too. The sub-agent runs on a ctx that is never cancelled,
+// so it ends as a stopped run does rather than dying mid-save.
 func (t *AgentTool) run(ctx context.Context, params *ToolCall, input *AgentInput) (*ToolCallResponse, error) {
+	if input.StreamID == "" {
+		input.StreamID = uuid.NewString()
+	}
+	if broker := t.agent.StreamBroker(); broker != nil {
+		stopWatch := context.AfterFunc(ctx, func() {
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = broker.Stop(stopCtx, input.StreamID)
+		})
+		defer stopWatch()
+	}
+	runCtx := context.WithoutCancel(ctx)
+
 	var result *AgentOutput
 	var err error
 	if t.withoutTracing {
-		result, err = t.agent.ExecuteWithoutTrace(ctx, input)
-		if err != nil {
-			return nil, err
-		}
+		result, err = t.agent.ExecuteWithoutTrace(runCtx, input)
 	} else {
-		handle, err := t.agent.Execute(ctx, input)
-		if err != nil {
-			return nil, err
+		var handle *AgentHandle
+		if handle, err = t.agent.Execute(runCtx, input); err == nil {
+			// The parent agent reports tool output, not chunks. Result drains
+			// the sub-agent's chunk stream and returns the aggregated output.
+			result, err = handle.Result()
 		}
-
-		// The parent agent reports tool output, not chunks. Result drains
-		// the sub-agent's chunk stream and returns the aggregated output.
-		result, err = handle.Result()
-		if err != nil {
-			return nil, err
-		}
+	}
+	// A sub-agent that ended because its caller was stopped was cancelled,
+	// whatever it answered.
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	return t.responseFromResult(params, result, input.ThreadID)
@@ -352,7 +377,7 @@ func (t *AgentTool) start(params *ToolCall, message, threadID string) (*ToolCall
 			CallID: params.CallID,
 			Output: responses.FunctionCallOutputContentUnion{OfString: utils.Ptr(text)},
 		},
-		StateUpdates:      map[string]string{t.getSubAgentThreadIdStateKey(): threadID},
+		ToolStateUpdates:  map[string]string{t.getSubAgentThreadIdStateKey(): threadID},
 		TaskID:            taskID,
 		TaskPayload:       payload,
 		TaskAgentThreadID: threadID,
@@ -367,7 +392,10 @@ func (t *AsyncAgentTool) AwaitTask(ctx context.Context, task BackgroundTaskRef, 
 		return BackgroundResult{}, fmt.Errorf("agent task %s: reading its payload: %w", task.TaskID, err)
 	}
 
-	input := t.input(&ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, SessionID: task.SessionID}, payload.ThreadID, "", history.Message{
+	// The sub-agent gets what a sync one would: the caller's principal, turn
+	// context, forwarded props and app state, as they were when it started.
+	input := t.input(&ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, ConversationID: task.ConversationID,
+		Principal: task.Principal, Context: task.Context, ForwardedProps: task.ForwardedProps, AppState: task.AppState}, payload.ThreadID, "", history.Message{
 		ID:       payload.MessageID,
 		SenderID: payload.SenderID,
 		Messages: []responses.InputMessageUnion{userText(payload.Message)},
@@ -440,7 +468,7 @@ func (t *AgentTool) steer(ctx context.Context, params *ToolCall, threadID, messa
 			CallID: params.CallID,
 			Output: responses.FunctionCallOutputContentUnion{OfString: utils.Ptr(text)},
 		},
-		StateUpdates: map[string]string{t.getSubAgentThreadIdStateKey(): threadID},
+		ToolStateUpdates: map[string]string{t.getSubAgentThreadIdStateKey(): threadID},
 	}, nil
 }
 
@@ -455,7 +483,7 @@ func (t *AgentTool) responseFromResult(params *ToolCall, result *AgentOutput, th
 			return nil, err
 		}
 		return &ToolCallResponse{
-			StateUpdates: map[string]string{
+			ToolStateUpdates: map[string]string{
 				t.getResumeThreadIdStateKey(params.ID): threadId,
 				t.getRunStateKey(params.ID):            string(resultBuf),
 			},
@@ -471,7 +499,7 @@ func (t *AgentTool) responseFromResult(params *ToolCall, result *AgentOutput, th
 				OfString: utils.Ptr(t.withThreadID(agentOutputText(result), threadId)),
 			},
 		},
-		StateUpdates: map[string]string{
+		ToolStateUpdates: map[string]string{
 			t.getSubAgentThreadIdStateKey(): threadId,
 		},
 	}, nil

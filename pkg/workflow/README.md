@@ -64,9 +64,11 @@ if err != nil { return err }
 state, err := compiled.Execute(ctx, &workflow.Input{
     RunContext: map[string]any{
         "input": map[string]any{"query": "release notes"},
-        "context": applicationRunContext, // optional; forwarded to agents/MCP credentials
     },
-    Metadata: map[string]any{"namespace": "tenant-123"},
+    // Optional; agent and tool nodes are given them.
+    ForwardedProps: requestProps,
+    AppState:       appState,
+    Metadata:       map[string]any{"namespace": "tenant-123"},
 })
 ```
 
@@ -168,10 +170,10 @@ See the [Temporal example](../../examples/workflow/temporal/main.go). Start
 
 ```go
 handler := hastekit.NewWorkflowHTTPHandler(registry, workflow.HTTPConfig{
-    // Resolve the namespace from your application's authenticated request.
-    NamespaceResolver: resolveNamespace,
-    // Optional trusted context for MCP credential providers and nested agents.
-    RunContextResolver: resolveApplicationRunContext,
+    // Who runs act for, and their namespace, from the authenticated request.
+    PrincipalResolver: resolvePrincipal,
+    // Optional trusted data for prompts, tools and per-call metadata.
+    ForwardedPropsResolver: resolveForwardedProps,
 })
 // handler can be served directly or mounted on /workflows and /workflows/.
 ```
@@ -205,7 +207,7 @@ curl -X POST localhost:8080/workflows/review/runs/RUN_ID/resume \
 ```
 
 Checkpoint state stays server-side: clients cannot set node statuses, continuation
-state, namespace, or application run context. Requests are limited to 1 MiB by
+state, namespace, or forwarded props. Requests are limited to 1 MiB by
 default. The handler validates resolution IDs, actions and form content before
 resuming; malformed decisions leave the run paused. A missing/empty namespace
 resolver uses `default`; applications are responsible for authentication.
@@ -241,13 +243,12 @@ agent, err := hastekit.NewAgent(&hastekit.AgentConfig{
 
 The same wrapper accepts a graph built with `NewGraph(...).Compile()`. Optional
 `InvokeOption` arguments select the runtime, logger and maximum steps. Tool
-arguments become `RunContext.input`; the parent agent's run context is available
-as `RunContext.context`. Namespace/session/thread identity comes from the calling
-agent, not model-supplied arguments. The completed tool result contains workflow
-state excluding the application `context` field.
+arguments become `RunContext.input`; the calling run's principal, forwarded props
+and app state pass to the workflow's agent and tool nodes. Namespace, thread and
+conversation come from the calling agent, not model-supplied arguments.
 
 When a node pauses, the tool returns an agent interrupt and saves a JSON checkpoint
-through `StateUpdates`. The existing agent and AG-UI approval/form flow can resume
+through `ToolStateUpdates`, in the calling run's `RunState.ToolState`. The existing agent and AG-UI approval/form flow can resume
 it; completed nodes are not re-executed. Checkpoints include private continuation
 data and should be stored with the same access controls as conversation history.
 Keep a workflow definition and its named dependencies stable while runs are paused.
