@@ -28,6 +28,13 @@ type Message struct {
 	// bookkeeping.
 	BackgroundTaskID string `json:"background_task_id,omitempty" db:"background_task_id"`
 
+	// StateUpdates are the run-state changes a background task's result
+	// carries (see agents.BackgroundResult). They travel with the bundle only
+	// as far as the run that takes it in, which applies them and keeps the
+	// bundle without them. A bundle that names no task the thread is waiting
+	// on has them dropped, so a turn from outside cannot write run state.
+	StateUpdates map[string]string `json:"state_updates,omitempty" db:"-"`
+
 	// CreatedAt is when the bundle was produced: for a model reply or a tool
 	// result, when the call returned (stamped by TimestampMiddleware inside
 	// the call's step); for anything else, when it joined its run, read from

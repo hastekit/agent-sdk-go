@@ -42,6 +42,7 @@ type fakeRemote struct {
 
 	mu        sync.Mutex
 	failing   string // a JSON-RPC method answered with an internal error
+	lacking   string // a JSON-RPC method answered as one the agent does not have
 	received  []remoteReceived
 	cancelled []a2a.TaskID
 	requests  []*http.Request // every HTTP request, the card's included
@@ -63,9 +64,9 @@ func newFakeRemote(t *testing.T, opts fakeRemoteOptions, act func(ctx context.Co
 	remote.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		remote.mu.Lock()
 		remote.requests = append(remote.requests, r.Clone(context.Background()))
-		failing := remote.failing
+		failing, lacking := remote.failing, remote.lacking
 		remote.mu.Unlock()
-		if failing != "" && r.Method == http.MethodPost {
+		if (failing != "" || lacking != "") && r.Method == http.MethodPost {
 			body, _ := io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			var call struct {
@@ -77,6 +78,11 @@ func newFakeRemote(t *testing.T, opts fakeRemoteOptions, act func(ctx context.Co
 				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(call.ID) + `,"error":{"code":-32603,"message":"task store is down"}}`))
 				return
 			}
+			if json.Unmarshal(body, &call) == nil && call.Method == lacking {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(call.ID) + `,"error":{"code":-32601,"message":"Method not found"}}`))
+				return
+			}
 		}
 		mux.ServeHTTP(w, r)
 	}))
@@ -86,7 +92,8 @@ func newFakeRemote(t *testing.T, opts fakeRemoteOptions, act func(ctx context.Co
 	if opts.endpointOrigin != "" {
 		origin = opts.endpointOrigin
 	}
-	handler := a2asrv.NewHandler(remote, a2asrv.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
+	handler := a2asrv.NewHandler(remote, a2asrv.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+		a2asrv.WithCallInterceptors(knownCaller{}))
 	mux.Handle("/a2a", a2asrv.NewJSONRPCHandler(handler))
 	mux.Handle(a2asrv.WellKnownAgentCardPath, a2asrv.NewStaticAgentCardHandler(&a2a.AgentCard{
 		Name:                "Support",
@@ -135,6 +142,13 @@ func (f *fakeRemote) fail(method string) {
 	f.failing = method
 }
 
+// lack makes the agent answer method as one it does not have.
+func (f *fakeRemote) lack(method string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lacking = method
+}
+
 func (f *fakeRemote) messages() []remoteReceived {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -159,6 +173,17 @@ func (f *fakeRemote) agent(t *testing.T, change func(*agents.RemoteAgentOptions)
 	require.NoError(t, err)
 	t.Cleanup(remote.Close)
 	return remote
+}
+
+// knownCaller names every caller, as a server that authenticates them does:
+// a2a-go lists a caller's own tasks only.
+type knownCaller struct {
+	a2asrv.PassthroughCallInterceptor
+}
+
+func (knownCaller) Before(ctx context.Context, call *a2asrv.CallContext, _ *a2asrv.Request) (context.Context, any, error) {
+	call.User = a2asrv.NewAuthenticatedUser("caller", nil)
+	return ctx, nil, nil
 }
 
 func agentSays(ec *a2asrv.ExecutorContext, text string) *a2a.Message {

@@ -34,6 +34,27 @@ func SubAgentActivityOptions(ctx workflow.Context) workflow.Context {
 	})
 }
 
+// ModelCallTimeout bounds one model call. A model is not always quick: a
+// reasoning model may think for minutes, and the model of a remote agent's
+// proxy (agents.RemoteAgentProxy) waits for the remote agent's whole answer.
+const ModelCallTimeout = time.Hour
+
+// modelCallHeartbeatTimeout is how long a model call's activity may go
+// unheard before Temporal takes its worker for dead and tries the call again,
+// rather than waiting out the rest of ModelCallTimeout.
+const modelCallHeartbeatTimeout = 30 * time.Second
+
+// ModelCallActivityOptions are ctx's activity options with the time a model
+// call is given: as long as ModelCallTimeout, heartbeating so a dead worker is
+// noticed promptly. Its retries are ctx's: a model call that failed is tried
+// again.
+func ModelCallActivityOptions(ctx workflow.Context) workflow.Context {
+	options := workflow.GetActivityOptions(ctx)
+	options.StartToCloseTimeout = ModelCallTimeout
+	options.HeartbeatTimeout = modelCallHeartbeatTimeout
+	return workflow.WithActivityOptions(ctx, options)
+}
+
 // heartbeatWhileRunning records the activity's heartbeat until the returned
 // stop is called. Outside an activity it does nothing.
 func heartbeatWhileRunning(ctx context.Context) (stop func()) {

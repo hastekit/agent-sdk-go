@@ -60,7 +60,9 @@ func main() {
 		LLM:         client.Model("OpenAI/gpt-4.1-mini"),
 		Tools: []agents.Tool{
 			// To the model it is a tool like any sub-agent's: it sends a
-			// message and reads the remote agent's answer.
+			// message and reads the remote agent's answer. For work too long
+			// to wait on, tools.NewAsyncRemoteAgentTool takes the same
+			// arguments and delivers the answer when it is ready.
 			tools.NewRemoteAgentTool(
 				"ask_support",
 				"Ask the support agent, which knows the product's documentation and known issues.",

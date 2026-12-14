@@ -44,7 +44,7 @@ func newLLMProxy(ctx workflow.Context, model string) agents.LLM {
 
 func (l *llmProxy) NewStreamingResponses(_ context.Context, call *agents.ModelCall, in *responses.Request, _ func(chunk *responses.ResponseChunk)) (*responses.Response, error) {
 	var response *responses.Response
-	err := workflow.ExecuteActivity(l.ctx, llmCallActivity, &LLMCallInput{Model: l.model, Request: in, Call: call}).Get(l.ctx, &response)
+	err := workflow.ExecuteActivity(temporal_runtime.ModelCallActivityOptions(l.ctx), llmCallActivity, &LLMCallInput{Model: l.model, Request: in, Call: call}).Get(l.ctx, &response)
 	if err != nil {
 		// A call the stop cut short is reported as the stop it is, so the loop
 		// ends the run cleanly instead of failing it.

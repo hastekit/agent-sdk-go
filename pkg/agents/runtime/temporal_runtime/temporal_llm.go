@@ -45,7 +45,12 @@ func NewTemporalLLM(wrappedLLM llm.Provider, broker agents.StreamBroker, middlew
 // into the activity in the shape history keeps it, with the call it belongs
 // to, and whatever the wraps hand the provider — the bytes behind an attachment file_id —
 // is sent from here and journaled nowhere.
+//
+// It heartbeats while the model works, so a call may take as long as
+// ModelCallTimeout and a dead worker is still noticed within seconds.
 func (l *TemporalLLM) NewStreamingResponsesActivity(ctx context.Context, in *responses.Request, call *agents.ModelCall) (*responses.Response, error) {
+	defer heartbeatWhileRunning(ctx)()
+
 	var streamID string
 	if call != nil {
 		streamID = call.StreamID
@@ -94,7 +99,7 @@ func NewTemporalLLMProxy(workflowCtx workflow.Context, prefix string, broker age
 func (l *TemporalLLMProxy) NewStreamingResponses(ctx context.Context, call *agents.ModelCall, in *responses.Request, cb func(chunk *responses.ResponseChunk)) (*responses.Response, error) {
 	var response *responses.Response
 	// The call goes with the request, for the wraps on the activity side.
-	err := workflow.ExecuteActivity(l.workflowCtx, l.prefix+"_NewStreamingResponsesActivity", in, call).Get(l.workflowCtx, &response)
+	err := workflow.ExecuteActivity(ModelCallActivityOptions(l.workflowCtx), l.prefix+"_NewStreamingResponsesActivity", in, call).Get(l.workflowCtx, &response)
 	if err != nil {
 		// A call the stop cut short comes back as an activity failure. Report it
 		// as the stop it is, so the loop ends the run cleanly instead of

@@ -613,7 +613,10 @@ in memory by default. Configure shared A2A persistence/queues for multiple repli
 
 An agent can also call an agent that runs elsewhere over A2A, as a sub-agent:
 `agents.NewRemoteAgentTool` gives it a tool that sends the remote agent a message
-and returns its answer. See
+and returns its answer, and `agents.NewAsyncRemoteAgentTool` one that leaves the
+remote agent working in the background and can steer it meanwhile.
+`hastekit.NewRemoteAgentProxy` builds an agent of this process that stands in
+for the remote one, to register and call as any agent built here. See
 [Calling a remote agent as a sub-agent](pkg/agui/A2A.md#calling-a-remote-agent-as-a-sub-agent)
 and [`examples/agents/17_a2a_remote_sub_agent`](examples/agents/17_a2a_remote_sub_agent).
 

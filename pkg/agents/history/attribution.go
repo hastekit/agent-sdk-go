@@ -60,16 +60,21 @@ func steeringNotice() responses.InputMessageUnion {
 		OfInputMessage: &responses.InputMessage{
 			Role: constants.RoleUser,
 			Content: responses.InputContent{
-				{OfInputText: &responses.InputTextContent{
-					Text: "[The message above arrived from the user while this run was already in " +
-						"progress, rather than at the start of it. Treat it as their most recent " +
-						"instruction: account for it before deciding the next step, and let it " +
-						"override earlier instructions where the two conflict.]",
-				}},
+				{OfInputText: &responses.InputTextContent{Text: steeringNoticeText}},
 			},
 		},
 	}
 }
+
+const steeringNoticeText = "[The message above arrived from the user while this run was already in " +
+	"progress, rather than at the start of it. Treat it as their most recent " +
+	"instruction: account for it before deciding the next step, and let it " +
+	"override earlier instructions where the two conflict.]"
+
+// IsSteeringNotice reports whether text is the note that follows a message
+// which arrived mid-run in a model's input. It is written for a model, and
+// whatever reads the input in a model's place leaves it out.
+func IsSteeringNotice(text string) bool { return text == steeringNoticeText }
 
 // isAssistantMessage reports whether msg is an assistant turn — a provider
 // output message, or an input/easy message explicitly roled assistant.
