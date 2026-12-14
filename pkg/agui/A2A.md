@@ -34,6 +34,12 @@ for every turn. To continue an input-required task, send its `taskId` instead.
 A2A context IDs map to separate conversation threads for each agent, within the
 host-resolved namespace; they do not alias arbitrary AG-UI thread IDs.
 
+A message sent in a context that already has a task running waits for that task
+and is then answered as a task of its own. To add to the running task instead,
+name it: see [Messages for a task that is still
+working](#messages-for-a-task-that-is-still-working). This holds within one
+process; tasks of one context on two replicas are not held apart.
+
 Supported methods include `SendMessage`, `SendStreamingMessage`, `GetTask`,
 `ListTasks`, `CancelTask`, and `SubscribeToTask`. For streaming, use
 `SendStreamingMessage` and `curl -N`; the response is SSE. Text deltas update one
