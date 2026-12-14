@@ -343,6 +343,9 @@ Under the Temporal runtime a model call may take up to an hour
 waited for and a dead worker is noticed within seconds; its retries are the
 run's. Restate does not bound a model call's step.
 
+`examples/agents/18_a2a_python` runs a proxy, a waiting sub-agent tool and an
+outside caller against agents written with the official Python SDK.
+
 Not supported yet: file parts in either direction, and push notifications.
 
 Two limits follow from A2A itself. A message cannot be sent on condition of the
