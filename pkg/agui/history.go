@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
@@ -43,6 +44,8 @@ func stripContextBlocks(s string) string {
 //   - user, assistant and tool messages carry their bundle's time as
 //     metadata.createdAt, null when the bundle was stored without one (so a
 //     client can tell a stored message from one it only saw live)
+//   - an input message stored without an id of its own gets the one the
+//     run's stream announced it under, so a client holding both shows it once
 //   - bundles carrying a background task's result are skipped whole:
 //     they are a synthetic user turn addressed to the model
 //   - approval responses and other variants are skipped — hydration is
@@ -89,7 +92,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 				continue
 			}
 			bundleStart := len(out)
-			for _, msg := range bundle.Messages {
+			for i, msg := range bundle.Messages {
 				switch {
 				case msg.OfEasyInput != nil:
 					m := msg.OfEasyInput
@@ -99,7 +102,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 						continue
 					}
 					out = append(out, Message{
-						ID:           uniq(m.ID),
+						ID:           uniq(agents.InputMessageID(bundle, i, m.ID)),
 						Role:         roleOrUser(string(m.Role)),
 						Content:      text,
 						ContentParts: parts,
@@ -113,7 +116,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 						continue
 					}
 					out = append(out, Message{
-						ID:           uniq(m.ID),
+						ID:           uniq(agents.InputMessageID(bundle, i, m.ID)),
 						Role:         roleOrUser(string(m.Role)),
 						Content:      text,
 						ContentParts: parts,
