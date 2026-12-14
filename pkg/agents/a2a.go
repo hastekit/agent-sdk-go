@@ -37,6 +37,52 @@ type A2A struct {
 	// held holds, as []history.Message by a2a.TaskID, the messages a task
 	// took that wait for the answer to what it asked (see hold).
 	held sync.Map
+
+	turns threadTurns
+}
+
+// threadTurns runs the tasks of one context one after another. A context is
+// one conversation: two runs on its thread at once would each read the other
+// half done.
+type threadTurns struct {
+	mu   sync.Mutex
+	busy map[string]*threadTurn
+}
+
+type threadTurn struct {
+	taken chan struct{} // holds a value while a task has the turn
+	users int           // tasks with or waiting for the turn
+}
+
+// take waits for the thread's turn, in the order tasks ask for it, and returns
+// what gives it back.
+func (t *threadTurns) take(ctx context.Context, threadID string) (func(), error) {
+	t.mu.Lock()
+	turn := t.busy[threadID]
+	if turn == nil {
+		turn = &threadTurn{taken: make(chan struct{}, 1)}
+		if t.busy == nil {
+			t.busy = map[string]*threadTurn{}
+		}
+		t.busy[threadID] = turn
+	}
+	turn.users++
+	t.mu.Unlock()
+
+	leave := func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if turn.users--; turn.users == 0 {
+			delete(t.busy, threadID)
+		}
+	}
+	select {
+	case turn.taken <- struct{}{}:
+		return func() { <-turn.taken; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, ctx.Err()
+	}
 }
 
 type A2AOption func(*A2A)
@@ -135,14 +181,26 @@ func (a *A2A) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2
 				yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateFailed, a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart("Agent execution failed."))), nil)
 			}
 			// From here to the run's end, a message sent to the task joins
-			// the run instead of being refused.
+			// the run instead of being refused, one sent while it waits for its
+			// turn included.
 			run := a.steerable(ec.TaskID, input.StreamID)
 			defer run.release()
+			done, err := a.turns.take(ctx, input.ThreadID)
+			if err != nil {
+				return // cancelled while it waited
+			}
 			handle, err := a.agent.Execute(ctx, input)
 			if err != nil {
+				done()
 				fail(err)
 				return
 			}
+			// The turn lasts as long as the run, which outlives this call when
+			// the task is cancelled, and not as long as a wait for authorization.
+			go func() {
+				defer done()
+				_, _ = handle.Wait(context.WithoutCancel(ctx))
+			}()
 			// The agent handle detaches execution from HTTP subscriptions. The A2A SDK
 			// owns task lifetime; cancellation of its executor must also stop remote work.
 			stop := func() {
