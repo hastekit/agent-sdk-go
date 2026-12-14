@@ -197,27 +197,16 @@ func DeliverBackgroundResult(
 		return false, msg, fmt.Errorf("background task %s finished with nowhere to report", ref.TaskID)
 	}
 
-	// Is a run still going on this thread? IsActive is the question to ask,
-	// not the claim: a run started straight through Execute never took the
-	// claim, so asking the claim would answer "idle" and start a second run
-	// on a channel that already has one. IsActive counts the subscription the
-	// running loop holds, so it sees both kinds.
-	active, err := broker.IsActive(ctx, ref.ThreadStreamID)
+	// Join the run still going on this thread, which drains its queue at its
+	// next iteration boundary, the same cadence as a steering message. JoinRun
+	// first, not the claim: a run started straight through Execute never took
+	// the claim, so the claim would start a second run on a channel that
+	// already has one.
+	joined, err := broker.JoinRun(ctx, ref.ThreadStreamID, msg)
 	if err != nil {
-		return false, msg, fmt.Errorf("checking whether a run is live for background task %s: %w", ref.TaskID, err)
+		return false, msg, fmt.Errorf("delivering background task %s: %w", ref.TaskID, err)
 	}
-
-	if active {
-		// The run drains the queue at its next iteration boundary, the same
-		// cadence as a steering message.
-		//
-		// A run that ends in the moment between that check and this enqueue
-		// leaves the result on the queue for the thread's next turn instead of
-		// waking the agent now. Nothing is lost, and the alternative — claiming
-		// the channel on a guess — risks two runs writing one stream.
-		if err := broker.EnqueueMessage(ctx, ref.ThreadStreamID, msg); err != nil {
-			return false, msg, fmt.Errorf("delivering background task %s: %w", ref.TaskID, err)
-		}
+	if joined {
 		publishTaskCompleted(ctx, broker, ref)
 		return false, msg, nil
 	}

@@ -24,9 +24,9 @@ type MemoryStreamBroker struct {
 	queues      map[string][]messages.Message
 	live        map[string]bool
 
-	// closing marks a live run that has published its end: its state is saved
-	// and only the release of its claim is left. releases wakes turns waiting
-	// for that release.
+	// closing marks a live run that has read its queue for the last time (see
+	// DrainOrFinish) or published its end. releases wakes turns waiting for it
+	// to close.
 	closing  map[string]bool
 	releases map[string]chan struct{}
 
@@ -185,18 +185,50 @@ func (b *MemoryStreamBroker) Close(ctx context.Context, channel string) error {
 // EnqueueOrStart implements RunClaimBroker: atomically join an in-flight
 // run on channel, or claim + reset the channel for a fresh run.
 func (b *MemoryStreamBroker) EnqueueOrStart(ctx context.Context, channel string, msgs []messages.Message) (bool, error) {
+	started := false
+	err := b.route(ctx, channel, func(finishing bool) bool {
+		switch {
+		case !b.live[channel]:
+			b.claim(channel)
+			started = true
+		case finishing:
+			return false
+		default:
+			b.enqueue(channel, msgs)
+		}
+		return true
+	})
+	return started, err
+}
+
+// JoinRun queues msg for the run on channel, if one is going that still reads
+// its queue.
+func (b *MemoryStreamBroker) JoinRun(ctx context.Context, channel string, msg messages.Message) (bool, error) {
+	joined := false
+	err := b.route(ctx, channel, func(finishing bool) bool {
+		switch {
+		case !b.active(channel):
+		case finishing:
+			return false
+		default:
+			b.enqueue(channel, []messages.Message{msg})
+			joined = true
+		}
+		return true
+	})
+	return joined, err
+}
+
+// route calls decide, holding mu, until it has decided, and between calls waits
+// for the run on channel to close. A run that does not within closingWait
+// counts as not finishing.
+func (b *MemoryStreamBroker) route(ctx context.Context, channel string, decide func(finishing bool) bool) error {
 	deadline := time.Now().Add(closingWait)
 	for {
 		b.mu.Lock()
-		if !b.live[channel] {
-			b.claim(channel)
+		if decide(b.closing[channel] && time.Now().Before(deadline)) {
 			b.mu.Unlock()
-			return true, nil
-		}
-		if !b.closing[channel] || !time.Now().Before(deadline) {
-			b.enqueue(channel, msgs)
-			b.mu.Unlock()
-			return false, nil
+			return nil
 		}
 		released, ok := b.releases[channel]
 		if !ok {
@@ -211,7 +243,7 @@ func (b *MemoryStreamBroker) EnqueueOrStart(ctx context.Context, channel string,
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			return false, ctx.Err()
+			return ctx.Err()
 		}
 		timer.Stop()
 	}
@@ -222,7 +254,7 @@ func (b *MemoryStreamBroker) EnqueueOrStart(ctx context.Context, channel string,
 func (b *MemoryStreamBroker) claim(channel string) {
 	b.live[channel] = true
 	delete(b.closing, channel)
-	delete(b.queues, channel)
+	b.queues[channel] = taskResults(b.queues[channel])
 	delete(b.closed, channel)
 	delete(b.stopped, channel)
 	delete(b.transcripts, channel)
@@ -305,16 +337,31 @@ func (b *MemoryStreamBroker) DrainMessages(ctx context.Context, channel string) 
 	return msgs, nil
 }
 
+// DrainOrFinish is DrainMessages, and marks the run finishing when nothing is
+// queued.
+func (b *MemoryStreamBroker) DrainOrFinish(ctx context.Context, channel string) ([]messages.Message, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	msgs := b.queues[channel]
+	delete(b.queues, channel)
+	if len(msgs) == 0 && !b.closed[channel] {
+		b.closing[channel] = true
+	}
+	return msgs, nil
+}
+
 // IsActive reports whether the channel has a run in flight. The run claim
 // is the primary signal: a run whose only subscriber navigated away is
 // still running, and is exactly what a client wants to rejoin.
 func (b *MemoryStreamBroker) IsActive(ctx context.Context, channel string) (bool, error) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	if b.closed[channel] {
-		return false, nil
-	}
-	return b.live[channel] || len(b.subscribers[channel]) > 0, nil
+	return b.active(channel), nil
+}
+
+// active is IsActive for callers holding mu.
+func (b *MemoryStreamBroker) active(channel string) bool {
+	return !b.closed[channel] && (b.live[channel] || len(b.subscribers[channel]) > 0)
 }
 
 // Reset clears all subscribers and closed state.

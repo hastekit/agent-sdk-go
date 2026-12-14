@@ -55,6 +55,10 @@ func (b *RestateStreamBroker) EnqueueMessage(ctx context.Context, channel string
 	return b.wrappedBroker.EnqueueMessage(ctx, channel, msg)
 }
 
+func (b *RestateStreamBroker) JoinRun(ctx context.Context, channel string, msg messages.Message) (bool, error) {
+	return b.wrappedBroker.JoinRun(ctx, channel, msg)
+}
+
 func (b *RestateStreamBroker) IsActive(ctx context.Context, channel string) (bool, error) {
 	return b.wrappedBroker.IsActive(ctx, channel)
 }
@@ -95,6 +99,12 @@ func (b *RestateStreamBroker) DrainMessages(ctx context.Context, channel string)
 	return restate.Run(b.restateCtx, func(ctx restate.RunContext) ([]messages.Message, error) {
 		return b.wrappedBroker.DrainMessages(ctx, channel)
 	}, restate.WithName("DrainMessages"))
+}
+
+func (b *RestateStreamBroker) DrainOrFinish(_ context.Context, channel string) ([]messages.Message, error) {
+	return restate.Run(b.restateCtx, func(ctx restate.RunContext) ([]messages.Message, error) {
+		return b.wrappedBroker.DrainOrFinish(ctx, channel)
+	}, restate.WithName("DrainOrFinish"))
 }
 
 // toolResultWait carries WaitToolResult's outcome through the journal.

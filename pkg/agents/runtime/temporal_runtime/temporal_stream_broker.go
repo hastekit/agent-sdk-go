@@ -41,6 +41,10 @@ func (s *TemporalStreamBroker) DrainMessages(ctx context.Context, channel string
 	return s.wrappedBroker.DrainMessages(ctx, channel)
 }
 
+func (s *TemporalStreamBroker) DrainOrFinish(ctx context.Context, channel string) ([]messages.Message, error) {
+	return s.wrappedBroker.DrainOrFinish(ctx, channel)
+}
+
 // toolResultHeartbeat keeps a long wait for a client tool's result visibly alive to Temporal.
 const toolResultHeartbeat = 10 * time.Second
 
@@ -120,6 +124,10 @@ func (p *TemporalStreamBrokerProxy) EnqueueMessage(ctx context.Context, channel 
 	return p.wrappedBroker.EnqueueMessage(ctx, channel, msg)
 }
 
+func (p *TemporalStreamBrokerProxy) JoinRun(ctx context.Context, channel string, msg messages.Message) (bool, error) {
+	return p.wrappedBroker.JoinRun(ctx, channel, msg)
+}
+
 func (p *TemporalStreamBrokerProxy) IsActive(ctx context.Context, channel string) (bool, error) {
 	return p.wrappedBroker.IsActive(ctx, channel)
 }
@@ -176,9 +184,17 @@ func (p *TemporalStreamBrokerProxy) WaitToolResult(_ context.Context, channel, c
 	return wait.Result, wait.Found, err
 }
 
-func (p *TemporalStreamBrokerProxy) DrainMessages(ctx context.Context, channel string) ([]messages.Message, error) {
+func (p *TemporalStreamBrokerProxy) DrainMessages(_ context.Context, channel string) ([]messages.Message, error) {
+	return p.drain("_DrainMessagesActivity", channel)
+}
+
+func (p *TemporalStreamBrokerProxy) DrainOrFinish(_ context.Context, channel string) ([]messages.Message, error) {
+	return p.drain("_DrainOrFinishActivity", channel)
+}
+
+func (p *TemporalStreamBrokerProxy) drain(activityName, channel string) ([]messages.Message, error) {
 	var msgs []messages.Message
-	err := workflow.ExecuteActivity(p.workflowCtx, p.prefix+"_DrainMessagesActivity", channel).Get(p.workflowCtx, &msgs)
+	err := workflow.ExecuteActivity(p.workflowCtx, p.prefix+activityName, channel).Get(p.workflowCtx, &msgs)
 	if err != nil {
 		return nil, err
 	}

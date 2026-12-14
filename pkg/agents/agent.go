@@ -945,10 +945,11 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 				// is the last run that can: the next one starts by clearing the
 				// queue. So it goes round again, the same as after a tool call —
 				// budget permitting, since running out of loops is a failure and
-				// this run has otherwise succeeded.
+				// this run has otherwise succeeded. What comes after this look
+				// waits for the next run.
 				var queued []history.Message
 				if in.StreamID != "" && e.streamBroker != nil && run.RunState.LoopIteration+1 < e.maxLoops {
-					queued, _ = e.streamBroker.DrainMessages(context.Background(), in.StreamID)
+					queued, _ = e.streamBroker.DrainOrFinish(context.Background(), in.StreamID)
 				}
 				if len(queued) > 0 {
 					run.AddMessagesToQueue(ctx, queued)

@@ -427,9 +427,6 @@ func (t *AsyncAgentTool) AwaitTask(ctx context.Context, task BackgroundTaskRef, 
 // thread, as a user's message joins a busy conversation: the run takes it at
 // its next step, and the answer its task delivers covers it. It answers nil
 // when no run is going there.
-//
-// A run that ends between the check and the enqueue leaves the message on the
-// thread's queue for its next turn rather than starting one on a guess.
 func (t *AgentTool) steer(ctx context.Context, params *ToolCall, threadID, message string) (*ToolCallResponse, error) {
 	// Get the stream broker
 	broker := t.agent.StreamBroker()
@@ -440,24 +437,16 @@ func (t *AgentTool) steer(ctx context.Context, params *ToolCall, threadID, messa
 	// Get the idempotent stream id for the thread
 	stream := StreamIDForThread(params.Namespace, threadID)
 
-	// Check if the stream is active
-	active, err := broker.IsActive(ctx, stream)
-	if err != nil {
-		return nil, fmt.Errorf("check the agent on thread %s: %w", threadID, err)
-	}
-
-	// If not return early
-	if !active {
-		return nil, nil
-	}
-
-	// If it is active, try to enqueue the message for steering
-	if err := broker.EnqueueMessage(ctx, stream, history.Message{
+	joined, err := broker.JoinRun(ctx, stream, history.Message{
 		ID:       callDerivedID(params),
 		SenderID: params.AgentName,
 		Messages: []responses.InputMessageUnion{userText(message)},
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("send to the agent on thread %s: %w", threadID, err)
+	}
+	if !joined {
+		return nil, nil
 	}
 
 	text := t.withThreadID(fmt.Sprintf("%s is still working on its current task, so this message was added to it; the answer to that task will arrive on its own and cover it.", t.agent.Name), threadID)

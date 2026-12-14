@@ -108,6 +108,7 @@ func (a *AgentBuilder) Register(r Registry) {
 	broker := temporal_runtime.NewTemporalStreamBroker(a.broker)
 	r.RegisterActivityWithOptions(broker.IsStopped, activity.RegisterOptions{Name: p + "_IsStoppedActivity"})
 	r.RegisterActivityWithOptions(broker.DrainMessages, activity.RegisterOptions{Name: p + "_DrainMessagesActivity"})
+	r.RegisterActivityWithOptions(broker.DrainOrFinish, activity.RegisterOptions{Name: p + "_DrainOrFinishActivity"})
 	r.RegisterActivityWithOptions(broker.WaitToolResult, activity.RegisterOptions{Name: p + "_WaitToolResultActivity"})
 
 	delivery := temporal_runtime.NewTemporalBackgroundDelivery(a.broker)

@@ -768,14 +768,23 @@ func TestAsyncRemoteAgentTool_QuestionAndAnswerInAnAgentLoop(t *testing.T) {
 	require.Equal(t, 2, mainLLM.callCount())
 
 	close(release)
+	// The question starts a run that answers it. What comes of the answer
+	// starts another, or joins that one when it is still going.
+	answered := func() int {
+		for i := range mainLLM.callCount() {
+			if strings.Contains(messagesText(mainLLM.request(i).Input.OfInputMessageList), "Reset link sent to ops@acme.test") {
+				return i
+			}
+		}
+		return -1
+	}
 	require.Eventually(t, func() bool {
 		main.WaitForBackgroundTasks()
-		return mainLLM.callCount() == 5
-	}, 10*time.Second, 20*time.Millisecond, "the question started a run that answered it, and the answer another")
+		return answered() >= 3
+	}, 10*time.Second, 20*time.Millisecond, "the model was not told what came of its answer")
 
 	require.Contains(t, messagesText(mainLLM.request(2).Input.OfInputMessageList), "Which account is it?")
 	require.Contains(t, messagesText(mainLLM.request(3).Input.OfInputMessageList), "Started support", "the answer was sent, and its task waited for")
-	require.Contains(t, messagesText(mainLLM.request(4).Input.OfInputMessageList), "Reset link sent to ops@acme.test")
 	received := fake.messages()
 	require.Len(t, received, 2)
 	require.True(t, received[1].continues, "the answer went to the task that asked")

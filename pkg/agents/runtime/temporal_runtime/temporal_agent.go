@@ -46,6 +46,7 @@ func (a *TemporalAgentV2) GetActivities() map[string]interface{} {
 	temporalStreamBroker := NewTemporalStreamBroker(a.broker)
 	activities[a.options.Name+"_IsStoppedActivity"] = temporalStreamBroker.IsStopped
 	activities[a.options.Name+"_DrainMessagesActivity"] = temporalStreamBroker.DrainMessages
+	activities[a.options.Name+"_DrainOrFinishActivity"] = temporalStreamBroker.DrainOrFinish
 	activities[a.options.Name+"_WaitToolResultActivity"] = temporalStreamBroker.WaitToolResult
 
 	if a.options.History.Summarizer != nil {

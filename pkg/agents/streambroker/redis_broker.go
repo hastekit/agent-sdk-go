@@ -200,8 +200,8 @@ func (b *RedisStreamBroker) liveKey(channel string) string {
 	return b.prefix + "live:" + channel
 }
 
-// closingKey marks a live run that has published its end: its state is saved
-// and only the release of its claim is left. Set with the claim's TTL as a
+// closingKey marks a live run that has read its queue for the last time (see
+// DrainOrFinish) or published its end. Set with the claim's TTL as a
 // crash backstop; Close and the next claim clear it.
 func (b *RedisStreamBroker) closingKey(channel string) string {
 	return b.prefix + "closing:" + channel
@@ -458,18 +458,28 @@ func (b *RedisStreamBroker) WatchStop(ctx context.Context, channel string) (<-ch
 // enqueueOrClaim decides a turn's route in one step, so it cannot race the
 // run's end: it claims an idle channel (1), reports a finishing run (2), or
 // joins the live run (0) — tool outputs to their calls' result keys, first
-// output wins, and the rest to the run's queue.
+// output wins, and the rest to the run's queue. A claim clears what the
+// previous run left, but for the background task results on its queue.
 //
-// KEYS: live, closing, queue, then one result key per output.
+// KEYS: live, closing, queue, stream, stop, then one result key per output.
 // ARGV: claim TTL ms, result TTL ms, queued count, the queued messages, then
 // per output its value and notify channel, then whether to join even a
 // finishing run ("1").
 var enqueueOrClaim = redis.NewScript(`
 local queued = tonumber(ARGV[3])
-local outputs = #KEYS - 3
+local outputs = #KEYS - 5
 local force = ARGV[4 + queued + 2 * outputs] == "1"
 if redis.call("EXISTS", KEYS[1]) == 0 then
   redis.call("SET", KEYS[1], "1", "PX", ARGV[1])
+  local left = redis.call("LRANGE", KEYS[3], 0, -1)
+  redis.call("DEL", KEYS[2], KEYS[3], KEYS[4], KEYS[5])
+  for _, data in ipairs(left) do
+    local ok, message = pcall(cjson.decode, data)
+    if ok and type(message.background_task_id) == "string" and message.background_task_id ~= "" then
+      redis.call("RPUSH", KEYS[3], data)
+      redis.call("PEXPIRE", KEYS[3], ARGV[1])
+    end
+  end
   return 1
 end
 if not force and redis.call("EXISTS", KEYS[2]) == 1 then
@@ -483,7 +493,7 @@ if queued > 0 then
 end
 for i = 1, outputs do
   local value = ARGV[3 + queued + 2 * i - 1]
-  if redis.call("SET", KEYS[3 + i], value, "NX", "PX", ARGV[2]) then
+  if redis.call("SET", KEYS[5 + i], value, "NX", "PX", ARGV[2]) then
     redis.call("PUBLISH", ARGV[3 + queued + 2 * i], "1")
   end
 end
@@ -495,11 +505,11 @@ const closingPoll = 50 * time.Millisecond
 
 // EnqueueOrStart implements RunClaimBroker. The claim is an atomic SETNX
 // on liveKey: the winner resets the reused channel and starts a fresh run;
-// everyone else joins the run in flight. A run that has published its end is
-// waited out, so a turn sent in answer to that end starts the next run.
+// everyone else joins the run in flight. A run that is finishing is waited out,
+// so a turn it would never read starts the next run.
 func (b *RedisStreamBroker) EnqueueOrStart(ctx context.Context, channel string, msgs []messages.Message) (bool, error) {
 	outputs, rest := splitToolOutputs(msgs)
-	keys := []string{b.liveKey(channel), b.closingKey(channel), b.queueKey(channel)}
+	keys := []string{b.liveKey(channel), b.closingKey(channel), b.queueKey(channel), b.streamKey(channel), b.stopKey(channel)}
 	// The claim path ignores these; a fresh run takes msgs as its input.
 	args := []any{b.activeTTL.Milliseconds(), toolResultTTL.Milliseconds(), len(rest)}
 	for _, m := range rest {
@@ -514,31 +524,73 @@ func (b *RedisStreamBroker) EnqueueOrStart(ctx context.Context, channel string, 
 		args = append(args, out.content, b.toolResultNotifyChannel(channel, out.callID))
 	}
 
+	route, err := b.routeTurn(ctx, enqueueOrClaim, keys, args)
+	if err != nil {
+		return false, fmt.Errorf("failed to route turn: %w", err)
+	}
+	return route == 1, nil
+}
+
+// joinRun queues a message for the run on a channel (1), or reports a finishing
+// run (2) or none (0). What is going is what IsActive says: a run need not have
+// claimed its channel.
+//
+// KEYS: stream, closing, queue.
+// ARGV: queue TTL ms, the stream-end type, the message, then whether to join
+// even a finishing run ("1").
+var joinRun = redis.NewScript(`
+local last = redis.call("XREVRANGE", KEYS[1], "+", "-", "COUNT", 1)
+if #last == 0 then
+  return 0
+end
+local fields = last[1][2]
+for i = 1, #fields, 2 do
+  if fields[i] == "type" and fields[i + 1] == ARGV[2] then
+    return 0
+  end
+end
+if ARGV[4] ~= "1" and redis.call("EXISTS", KEYS[2]) == 1 then
+  return 2
+end
+redis.call("RPUSH", KEYS[3], ARGV[3])
+redis.call("PEXPIRE", KEYS[3], ARGV[1])
+return 1
+`)
+
+// JoinRun queues msg for the run on channel, if one is going that still reads
+// its queue.
+func (b *RedisStreamBroker) JoinRun(ctx context.Context, channel string, msg messages.Message) (bool, error) {
+	data, err := sonic.Marshal(msg)
+	if err != nil {
+		return false, fmt.Errorf("failed to serialize message: %w", err)
+	}
+	route, err := b.routeTurn(ctx, joinRun, []string{b.streamKey(channel), b.closingKey(channel), b.queueKey(channel)},
+		[]any{b.activeTTL.Milliseconds(), streamEndType, data})
+	if err != nil {
+		return false, fmt.Errorf("failed to join run: %w", err)
+	}
+	return route == 1, nil
+}
+
+// routeTurn runs a routing script, whose last argument is whether to join even
+// a finishing run, until it answers anything but that one is finishing (2). A
+// run that has not closed within closingWait is joined.
+func (b *RedisStreamBroker) routeTurn(ctx context.Context, script *redis.Script, keys []string, args []any) (int, error) {
 	deadline := time.Now().Add(closingWait)
 	for {
 		force := "0"
 		if !time.Now().Before(deadline) {
 			force = "1"
 		}
-		route, err := enqueueOrClaim.Run(ctx, b.client, keys, append(args, force)...).Int()
-		if err != nil {
-			return false, fmt.Errorf("failed to route turn: %w", err)
-		}
-		switch route {
-		case 0:
-			return false, nil
-		case 1:
-			// Clear the previous turn before the agent starts publishing or emitting heartbeats.
-			if err := b.client.Del(ctx, b.streamKey(channel), b.queueKey(channel), b.stopKey(channel), b.closingKey(channel)).Err(); err != nil {
-				return false, fmt.Errorf("failed to reset stream: %w", err)
-			}
-			return true, nil
+		route, err := script.Run(ctx, b.client, keys, append(args[:len(args):len(args)], force)...).Int()
+		if err != nil || route != 2 {
+			return route, err
 		}
 		timer := time.NewTimer(closingPoll)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return false, ctx.Err()
+			return 0, ctx.Err()
 		case <-timer.C:
 		}
 	}
@@ -591,7 +643,33 @@ func (b *RedisStreamBroker) DrainMessages(ctx context.Context, channel string) (
 	if err != nil {
 		return nil, fmt.Errorf("failed to read drained messages: %w", err)
 	}
+	return decodeQueued(raw), nil
+}
 
+// drainOrFinish empties a queue, or marks its run finishing when it is empty.
+//
+// KEYS: queue, closing. ARGV: closing TTL ms.
+var drainOrFinish = redis.NewScript(`
+local queued = redis.call("LRANGE", KEYS[1], 0, -1)
+if #queued == 0 then
+  redis.call("SET", KEYS[2], "1", "PX", ARGV[1])
+else
+  redis.call("DEL", KEYS[1])
+end
+return queued
+`)
+
+// DrainOrFinish is DrainMessages, and marks the run finishing when nothing is
+// queued.
+func (b *RedisStreamBroker) DrainOrFinish(ctx context.Context, channel string) ([]messages.Message, error) {
+	raw, err := drainOrFinish.Run(ctx, b.client, []string{b.queueKey(channel), b.closingKey(channel)}, b.activeTTL.Milliseconds()).StringSlice()
+	if err != nil {
+		return nil, fmt.Errorf("failed to drain messages: %w", err)
+	}
+	return decodeQueued(raw), nil
+}
+
+func decodeQueued(raw []string) []messages.Message {
 	out := make([]messages.Message, 0, len(raw))
 	for _, s := range raw {
 		var msg messages.Message
@@ -601,7 +679,7 @@ func (b *RedisStreamBroker) DrainMessages(ctx context.Context, channel string) (
 		}
 		out = append(out, msg)
 	}
-	return out, nil
+	return out
 }
 
 // IsActive reports whether the channel has an in-flight run. The
