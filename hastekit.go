@@ -104,6 +104,12 @@ func buildAgent(cfg *AgentConfig, opts ...AgentOption) (*Agent, *agents.AgentOpt
 		}
 		opt(options)
 	}
+	return buildAgentFromOptions(options)
+}
+
+// buildAgentFromOptions validates resolved options, fills what they leave to
+// a default, and constructs the agent.
+func buildAgentFromOptions(options *agents.AgentOptions) (*Agent, *agents.AgentOptions, error) {
 	if strings.TrimSpace(options.Name) == "" {
 		return nil, nil, fmt.Errorf("agent name is required")
 	}
@@ -120,6 +126,69 @@ func buildAgent(cfg *AgentConfig, opts ...AgentOption) (*Agent, *agents.AgentOpt
 		options.StreamBroker = streambroker.NewMemoryStreamBroker()
 	}
 	return agents.NewAgent(options), options, nil
+}
+
+// RemoteAgent is an agent that runs somewhere else and is reached over the
+// A2A protocol: see agents.NewRemoteAgent.
+type RemoteAgent = agents.RemoteAgent
+
+// RemoteAgentOptions describe a remote agent: see agents.RemoteAgentOptions.
+type RemoteAgentOptions = agents.RemoteAgentOptions
+
+// NewRemoteAgent is agents.NewRemoteAgent.
+func NewRemoteAgent(opts RemoteAgentOptions) (*RemoteAgent, error) {
+	return agents.NewRemoteAgent(opts)
+}
+
+// RemoteAgentProxyConfig is what an agent that stands in for a remote one
+// takes from this process. Its zero value is usable.
+type RemoteAgentProxyConfig struct {
+	// Name is the agent's name here. Empty, it is the remote agent's.
+	Name string
+	// History keeps the agent's threads, as it does any agent's.
+	History *history.CommonConversationManager
+	// Middlewares wrap the agent's runs. The model call they see is the one
+	// that sends the turn to the remote agent.
+	Middlewares []agents.Middleware
+}
+
+// NewRemoteAgentProxy builds an agent that stands in for a remote one: an
+// agent of this process whose every turn is answered by the remote agent. It
+// is registered, served, run as a sub-agent and handed off to as an agent
+// built here is, with threads, history and streams of its own:
+//
+//	support, err := hastekit.NewRemoteAgent(hastekit.RemoteAgentOptions{Name: "support", URL: "https://support.example.com"})
+//	agent, err := hastekit.NewRemoteAgentProxy(support, nil)
+//	err = registry.Register(agent)
+//
+// Options apply as they do to NewAgent; the agent's model is the remote agent,
+// and it has no tools. See agents.RemoteAgentProxy for how a turn reaches the
+// remote agent, and what the remote agent must support. The remote agent
+// stays the caller's to Close.
+func NewRemoteAgentProxy(remote *RemoteAgent, cfg *RemoteAgentProxyConfig, opts ...AgentOption) (*Agent, error) {
+	if remote == nil {
+		return nil, fmt.Errorf("remote agent is nil")
+	}
+	base := &agents.AgentOptions{}
+	if cfg != nil {
+		base.Name, base.History, base.Middlewares = cfg.Name, cfg.History, cfg.Middlewares
+	}
+	for _, opt := range opts {
+		if opt == nil {
+			return nil, fmt.Errorf("nil agent option")
+		}
+		opt(base)
+	}
+	agent, options, err := buildAgentFromOptions(agents.RemoteAgentProxy(remote, base))
+	if err != nil {
+		return nil, err
+	}
+	if options.Runtime != nil {
+		if err := options.Runtime.RegisterAgent(options); err != nil {
+			return nil, err
+		}
+	}
+	return agent, nil
 }
 
 // MustNewAgent is NewAgent for static configuration where failure is a programmer error.

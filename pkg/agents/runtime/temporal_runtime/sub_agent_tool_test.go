@@ -82,3 +82,31 @@ func TestSubAgentToolsGetAnActivityFitForARun(t *testing.T) {
 		})
 	}
 }
+
+// Every model call gets long enough for a slow model, heartbeating so a dead
+// worker is noticed promptly, and keeps the run's retries.
+func TestModelCallsGetALongHeartbeatingActivity(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var calls atomic.Int32
+	env.RegisterActivityWithOptions(func(ctx context.Context, _ *responses.Request, _ *agents.ModelCall) (*responses.Response, error) {
+		if calls.Add(1) < 3 {
+			return nil, errors.New("provider unavailable")
+		}
+		return &responses.Response{}, nil
+	}, activity.RegisterOptions{Name: "helper_NewStreamingResponsesActivity"})
+	var info activity.Info
+	env.SetOnActivityStartedListener(func(started *activity.Info, _ context.Context, _ converter.EncodedValues) {
+		info = *started
+	})
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second})
+		ctx = workflow.WithRetryPolicy(ctx, temporal.RetryPolicy{MaximumAttempts: 3, InitialInterval: time.Millisecond})
+		_, err := NewTemporalLLMProxy(ctx, "helper", nil).NewStreamingResponses(context.Background(), &agents.ModelCall{}, &responses.Request{}, nil)
+		return err
+	})
+	require.NoError(t, env.GetWorkflowError())
+	assert.Equal(t, int32(3), calls.Load(), "a failed model call is tried again")
+	assert.Equal(t, ModelCallTimeout, info.StartToCloseTimeout)
+	assert.Equal(t, modelCallHeartbeatTimeout, info.HeartbeatTimeout)
+}

@@ -41,7 +41,7 @@ func (t *backgroundToolMiddleware) AwaitTask(ctx context.Context, ref Background
 				waitRef := ref
 				waitRef.ForwardedProps = call.ForwardedProps
 				result, err := t.BackgroundTool.AwaitTask(ctx, waitRef, call.Progress)
-				return &ToolCallResponse{FunctionCallOutputMessage: result.Output}, err
+				return &ToolCallResponse{FunctionCallOutputMessage: result.Output, ToolStateUpdates: result.ToolStateUpdates}, err
 			})
 	})
 	if err != nil {
@@ -50,5 +50,5 @@ func (t *backgroundToolMiddleware) AwaitTask(ctx context.Context, ref Background
 	if output == nil {
 		return BackgroundResult{}, abortedByMiddleware(fmt.Errorf("middleware returned no response for task %q", ref.TaskID))
 	}
-	return BackgroundResult{Output: output.FunctionCallOutputMessage}, nil
+	return BackgroundResult{Output: output.FunctionCallOutputMessage, ToolStateUpdates: output.ToolStateUpdates}, nil
 }

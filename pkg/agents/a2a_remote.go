@@ -52,8 +52,9 @@ type RemoteAgentOptions struct {
 	// except the model's message and what Headers returns. An error fails the
 	// call before anything is sent.
 	//
-	// call.Namespace is the run's host-resolved namespace. call.RunContext is
-	// what the run's caller supplied, so it identifies nobody on its own.
+	// call.Principal is who the run acts for, and call.Namespace its
+	// host-resolved namespace. call.ForwardedProps is what the run's caller
+	// supplied, so it identifies nobody.
 	Headers func(ctx context.Context, call *ToolCall) (map[string]string, error)
 
 	// Timeout bounds one call, the remote agent's work included. Zero is
@@ -62,6 +63,12 @@ type RemoteAgentOptions struct {
 	// does once the remote agent has announced the task, while a call
 	// answered in one response learns its task only from that response.
 	Timeout time.Duration
+
+	// TaskTimeout bounds the remote agent's work on a task that a
+	// NewAsyncRemoteAgentTool call left it to finish in the background. Zero
+	// is DefaultRemoteAgentTaskTimeout. A task that runs out of it is
+	// cancelled, and the model is told so.
+	TaskTimeout time.Duration
 
 	// TrustCardEndpoint lets the card send calls to another origin than
 	// URL's. By default only endpoints at URL's scheme, host and port are
@@ -82,6 +89,10 @@ const (
 	// DefaultRemoteAgentTimeout bounds a call to a remote agent that sets no
 	// Timeout.
 	DefaultRemoteAgentTimeout = 5 * time.Minute
+
+	// DefaultRemoteAgentTaskTimeout bounds a task a remote agent works on in
+	// the background when TaskTimeout is unset.
+	DefaultRemoteAgentTaskTimeout = time.Hour
 
 	// DefaultRemoteAgentMaxAnswerBytes bounds a remote agent's answer when
 	// MaxAnswerBytes is unset.
@@ -108,7 +119,7 @@ const (
 )
 
 // RemoteAgent is an agent reached over A2A. Give it to an agent as a tool with
-// NewRemoteAgentTool. It is safe for concurrent use, and is meant to be made
+// NewRemoteAgentTool, or NewAsyncRemoteAgentTool. It is safe for concurrent use, and is meant to be made
 // once and kept: it holds the agent's card and connections.
 type RemoteAgent struct {
 	opts   RemoteAgentOptions
@@ -140,11 +151,14 @@ func NewRemoteAgent(opts RemoteAgentOptions) (*RemoteAgent, error) {
 	if origin == "" {
 		return nil, fmt.Errorf("remote agent %s: URL and Endpoint must be absolute http(s) URLs", opts.Name)
 	}
-	if opts.Timeout < 0 || opts.MaxAnswerBytes < 0 {
-		return nil, fmt.Errorf("remote agent %s: Timeout and MaxAnswerBytes must not be negative", opts.Name)
+	if opts.Timeout < 0 || opts.TaskTimeout < 0 || opts.MaxAnswerBytes < 0 {
+		return nil, fmt.Errorf("remote agent %s: Timeout, TaskTimeout and MaxAnswerBytes must not be negative", opts.Name)
 	}
 	if opts.Timeout == 0 {
 		opts.Timeout = DefaultRemoteAgentTimeout
+	}
+	if opts.TaskTimeout == 0 {
+		opts.TaskTimeout = DefaultRemoteAgentTaskTimeout
 	}
 	if opts.MaxAnswerBytes == 0 {
 		opts.MaxAnswerBytes = DefaultRemoteAgentMaxAnswerBytes

@@ -143,6 +143,14 @@ func modelCallOutcome(ctx context.Context, err error) error {
 	return abortedModelCall(err)
 }
 
+// ModelCallProvider is a provider that answers for the call it is in, not only
+// the request: one that is no model, and needs the thread and run it speaks
+// for, such as a remote agent's proxy (see RemoteAgentProxy). InvokeModelCall
+// hands it the call.
+type ModelCallProvider interface {
+	NewStreamingResponsesForCall(context.Context, *ModelCall, *responses.Request) (chan *responses.ResponseChunk, error)
+}
+
 // InvokeModelCall calls the provider with a request copy and records whether
 // any stream chunk was published. It is where every model call reaches its
 // provider, so it is where the provider is bound to the call's Principal and
@@ -159,7 +167,12 @@ func InvokeModelCall(ctx context.Context, provider llm.Provider, call *ModelCall
 	}
 	attemptCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream, err := provider.NewStreamingResponses(attemptCtx, &prepared)
+	var stream chan *responses.ResponseChunk
+	if answerer, ok := provider.(ModelCallProvider); ok && call != nil {
+		stream, err = answerer.NewStreamingResponsesForCall(attemptCtx, call, &prepared)
+	} else {
+		stream, err = provider.NewStreamingResponses(attemptCtx, &prepared)
+	}
 	if err != nil {
 		return nil, err
 	}

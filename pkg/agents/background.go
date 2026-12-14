@@ -102,6 +102,16 @@ type BackgroundResult struct {
 	// it returned, and a provider will not take a second output against it.
 	// Only the content travels.
 	Output *responses.FunctionCallOutputMessage `json:"output,omitempty"`
+
+	// ToolStateUpdates are written to the run's ToolState as the calling
+	// thread takes the result up: what ToolCallResponse.ToolStateUpdates are
+	// for a call. They are how a wait tells the tool's next call what it
+	// found, since a wait is not running in the thread and has no state of its
+	// own to write.
+	//
+	// They are applied a key at a time, like a call's, and only for a result
+	// that arrived: a wait that returns an error changes nothing.
+	ToolStateUpdates map[string]string `json:"tool_state_updates,omitempty"`
 }
 
 // BackgroundText is the ordinary result: a line of text for the model.
@@ -179,6 +189,9 @@ func DeliverBackgroundResult(
 	// Bookkeeping, not announcement: this is how the run that picks the result
 	// up knows which of the tasks it is carrying has just landed.
 	msg.BackgroundTaskID = ref.TaskID
+	if awaitErr == nil {
+		msg.ToolStateUpdates = result.ToolStateUpdates
+	}
 
 	if broker == nil || ref.ThreadStreamID == "" {
 		return false, msg, fmt.Errorf("background task %s finished with nowhere to report", ref.TaskID)
