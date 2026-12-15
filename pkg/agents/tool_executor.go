@@ -123,9 +123,12 @@ func (e *DefaultToolExecutor) WithStreamBroker(broker StreamBroker) ToolExecutor
 func (e *DefaultToolExecutor) ExecuteAll(ctx context.Context, executions []ExecutableToolCall) []ToolExecutionResult {
 	middlewares := append([]ToolCallMiddleware{StopMiddleware{Watcher: e.StopWatcher, CancelGracePeriod: e.CancelGracePeriod}, TimestampMiddleware{}}, e.Middlewares...)
 	runOne := func(ex ExecutableToolCall) ToolExecutionResult {
+		ctx := withToolCallLog(ctx, ex.ToolCall)
+		started := time.Now()
 		resp, err := ExecuteWithTrace(ctx, ex.Tool, ex.ToolCall, func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
 			return ExecuteToolWithMiddleware(ctx, middlewares, ex, ex.Tool.Execute)
 		})
+		logToolCall(ctx, err, time.Since(started))
 		return ToolExecutionResult{Response: resp, Err: err, Cancelled: errors.Is(err, ErrToolCancelled)}
 	}
 	return RunToolCallBatches(executions, func(batch []ExecutableToolCall) []ToolExecutionResult {
