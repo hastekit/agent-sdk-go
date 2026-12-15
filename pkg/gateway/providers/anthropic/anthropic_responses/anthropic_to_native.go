@@ -1441,6 +1441,16 @@ func (c *ResponseChunkToNativeResponseChunkConverter) streamUsage() *responses2.
 		merged.CacheCreationInputTokens = max(merged.CacheCreationInputTokens, u.CacheCreationInputTokens)
 		merged.CacheReadInputTokens = max(merged.CacheReadInputTokens, u.CacheReadInputTokens)
 		merged.OutputTokens = max(merged.OutputTokens, u.OutputTokens)
+		if c := u.CacheCreation; c != nil {
+			if merged.CacheCreation == nil {
+				merged.CacheCreation = &CacheCreation{}
+			}
+			m := merged.CacheCreation
+			m.Ephemeral5MInputTokens = max(m.Ephemeral5MInputTokens, c.Ephemeral5MInputTokens)
+			m.Ephemeral30MInputTokens = max(m.Ephemeral30MInputTokens, c.Ephemeral30MInputTokens)
+			m.Ephemeral1HInputTokens = max(m.Ephemeral1HInputTokens, c.Ephemeral1HInputTokens)
+			m.Ephemeral12HInputTokens = max(m.Ephemeral12HInputTokens, c.Ephemeral12HInputTokens)
+		}
 	}
 
 	return nativeUsage(&merged)
@@ -1463,6 +1473,14 @@ func nativeUsage(u *ChunkMessageUsage) *responses2.Usage {
 		u.OutputTokens,
 		0,
 	)
+	if c := u.CacheCreation; c != nil {
+		out.InputTokensDetails.CacheWriteTokensDetails = responses2.CacheWriteTokensDetails{
+			TTL5mTokens:  c.Ephemeral5MInputTokens,
+			TTL30mTokens: c.Ephemeral30MInputTokens,
+			TTL1hTokens:  c.Ephemeral1HInputTokens,
+			TTL12hTokens: c.Ephemeral12HInputTokens,
+		}
+	}
 
 	return &out
 }
@@ -1472,8 +1490,9 @@ func nativeUsage(u *ChunkMessageUsage) *responses2.Usage {
 // Anthropic is the case in point: input_tokens counts only what was neither
 // read from nor written to the cache, so the real prompt size is the sum of
 // all three fields. Both cache counts are prompt tokens the model processed,
-// so both fold into InputTokens; only the read portion is "cached" for
-// reporting, since a cache write did the full work of processing those tokens.
+// so both fold into InputTokens; the read portion is "cached", and the written
+// portion is reported apart, since a cache write did the full work of
+// processing those tokens and is priced on its own.
 func UsageWithSplitCacheTokens(uncachedPrompt, cacheRead, cacheWrite, output, reasoning int) responses2.Usage {
 	input := uncachedPrompt + cacheRead + cacheWrite
 
@@ -1483,6 +1502,7 @@ func UsageWithSplitCacheTokens(uncachedPrompt, cacheRead, cacheWrite, output, re
 		TotalTokens:  input + output,
 	}
 	u.InputTokensDetails.CachedTokens = cacheRead
+	u.InputTokensDetails.CacheWriteTokens = cacheWrite
 	u.OutputTokensDetails.ReasoningTokens = reasoning
 
 	return u

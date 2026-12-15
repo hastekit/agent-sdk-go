@@ -952,10 +952,11 @@ func tokenUsage(u responses.Usage) []TokenUsage {
 		return nil
 	}
 	return []TokenUsage{{
-		InputTokens:       u.InputTokens,
-		OutputTokens:      u.OutputTokens,
-		TotalTokens:       u.TotalTokens,
-		ReasoningTokens:   u.OutputTokensDetails.ReasoningTokens,
-		CachedInputTokens: u.InputTokensDetails.CachedTokens,
+		InputTokens:           u.InputTokens,
+		OutputTokens:          u.OutputTokens,
+		TotalTokens:           u.TotalTokens,
+		ReasoningTokens:       u.OutputTokensDetails.ReasoningTokens,
+		CachedInputTokens:     u.InputTokensDetails.CachedTokens,
+		CacheWriteInputTokens: u.InputTokensDetails.CacheWriteTokens,
 	}}
 }

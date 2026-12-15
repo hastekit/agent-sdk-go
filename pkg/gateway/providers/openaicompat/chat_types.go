@@ -227,6 +227,20 @@ type Usage struct {
 
 type PromptTokensDetails struct {
 	CachedTokens int `json:"cached_tokens"`
+	// CacheWriteTokens is the part of the prompt written to the cache, which
+	// gateways in front of Anthropic report (LiteLLM spells it both ways).
+	CacheWriteTokens    int `json:"cache_write_tokens,omitempty"`
+	CacheCreationTokens int `json:"cache_creation_tokens,omitempty"`
+	// CacheCreationTokenDetails breaks the writes down by TTL, in Anthropic's
+	// names (LiteLLM).
+	CacheCreationTokenDetails *CacheCreationTokenDetails `json:"cache_creation_token_details,omitempty"`
+}
+
+type CacheCreationTokenDetails struct {
+	Ephemeral5MInputTokens  int `json:"ephemeral_5m_input_tokens,omitempty"`
+	Ephemeral30MInputTokens int `json:"ephemeral_30m_input_tokens,omitempty"`
+	Ephemeral1HInputTokens  int `json:"ephemeral_1h_input_tokens,omitempty"`
+	Ephemeral12HInputTokens int `json:"ephemeral_12h_input_tokens,omitempty"`
 }
 
 type CompletionTokensDetails struct {

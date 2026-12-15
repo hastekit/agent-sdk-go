@@ -17,6 +17,7 @@ func TestNativeUsage_FoldsCacheTokensIntoPrompt(t *testing.T) {
 		in         ConverseUsage
 		wantInput  int
 		wantCached int
+		wantWrite  int
 		wantTotal  int
 	}{
 		{
@@ -41,6 +42,7 @@ func TestNativeUsage_FoldsCacheTokensIntoPrompt(t *testing.T) {
 			},
 			wantInput:  10000,
 			wantCached: 0, // a write processed the tokens in full; nothing was served from cache
+			wantWrite:  9500,
 			wantTotal:  10300,
 		},
 		{
@@ -61,6 +63,9 @@ func TestNativeUsage_FoldsCacheTokensIntoPrompt(t *testing.T) {
 			}
 			if got.InputTokensDetails.CachedTokens != tt.wantCached {
 				t.Errorf("CachedTokens = %d, want %d", got.InputTokensDetails.CachedTokens, tt.wantCached)
+			}
+			if got.InputTokensDetails.CacheWriteTokens != tt.wantWrite {
+				t.Errorf("CacheWriteTokens = %d, want %d", got.InputTokensDetails.CacheWriteTokens, tt.wantWrite)
 			}
 			if got.TotalTokens != tt.wantTotal {
 				t.Errorf("TotalTokens = %d, want %d", got.TotalTokens, tt.wantTotal)

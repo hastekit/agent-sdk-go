@@ -543,31 +543,35 @@ func NativeMessagesToMessage(in responses2.InputUnion) []MessageUnion {
 // the cached tokens for any client that sums the three fields, as Anthropic's
 // own accounting does.
 //
-// Cache *writes* cannot be recovered on the way back — the native contract
-// folds them into InputTokens without a separate detail field — so they are
-// emitted as ordinary uncached prompt tokens. That keeps the prompt total
-// exact and makes the round-trip lossless for InputTokens and TotalTokens,
-// at the cost of the read/write split.
+// Cache writes come back as cache_creation_input_tokens, from
+// CacheWriteTokens; a provider that does not report writes leaves them among
+// the ordinary uncached prompt tokens. Either way the prompt total is exact.
 func anthropicUsage(in *responses2.Usage) *ChunkMessageUsage {
 	if in == nil {
 		return nil
 	}
 
-	cacheRead := in.InputTokensDetails.CachedTokens
-	uncached := in.InputTokens - cacheRead
-	if uncached < 0 {
-		// CachedTokens is meant to be a subset of InputTokens; if a provider
-		// ever violates that, keep the reported total rather than emitting a
-		// negative count.
-		uncached = 0
-		cacheRead = in.InputTokens
-	}
+	// CachedTokens and CacheWriteTokens are meant to be subsets of InputTokens;
+	// if a provider ever violates that, keep the reported total rather than
+	// emitting a negative count.
+	cacheRead := min(in.InputTokensDetails.CachedTokens, in.InputTokens)
+	cacheWrite := min(in.InputTokensDetails.CacheWriteTokens, in.InputTokens-cacheRead)
 
-	return &ChunkMessageUsage{
-		InputTokens:          uncached,
-		CacheReadInputTokens: cacheRead,
-		OutputTokens:         in.OutputTokens,
+	out := &ChunkMessageUsage{
+		InputTokens:              in.InputTokens - cacheRead - cacheWrite,
+		CacheReadInputTokens:     cacheRead,
+		CacheCreationInputTokens: cacheWrite,
+		OutputTokens:             in.OutputTokens,
 	}
+	if d := in.InputTokensDetails.CacheWriteTokensDetails; d.Total() > 0 {
+		out.CacheCreation = &CacheCreation{
+			Ephemeral5MInputTokens:  d.TTL5mTokens,
+			Ephemeral30MInputTokens: d.TTL30mTokens,
+			Ephemeral1HInputTokens:  d.TTL1hTokens,
+			Ephemeral12HInputTokens: d.TTL12hTokens,
+		}
+	}
+	return out
 }
 
 func NativeResponseToResponse(in *responses2.Response) *Response {
