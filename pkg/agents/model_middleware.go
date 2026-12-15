@@ -3,11 +3,14 @@ package agents
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync/atomic"
+	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/logattrs"
 )
 
 // ModelCallMiddleware wraps every model call made by an agent. It can inspect
@@ -121,6 +124,10 @@ func ExecuteModelCallWithMiddleware(ctx context.Context, middlewares []ModelCall
 	if call == nil {
 		call = &ModelCall{}
 	}
+	if call.RunID != "" {
+		ctx = logattrs.With(ctx, slog.String("run_id", call.RunID))
+	}
+	started := time.Now()
 	ctx = context.WithValue(ctx, modelPublicationKey{}, &atomic.Bool{})
 	inner := func(ctx context.Context, call *ModelCall, request *responses.Request) (*responses.Response, error) {
 		response, err := invoke(ctx, call, request)
@@ -138,6 +145,7 @@ func ExecuteModelCallWithMiddleware(ctx context.Context, middlewares []ModelCall
 		return response, nil
 	}
 	response, err := guardModelPublication(WrapModelCall(middlewares, inner))(ctx, call, request)
+	logModelCall(ctx, call, request, response, err, time.Since(started))
 	if err != nil {
 		return nil, modelCallOutcome(ctx, err)
 	}

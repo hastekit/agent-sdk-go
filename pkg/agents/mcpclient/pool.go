@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/logattrs"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -170,8 +171,9 @@ func (p *connectionPool) Checkout(ctx context.Context, conn serverConn) (*mcp.Cl
 
 	// Create new connection using context.Background() so the SSE stream — or,
 	// for stdio, the server process itself — survives beyond the caller's
-	// context (e.g. a Temporal activity context).
-	cli, err := createConnection(context.Background(), conn)
+	// context (e.g. a Temporal activity context). It keeps only the caller's
+	// log attributes, so its records say which run opened it.
+	cli, err := createConnection(logattrs.With(context.Background(), logattrs.From(ctx)...), conn)
 	if err != nil {
 		return nil, nil, err
 	}
