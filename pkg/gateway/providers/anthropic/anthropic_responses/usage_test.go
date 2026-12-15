@@ -7,16 +7,19 @@ import (
 )
 
 // TestUsageRoundTrip checks the two directions agree: normalizing an Anthropic
-// payload inward and converting it back out must preserve the prompt size.
+// payload inward and converting it back out must preserve the prompt size and
+// its read/write split.
 // The previous inverse wrote CachedTokens into both cache_creation and
 // cache_read while also emitting the full InputTokens, so a client summing the
 // three fields — as Anthropic's own accounting does — saw the cached tokens
 // three times over.
 func TestUsageRoundTrip(t *testing.T) {
 	native := nativeUsage(&ChunkMessageUsage{
-		InputTokens:          500,
-		CacheReadInputTokens: 170000,
-		OutputTokens:         300,
+		InputTokens:              500,
+		CacheReadInputTokens:     170000,
+		CacheCreationInputTokens: 9500,
+		CacheCreation:            &CacheCreation{Ephemeral5MInputTokens: 500, Ephemeral1HInputTokens: 9000},
+		OutputTokens:             300,
 	})
 
 	wire := anthropicUsage(native)
@@ -25,8 +28,11 @@ func TestUsageRoundTrip(t *testing.T) {
 	}
 
 	// Anthropic's wire contract: the prompt is the sum of the three fields.
-	if sum := wire.InputTokens + wire.CacheReadInputTokens + wire.CacheCreationInputTokens; sum != 170500 {
-		t.Errorf("wire prompt total = %d, want 170500", sum)
+	if sum := wire.InputTokens + wire.CacheReadInputTokens + wire.CacheCreationInputTokens; sum != 180000 {
+		t.Errorf("wire prompt total = %d, want 180000", sum)
+	}
+	if wire.CacheCreationInputTokens != 9500 {
+		t.Errorf("wire CacheCreationInputTokens = %d, want 9500", wire.CacheCreationInputTokens)
 	}
 	if wire.InputTokens != 500 {
 		t.Errorf("wire InputTokens = %d, want 500 (uncached remainder only)", wire.InputTokens)
@@ -35,8 +41,12 @@ func TestUsageRoundTrip(t *testing.T) {
 		t.Errorf("wire CacheReadInputTokens = %d, want 170000", wire.CacheReadInputTokens)
 	}
 
+	if wire.CacheCreation == nil || *wire.CacheCreation != (CacheCreation{Ephemeral5MInputTokens: 500, Ephemeral1HInputTokens: 9000}) {
+		t.Errorf("wire cache_creation = %+v, want 500 for 5m and 9000 for 1h", wire.CacheCreation)
+	}
+
 	back := nativeUsage(wire)
-	if back.InputTokens != native.InputTokens || back.TotalTokens != native.TotalTokens {
+	if *back != *native {
 		t.Errorf("round trip changed usage: got %+v, want %+v", back, native)
 	}
 }
@@ -47,12 +57,13 @@ func TestUsageRoundTrip(t *testing.T) {
 func TestAnthropicUsage_CachedExceedsInput(t *testing.T) {
 	in := responses2.Usage{InputTokens: 100, OutputTokens: 10}
 	in.InputTokensDetails.CachedTokens = 500
+	in.InputTokensDetails.CacheWriteTokens = 50
 
 	wire := anthropicUsage(&in)
-	if wire.InputTokens < 0 {
-		t.Fatalf("negative InputTokens: %+v", wire)
+	if wire.InputTokens < 0 || wire.CacheCreationInputTokens < 0 {
+		t.Fatalf("negative count: %+v", wire)
 	}
-	if sum := wire.InputTokens + wire.CacheReadInputTokens; sum != 100 {
+	if sum := wire.InputTokens + wire.CacheReadInputTokens + wire.CacheCreationInputTokens; sum != 100 {
 		t.Errorf("wire prompt total = %d, want 100 (reported InputTokens preserved)", sum)
 	}
 }
@@ -76,6 +87,9 @@ func TestNativeUsage_FoldsCacheTokensIntoPrompt(t *testing.T) {
 	if got.InputTokensDetails.CachedTokens != 170000 {
 		t.Errorf("CachedTokens = %d, want 170000 (cache reads only)", got.InputTokensDetails.CachedTokens)
 	}
+	if got.InputTokensDetails.CacheWriteTokens != 9500 {
+		t.Errorf("CacheWriteTokens = %d, want 9500", got.InputTokensDetails.CacheWriteTokens)
+	}
 	if got.OutputTokens != 300 {
 		t.Errorf("OutputTokens = %d, want 300", got.OutputTokens)
 	}
@@ -87,6 +101,22 @@ func TestNativeUsage_FoldsCacheTokensIntoPrompt(t *testing.T) {
 	if got.InputTokensDetails.CachedTokens > got.InputTokens {
 		t.Errorf("CachedTokens (%d) must be a subset of InputTokens (%d)",
 			got.InputTokensDetails.CachedTokens, got.InputTokens)
+	}
+}
+
+// cache_creation breaks the writes down by TTL, all four lifetimes included.
+func TestNativeUsage_CacheWritesByTTL(t *testing.T) {
+	got := nativeUsage(&ChunkMessageUsage{
+		InputTokens:              500,
+		CacheCreationInputTokens: 10000,
+		CacheCreation: &CacheCreation{
+			Ephemeral5MInputTokens: 1000, Ephemeral30MInputTokens: 2000, Ephemeral1HInputTokens: 3000, Ephemeral12HInputTokens: 4000,
+		},
+		OutputTokens: 300,
+	})
+	want := responses2.CacheWriteTokensDetails{TTL5mTokens: 1000, TTL30mTokens: 2000, TTL1hTokens: 3000, TTL12hTokens: 4000}
+	if got.InputTokensDetails.CacheWriteTokensDetails != want || got.InputTokensDetails.CacheWriteTokens != 10000 {
+		t.Errorf("cache writes = %d by TTL %+v, want 10000 by TTL %+v", got.InputTokensDetails.CacheWriteTokens, got.InputTokensDetails.CacheWriteTokensDetails, want)
 	}
 }
 
@@ -119,6 +149,7 @@ func TestStreamUsage_MergesStartAndDelta(t *testing.T) {
 					InputTokens:              500,
 					CacheReadInputTokens:     170000,
 					CacheCreationInputTokens: 9500,
+					CacheCreation:            &CacheCreation{Ephemeral1HInputTokens: 9500},
 					OutputTokens:             1, // Anthropic's placeholder
 				},
 			},
@@ -140,6 +171,9 @@ func TestStreamUsage_MergesStartAndDelta(t *testing.T) {
 	}
 	if got.TotalTokens != 180300 {
 		t.Errorf("TotalTokens = %d, want 180300", got.TotalTokens)
+	}
+	if got.InputTokensDetails.CacheWriteTokens != 9500 || got.InputTokensDetails.CacheWriteTokensDetails.TTL1hTokens != 9500 {
+		t.Errorf("cache writes = %+v, want 9500, all 1h (from message_start)", got.InputTokensDetails)
 	}
 }
 

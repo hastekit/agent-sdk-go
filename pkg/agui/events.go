@@ -190,6 +190,8 @@ type TokenUsage struct {
 	TotalTokens       int    `json:"totalTokens,omitempty"`
 	ReasoningTokens   int    `json:"reasoningTokens,omitempty"`
 	CachedInputTokens int    `json:"cachedInputTokens,omitempty"`
+	// CacheWriteInputTokens is the part of InputTokens written to the cache.
+	CacheWriteInputTokens int `json:"cacheWriteInputTokens,omitempty"`
 }
 
 func (e *RunFinishedEvent) EventType() EventType { return EventRunFinished }

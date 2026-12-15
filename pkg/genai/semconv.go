@@ -61,6 +61,8 @@ const (
 const (
 	AttrRequestType       = "hastekit.request_type"
 	AttrCachedInputTokens = "hastekit.usage.cached_input_tokens"
+	// AttrCacheWriteInputTokens is the part of the prompt written to the cache.
+	AttrCacheWriteInputTokens = "hastekit.usage.cache_write_input_tokens"
 
 	// AttrRunID is the agent run's id (the run's message id). It is set on the
 	// invoke_agent span so traces can be correlated with the run.* lifecycle

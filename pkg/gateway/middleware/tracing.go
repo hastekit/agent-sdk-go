@@ -234,6 +234,8 @@ func setResponseAttributes(span trace.Span, resp *llm.Response) {
 		if out.Usage != nil {
 			span.SetAttributes(
 				attribute.Int(genai.AttrUsageInputTokens, int(out.Usage.InputTokens)),
+				attribute.Int(genai.AttrCachedInputTokens, out.Usage.InputTokensDetails.CachedTokens),
+				attribute.Int(genai.AttrCacheWriteInputTokens, out.Usage.InputTokensDetails.CacheWriteTokens),
 				attribute.Int(genai.AttrUsageOutputTokens, int(out.Usage.OutputTokens)),
 			)
 		}
@@ -287,6 +289,7 @@ func wrapStreamingResponse(ctx context.Context, span trace.Span, resp *llm.Strea
 				usage := chunk.OfResponseCompleted.Response.Usage
 				span.SetAttributes(attribute.Int(genai.AttrUsageInputTokens, usage.InputTokens))
 				span.SetAttributes(attribute.Int(genai.AttrCachedInputTokens, usage.InputTokensDetails.CachedTokens))
+				span.SetAttributes(attribute.Int(genai.AttrCacheWriteInputTokens, usage.InputTokensDetails.CacheWriteTokens))
 				span.SetAttributes(attribute.Int(genai.AttrUsageOutputTokens, usage.OutputTokens))
 				if s, ok := genai.OutputMessages(chunk.OfResponseCompleted.Response.Output); ok {
 					span.SetAttributes(attribute.String(genai.AttrOutputMessages, s))
