@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/decisions"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/embeddings"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_edit"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_generation"
@@ -25,6 +26,7 @@ type Provider interface {
 	NewTranscription(ctx context.Context, in *transcription.Request) (*transcription.Response, error)
 	NewImageGeneration(ctx context.Context, in *image_generation.Request) (*image_generation.Response, error)
 	NewImageEdit(ctx context.Context, in *image_edit.Request) (*image_edit.Response, error)
+	NewDecision(ctx context.Context, in *decisions.Request) (*decisions.Response, error)
 }
 
 // Call is what a request carries besides its body.
@@ -61,6 +63,7 @@ var (
 	ProviderNameDeepSeek   ProviderName = "DeepSeek"
 	ProviderNameMoonshot   ProviderName = "Moonshot"
 	ProviderNameZAI        ProviderName = "Z.ai"
+	ProviderNameTypeSafe   ProviderName = "TypeSafe"
 )
 
 func GetAllProviderNames() []ProviderName {
@@ -77,6 +80,7 @@ func GetAllProviderNames() []ProviderName {
 		ProviderNameDeepSeek,
 		ProviderNameMoonshot,
 		ProviderNameZAI,
+		ProviderNameTypeSafe,
 	}
 }
 

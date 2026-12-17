@@ -7,6 +7,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/decisions"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/embeddings"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_edit"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_generation"
@@ -230,6 +231,22 @@ func (c *LLMClient) NewImageEdit(ctx context.Context, in *image_edit.Request) (*
 		return nil, err
 	}
 	return resp.OfImageEdit, nil
+}
+
+// NewDecision asks a decision model typed questions about an input.
+func (c *LLMClient) NewDecision(ctx context.Context, in *decisions.Request) (*decisions.Response, error) {
+	providerName, key, model, err := c.route(ctx, in.Model)
+	if err != nil {
+		return nil, err
+	}
+	copied := *in
+	copied.Model = model
+
+	resp, err := c.HandleRequest(ctx, providerName, key, c.request(&llm.Request{OfDecision: &copied}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.OfDecision, nil
 }
 
 // request names who r is for.

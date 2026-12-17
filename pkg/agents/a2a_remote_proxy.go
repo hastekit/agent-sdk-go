@@ -14,6 +14,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/decisions"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/embeddings"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_edit"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_generation"
@@ -494,6 +495,10 @@ func (*remoteAgentModel) NewTranscription(context.Context, *transcription.Reques
 }
 
 func (*remoteAgentModel) NewImageGeneration(context.Context, *image_generation.Request) (*image_generation.Response, error) {
+	return nil, ErrRemoteAgentProxyModel
+}
+
+func (*remoteAgentModel) NewDecision(context.Context, *decisions.Request) (*decisions.Response, error) {
 	return nil, ErrRemoteAgentProxyModel
 }
 

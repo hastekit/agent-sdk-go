@@ -115,6 +115,13 @@ func (g *LLMGateway) baseRequestHandler(ctx context.Context, providerName llm.Pr
 		}
 
 		resp.OfImageEdit = respOut
+	case r.OfDecision != nil:
+		respOut, err := g.handleDecisionRequest(ctx, providerName, p, r.OfDecision)
+		if err != nil {
+			return nil, err
+		}
+
+		resp.OfDecision = respOut
 	}
 
 	return resp, nil

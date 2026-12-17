@@ -219,7 +219,37 @@ Provider constants: `hastekit.ProviderOpenAI`, `ProviderAnthropic`,
 `ProviderGemini`, `ProviderXAI`, `ProviderBedrock`, `ProviderOllama`,
 `ProviderOpenRouter`, `ProviderElevenLabs`, `ProviderSarvam`,
 `ProviderDeepSeek`, `ProviderMoonshot` (Kimi models), `ProviderZAI` (GLM
-models).
+models), `ProviderTypeSafe` (Jev decision models).
+
+#### Decisions
+
+A decision model answers typed questions about an input instead of writing
+text: how likely a statement is (`predicate`), which of a set of values fits
+(`choice`, with each value's probability), or where the input falls on a scale
+(`score`). They are fast and cheap, which suits classifying, gating and model
+routing. OpenAI (`OpenAI/gpt-6-luna`, the Decisions API) and TypeSafe
+(`TypeSafe/jev-latest`) serve them; other providers return
+`base.ErrDecisionsUnsupported`.
+
+```go
+resp, err := client.Model("OpenAI/gpt-6-luna").NewDecision(ctx, &decisions.Request{
+    Input: responses.InputUnion{OfInputMessageList: history}, // or OfString
+    Questions: []decisions.Question{
+        decisions.Predicate("needs_tools", "The assistant must call more tools to finish."),
+        decisions.ChoiceOf("tier", "Which model tier should handle the next step?",
+            decisions.Choice{Value: "fast", Description: "simple, single-step work"},
+            decisions.Choice{Value: "strong", Description: "multi-step planning"}),
+        decisions.ScoreOf("difficulty", "How hard is the task?",
+            decisions.Level{Label: "trivial"}, decisions.Level{Label: "moderate"}, decisions.Level{Label: "hard"}),
+    },
+})
+tier, _ := resp.Answer("tier") // tier.Choice, tier.ChoiceProbabilities, tier.Confidence
+```
+
+Answers come back in question order. An answer of type `refusal` means the
+model declined that question; the others still stand. A conversation is sent to
+OpenAI as its messages, tool calls and tool results; TypeSafe gets it as a JSON
+list of the same. Image input is not supported for TypeSafe yet.
 
 #### Middleware
 
@@ -1794,18 +1824,19 @@ Explore complete working examples in the [documentation repository](https://gith
 
 ## Supported Providers
 
-| Provider | Text | Streaming | Tool Calling | Vision | Embeddings | Image Gen | Image Edit | Speech | Transcription |
-|----------|:----:|:---------:|:------------:|:------:|:----------:|:---------:|:----------:|:------:|:-------------:|
-| **OpenAI** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Anthropic** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Gemini** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **xAI** | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅¹ | ❌ |
-| **Bedrock** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **ElevenLabs** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| **Sarvam** | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ✅³ | ✅ |
-| **DeepSeek** | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Moonshot** (Kimi) | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Z.ai** (GLM) | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Provider | Text | Streaming | Tool Calling | Vision | Embeddings | Image Gen | Image Edit | Speech | Transcription | Decisions |
+|----------|:----:|:---------:|:------------:|:------:|:----------:|:---------:|:----------:|:------:|:-------------:|:---------:|
+| **OpenAI** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Anthropic** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Gemini** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| **xAI** | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅¹ | ❌ | ❌ |
+| **Bedrock** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **ElevenLabs** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ |
+| **Sarvam** | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ✅³ | ✅ | ❌ |
+| **DeepSeek** | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Moonshot** (Kimi) | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Z.ai** (GLM) | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **TypeSafe** (Jev) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 
 ¹ Non-streaming only — xAI has no `NewStreamingSpeech`.
 ² Served by the chat-completions bridge (see below); vision depends on the model.
@@ -1819,7 +1850,7 @@ Any other OpenAI-compatible endpoint can be added the same way: point `openaicom
 
 `ProviderOllama` and `ProviderOpenRouter` are not in the table because their capabilities aren't the SDK's to state: both are served by the OpenAI client, so every method is wired up and each call is passed straight through. What actually answers depends on the endpoint and the model behind it. OpenRouter defaults to `https://openrouter.ai/api/v1`; Ollama needs an explicit `BaseURL` on its provider config.
 
-> A ❌ is not a graceful "unsupported" error. Unimplemented methods fall through to the embedded base provider, where the text and embedding methods `panic` and the media methods return `(nil, nil)` — so a call for a capability a provider doesn't have will either crash or hand back a silent nil. Check this table before reaching for a non-text method on a non-OpenAI provider.
+> A ❌ is not a graceful "unsupported" error, except for decisions, which return `base.ErrDecisionsUnsupported`. Unimplemented methods fall through to the embedded base provider, where the text and embedding methods `panic` and the media methods return `(nil, nil)` — so a call for a capability a provider doesn't have will either crash or hand back a silent nil. Check this table before reaching for a non-text method on a non-OpenAI provider.
 
 ## Architecture
 

@@ -2,9 +2,11 @@ package base
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	chat_completion2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/decisions"
 	embeddings2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/embeddings"
 	image_edit2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_edit"
 	image_generation2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_generation"
@@ -53,6 +55,13 @@ func (bp *BaseProvider) NewImageGeneration(ctx context.Context, in *image_genera
 
 func (bp *BaseProvider) NewImageEdit(ctx context.Context, in *image_edit2.Request) (*image_edit2.Response, error) {
 	return nil, nil
+}
+
+// ErrDecisionsUnsupported is returned by providers with no decision models.
+var ErrDecisionsUnsupported = errors.New("provider does not support decisions")
+
+func (bp *BaseProvider) NewDecision(ctx context.Context, in *decisions.Request) (*decisions.Response, error) {
+	return nil, ErrDecisionsUnsupported
 }
 
 func AddAdditionalHeaders(req *http.Request, extraFields map[string]any) {

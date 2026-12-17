@@ -148,6 +148,8 @@ func operationAndType(r *llm.Request, streaming bool) (op, reqType string) {
 		return genai.OpImageGeneration, genai.RequestTypeImageGeneration
 	case r.OfImageEdit != nil:
 		return genai.OpImageEdit, genai.RequestTypeImageEdit
+	case r.OfDecision != nil:
+		return genai.OpDecision, genai.RequestTypeDecision
 	}
 	return genai.OpChat, ""
 }
@@ -267,6 +269,18 @@ func setResponseAttributes(span trace.Span, resp *llm.Response) {
 		if out.Usage != nil {
 			// Embeddings only consume input tokens.
 			span.SetAttributes(attribute.Int64(genai.AttrUsageInputTokens, out.Usage.PromptTokens))
+		}
+
+	case resp.OfDecision != nil:
+		out := resp.OfDecision
+		span.SetAttributes(
+			attribute.String(genai.AttrResponseModel, out.Model),
+			attribute.Int(genai.AttrUsageInputTokens, out.Usage.InputTokens),
+			attribute.Int(genai.AttrCachedInputTokens, out.Usage.CachedInputTokens),
+			attribute.Int(genai.AttrUsageOutputTokens, out.Usage.OutputTokens),
+		)
+		if out.ID != "" {
+			span.SetAttributes(attribute.String(genai.AttrResponseID, out.ID))
 		}
 	}
 }

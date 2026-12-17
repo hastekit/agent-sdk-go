@@ -32,6 +32,8 @@ func (p *ExternalLLMGateway) HandleRequest(ctx context.Context, providerName llm
 		out.OfImageGeneration, err = p.NewImageGeneration(ctx, providerName, key, r.OfImageGeneration)
 	case r.OfImageEdit != nil:
 		out.OfImageEdit, err = p.NewImageEdit(ctx, providerName, key, r.OfImageEdit)
+	case r.OfDecision != nil:
+		out.OfDecision, err = p.NewDecision(ctx, providerName, key, r.OfDecision)
 	default:
 		return nil, errors.New("invalid request")
 	}
