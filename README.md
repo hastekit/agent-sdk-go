@@ -1699,6 +1699,14 @@ for _, bundle := range row.Messages {
 
 The gateway records the model that actually answered, after any routing or fallback. When the provider reports its exact model version, that version is stored. A reply a middleware gave without calling a model has no `Generation`. Threads read back through AG-UI carry `metadata.provider` and `metadata.model` on assistant and reasoning messages.
 
+#### Switching models mid-thread
+
+A thread can move between providers, even in the middle of a tool loop. Before each call, the gateway fixes up the history for the provider it is about to call:
+
+- **Reasoning:** reasoning is tagged with the provider that produced it, and moves as it is between models of the same provider. Signatures and encrypted content only work at the provider that made them, so another provider gets only the reasoning's text (reasoning with no text is dropped). Gemini takes that text as a thought. Anthropic, Bedrock and OpenAI take only reasoning they signed, so for them it becomes assistant text wrapped in `<thinking>` tags.
+- **Tool call ids:** ids are rewritten to the `[a-zA-Z0-9_-]` characters Anthropic and Bedrock require, and cut to 64 characters for Bedrock. A call and its result are rewritten the same way, so they still match.
+- **Gemini signatures:** a tool call from another model gets Gemini's documented placeholder signature when it falls in the current turn, where Gemini 3 requires one. Gemini's own thought signatures are removed before a request goes to OpenAI or xAI.
+
 #### Reading a thread back
 
 To render a thread — a chat window, an audit view — use `LoadTranscript`:

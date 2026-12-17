@@ -342,6 +342,10 @@ type ReasoningMessage struct {
 	ID               string                         `json:"id,omitempty"`
 	Summary          []SummaryTextContent           `json:"summary"`
 	EncryptedContent *string                        `json:"encrypted_content,omitempty"`
+	// Provider is the provider that produced the reasoning. Its encrypted
+	// content is only valid there, so the gateway sends other providers only
+	// its text, and removes the tag, before a provider sees a request.
+	Provider string `json:"provider,omitempty"`
 }
 
 type ImageGenerationCallMessage struct {

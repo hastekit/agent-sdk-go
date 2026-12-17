@@ -21,7 +21,7 @@ func ResponsesInputToGeminiResponsesInput(in *responses2.Request) *Request {
 
 	out := &Request{
 		Model:    in.Model,
-		Contents: NativeMessagesToMessages(in.Input),
+		Contents: signForeignCalls(NativeMessagesToMessages(in.Input)),
 		GenerationConfig: &GenerationConfig{
 			Temperature:     in.Temperature,
 			MaxOutputTokens: in.MaxOutputTokens,
@@ -248,9 +248,14 @@ func NativeMessagesToMessages(in responses2.InputUnion) []Content {
 				})
 			}
 
-			// Reasoning
+			// Reasoning: Gemini takes unsigned thought text, from any provider.
 			if nativeMessage.OfReasoning != nil {
-
+				if text := reasoningSummary(nativeMessage.OfReasoning); text != "" {
+					out = append(out, Content{
+						Role:  RoleModel,
+						Parts: []Part{{Text: utils.Ptr(text), Thought: utils.Ptr(true)}},
+					})
+				}
 			}
 
 			// Image Generation Call
@@ -551,4 +556,50 @@ func (c *NativeResponseChunkToResponseChunkConverter) buildResponse(parts []Part
 		ResponseID:    c.responseCreated.Response.Id,
 		Error:         nil,
 	}
+}
+
+// skipThoughtSignature is the placeholder Gemini documents for function calls
+// that came from a model that gives no thought signature.
+const skipThoughtSignature = "skip_thought_signature_validator"
+
+// signForeignCalls gives the placeholder signature to unsigned function calls
+// in the current turn: everything after the last user message that is not a
+// function response. Gemini 3 refuses an unsigned call there, and a call
+// another model made has no signature of Gemini's. Earlier turns need none.
+func signForeignCalls(contents []Content) []Content {
+	start := 0
+	for i := len(contents) - 1; i >= 0; i-- {
+		if contents[i].Role == RoleUser && !onlyFunctionResponses(contents[i]) {
+			start = i + 1
+			break
+		}
+	}
+	for i := start; i < len(contents); i++ {
+		for j := range contents[i].Parts {
+			part := &contents[i].Parts[j]
+			if part.FunctionCall != nil && (part.ThoughtSignature == nil || *part.ThoughtSignature == "") {
+				part.ThoughtSignature = utils.Ptr(skipThoughtSignature)
+			}
+		}
+	}
+	return contents
+}
+
+func onlyFunctionResponses(c Content) bool {
+	for _, part := range c.Parts {
+		if part.FunctionResponse == nil {
+			return false
+		}
+	}
+	return len(c.Parts) > 0
+}
+
+func reasoningSummary(r *responses2.ReasoningMessage) string {
+	var parts []string
+	for _, s := range r.Summary {
+		if t := strings.TrimSpace(s.Text); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }

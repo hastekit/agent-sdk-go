@@ -916,6 +916,11 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 					slog.ErrorContext(ctx, "output msg conversion failed", slog.Any("error", err))
 					return &AgentOutput{Status: agentstate.RunStatusError, RunID: runId}, err
 				}
+				if inputMsg.OfReasoning != nil {
+					// Its encrypted content is only valid at this provider;
+					// the gateway drops it from requests to any other.
+					inputMsg.OfReasoning.Provider = resp.Provider
+				}
 				inputMsgs = append(inputMsgs, inputMsg)
 			}
 

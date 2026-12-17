@@ -10,7 +10,7 @@ import (
 // Tracing for these requests is handled by middleware.Tracing, not inline.
 
 func (g *LLMGateway) handleResponsesRequest(ctx context.Context, providerName llm.ProviderName, p llm.Provider, in *responses.Request) (*responses.Response, error) {
-	resp, err := p.NewResponses(ctx, in)
+	resp, err := p.NewResponses(ctx, responses.ReasoningFor(in, string(providerName)))
 	if resp != nil {
 		stampResponse(resp, string(providerName), in.Model)
 	}
@@ -18,7 +18,7 @@ func (g *LLMGateway) handleResponsesRequest(ctx context.Context, providerName ll
 }
 
 func (g *LLMGateway) handleStreamingResponsesRequest(ctx context.Context, providerName llm.ProviderName, p llm.Provider, in *responses.Request) (chan *responses.ResponseChunk, error) {
-	stream, err := p.NewStreamingResponses(ctx, in)
+	stream, err := p.NewStreamingResponses(ctx, responses.ReasoningFor(in, string(providerName)))
 	if err != nil || stream == nil {
 		return stream, err
 	}

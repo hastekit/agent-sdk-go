@@ -69,3 +69,33 @@ func TestRepliesRecordTheirGeneration(t *testing.T) {
 	require.Equal(t, "Gemini", gens[1].Generation.Provider)
 	require.Nil(t, gens[2].Generation, "a reply no model wrote names no model")
 }
+
+// A reply's reasoning is stored with the provider that produced it, for the
+// gateway to keep it from any other.
+func TestReplyReasoningNamesItsProvider(t *testing.T) {
+	ctx := t.Context()
+	persistence := history.NewInMemoryConversationPersistence()
+	manager := history.NewConversationManager(persistence)
+
+	resp := textResponse("done")
+	resp.Provider, resp.Model = "Anthropic", "claude-sonnet-4-5"
+	sig := "claude-signature"
+	resp.Output = append([]responses.OutputMessageUnion{{OfReasoning: &responses.ReasoningMessage{ID: "rs_1", EncryptedContent: &sig}}}, resp.Output...)
+	a := newScriptedAgent("test", &scriptedLLM{script: []*responses.Response{resp}}, manager, streambroker.NewMemoryStreamBroker(), nil, nil)
+	_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", Message: userMessage("hi")})
+	require.NoError(t, err)
+
+	rows, err := persistence.LoadTranscript(ctx, "ns", "thread")
+	require.NoError(t, err)
+	var tagged []string
+	for _, row := range rows {
+		for _, bundle := range row.Messages {
+			for _, m := range bundle.Messages {
+				if m.OfReasoning != nil {
+					tagged = append(tagged, m.OfReasoning.Provider)
+				}
+			}
+		}
+	}
+	require.Equal(t, []string{"Anthropic"}, tagged)
+}
