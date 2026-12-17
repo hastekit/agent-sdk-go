@@ -57,11 +57,20 @@ func TestSummarizationEventsStreamAndReplay(t *testing.T) {
 					if mode == "noop" {
 						return nil, nil
 					}
-					return &history.SummaryResult{MessagesToKeep: messages}, nil
+					// Cut everything but the newest turn.
+					return &history.SummaryResult{MessagesToKeep: messages[len(messages)-1:]}, nil
 				}}
 			}
-			llm := &scriptedLLM{script: []*responses.Response{textResponse("done")}}
+			llm := &scriptedLLM{script: []*responses.Response{textResponse("done"), textResponse("done")}}
 			a := newScriptedAgent("test", llm, manager, broker, nil, nil)
+			if mode == "compacted" {
+				// An earlier turn, so there is something to cut.
+				summarizer := manager.Summarizer
+				manager.Summarizer = nil
+				_, err := a.ExecuteLocal(ctx, &agents.AgentInput{ThreadID: "thread", StreamID: "earlier", Message: userMessage("hi")})
+				require.NoError(t, err)
+				manager.Summarizer = summarizer
+			}
 			_, err := a.ExecuteLocal(ctx, &agents.AgentInput{ThreadID: "thread", StreamID: "stream", Message: userMessage("hello")})
 			if mode == "failed" || mode == "decision_error" {
 				require.ErrorIs(t, err, failure)

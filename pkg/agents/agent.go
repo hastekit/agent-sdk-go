@@ -730,6 +730,10 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 
 	finalOutput := []responses.InputMessageUnion{}
 
+	// overflowAttempt counts context-overflow recoveries since the last model
+	// call that fit.
+	overflowAttempt := 0
+
 	// Main loop - driven by state machine
 	for run.RunState.LoopIteration < e.maxLoops {
 		// Drain queued input messages from the broker.
@@ -825,15 +829,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 
 		case agentstate.StepCallLLM:
 			// A summary made on the way is made for whom the run acts.
-			convMessages, err := run.GetMessages(ctx, e.Name, in.Principal, func(started bool, result *history.SummaryResult, err error) {
-				e.durableStep.Do(func() {
-					if started {
-						publish(&responses.ResponseChunk{OfSummarizationStarted: &responses.ChunkSummarization[constants.ChunkTypeSummarizationStarted]{RunID: runId, AgentName: e.Name}})
-					} else {
-						publish(&responses.ResponseChunk{OfSummarizationCompleted: &responses.ChunkSummarization[constants.ChunkTypeSummarizationCompleted]{RunID: runId, AgentName: e.Name, Compacted: result != nil, Failed: err != nil}})
-					}
-				})
-			})
+			convMessages, err := run.GetMessages(ctx, e.Name, in.Principal, summarizationObserver(e, publish, runId, summarizationAuto))
 			if err != nil {
 				return &AgentOutput{Status: agentstate.RunStatusError, RunID: runId}, err
 			}
@@ -890,9 +886,21 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 				// finished and would be asked to continue from.
 				continue
 			}
+			if llm.IsContextOverflow(err) && overflowAttempt < len(overflowKeepFractions) {
+				// The prompt did not fit. Compact harder and ask again; the
+				// refused call produced nothing, so nothing is undone.
+				compacted, compactErr := e.compactAfterOverflow(ctx, run, in.Principal, publish, runId, &overflowAttempt)
+				if compactErr != nil {
+					return &AgentOutput{Status: agentstate.RunStatusError, RunID: runId}, compactErr
+				}
+				if compacted {
+					continue
+				}
+			}
 			if err != nil {
 				return &AgentOutput{Status: agentstate.RunStatusError, RunID: runId}, err
 			}
+			overflowAttempt = 0
 
 			// Track the LLM's usage
 			run.TrackUsage(resp.Usage)

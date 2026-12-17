@@ -52,6 +52,7 @@ func (a *TemporalAgentV2) GetActivities() map[string]interface{} {
 	if a.options.History.Summarizer != nil {
 		temporalSummarizer := NewTemporalConversationSummarizer(a.options.History.Summarizer)
 		activities[a.options.Name+"_SummarizerActivity"] = temporalSummarizer.Summarize
+		activities[a.options.Name+"_ForcedSummarizerActivity"] = temporalSummarizer.SummarizeForced
 	}
 
 	if a.options.History.MessageFilter != nil {

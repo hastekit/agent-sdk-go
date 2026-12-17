@@ -24,6 +24,15 @@ func (t *TemporalConversationSummarizer) Summarize(ctx context.Context, who prin
 	return t.wrappedSummarizer.Summarize(ctx, who, msgIdToRunId, msgs, contextTokens)
 }
 
+// SummarizeForced is the forced-compaction activity.
+func (t *TemporalConversationSummarizer) SummarizeForced(ctx context.Context, who principal.Principal, msgIdToRunId map[string]string, msgs []messages.Message, keepFraction float64) (*history.SummaryResult, error) {
+	forced, ok := t.wrappedSummarizer.(history.ForcedSummarizer)
+	if !ok {
+		return nil, nil
+	}
+	return forced.SummarizeForced(ctx, who, msgIdToRunId, msgs, keepFraction)
+}
+
 type TemporalConversationSummarizerProxy struct {
 	workflowCtx       workflow.Context
 	prefix            string
@@ -50,4 +59,18 @@ func (t *TemporalConversationSummarizerProxy) Summarize(ctx context.Context, who
 
 func (t *TemporalConversationSummarizerProxy) ShouldSummarize(ctx context.Context, ids map[string]string, msgs []messages.Message, tokens int) (bool, error) {
 	return t.wrappedSummarizer.ShouldSummarize(ctx, ids, msgs, tokens)
+}
+
+// SummarizeForced schedules the forced-compaction activity, for a summarizer
+// that can compact on demand.
+func (t *TemporalConversationSummarizerProxy) SummarizeForced(ctx context.Context, who principal.Principal, msgIdToRunId map[string]string, msgs []messages.Message, keepFraction float64) (*history.SummaryResult, error) {
+	if _, ok := t.wrappedSummarizer.(history.ForcedSummarizer); !ok {
+		return nil, nil
+	}
+	var summaryResult *history.SummaryResult
+	err := workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_ForcedSummarizerActivity", who, msgIdToRunId, msgs, keepFraction).Get(t.workflowCtx, &summaryResult)
+	if err != nil {
+		return nil, err
+	}
+	return summaryResult, nil
 }

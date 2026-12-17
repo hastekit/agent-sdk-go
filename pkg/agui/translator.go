@@ -363,10 +363,10 @@ func (t *Translator) Translate(chunk *responses.ResponseChunk) []Event {
 	// long before the task is, so a client that wants the progress subscribes
 	// there rather than here.
 	if event := chunk.OfSummarizationStarted; event != nil {
-		return []Event{&CustomEvent{BaseEvent: baseNow(), Name: CustomNameSummarizationStarted, Value: map[string]any{"runId": event.RunID, "agentName": event.AgentName}}}
+		return []Event{&CustomEvent{BaseEvent: baseNow(), Name: CustomNameSummarizationStarted, Value: map[string]any{"runId": event.RunID, "agentName": event.AgentName, "reason": event.Reason}}}
 	}
 	if event := chunk.OfSummarizationCompleted; event != nil {
-		return []Event{&CustomEvent{BaseEvent: baseNow(), Name: CustomNameSummarizationCompleted, Value: map[string]any{"runId": event.RunID, "agentName": event.AgentName, "compacted": event.Compacted, "failed": event.Failed}}}
+		return []Event{&CustomEvent{BaseEvent: baseNow(), Name: CustomNameSummarizationCompleted, Value: map[string]any{"runId": event.RunID, "agentName": event.AgentName, "compacted": event.Compacted, "failed": event.Failed, "reason": event.Reason}}}
 	}
 	if event := chunk.OfContextUsage; event != nil {
 		return []Event{&CustomEvent{BaseEvent: baseNow(), Name: CustomNameContextUsage, Value: ContextUsage{

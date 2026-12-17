@@ -29,3 +29,15 @@ func (t *RestateConversationSummarizer) Summarize(ctx context.Context, who princ
 func (t *RestateConversationSummarizer) ShouldSummarize(ctx context.Context, ids map[string]string, msgs []messages.Message, tokens int) (bool, error) {
 	return t.wrappedSummarizer.ShouldSummarize(ctx, ids, msgs, tokens)
 }
+
+// SummarizeForced runs forced compaction as one durable step, for a summarizer
+// that can compact on demand.
+func (t *RestateConversationSummarizer) SummarizeForced(ctx context.Context, who principal.Principal, msgIdToRunId map[string]string, msgs []messages.Message, keepFraction float64) (*history.SummaryResult, error) {
+	forced, ok := t.wrappedSummarizer.(history.ForcedSummarizer)
+	if !ok {
+		return nil, nil
+	}
+	return restate.Run(t.restateCtx, func(ctx restate.RunContext) (*history.SummaryResult, error) {
+		return forced.SummarizeForced(ctx, who, msgIdToRunId, msgs, keepFraction)
+	}, restate.WithName("SummarizeForced"))
+}

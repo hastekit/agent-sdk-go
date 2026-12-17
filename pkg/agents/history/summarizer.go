@@ -12,9 +12,13 @@ import (
 
 // SummaryResult contains the result of summarization including metadata needed for saving
 type SummaryResult struct {
-	Summary             *messages.Message // The summary message
-	MessagesToKeep      []messages.Message
-	LastSummarizedRunID string // ID of the last run that was summarized
+	Summary *messages.Message // The summary message
+	// MessagesToKeep is the suffix of the messages handed in that stays as is.
+	// Everything before it is replaced by Summary in what the model is sent.
+	MessagesToKeep []messages.Message
+	// LastSummarizedRunID is the last run wholly covered by Summary, for
+	// persistence to trim on load. Empty when no whole run is covered.
+	LastSummarizedRunID string
 	SummaryID           string // Unique ID for the summary (generated if empty)
 
 	// Usage reports what producing this summary cost, for summarizers that
@@ -42,6 +46,15 @@ type HistorySummarizer interface {
 	Summarize(ctx context.Context, who principal.Principal, msgIdToRunId map[string]string, messages []messages.Message, contextTokens int) (*SummaryResult, error)
 }
 
+// ForcedSummarizer is a HistorySummarizer that can also compact on demand,
+// past its own trigger: after the provider refused a request as too long.
+type ForcedSummarizer interface {
+	// SummarizeForced compacts messages keeping keepFraction of the recent
+	// tail the summarizer would normally keep. Nil means nothing more can be
+	// cut.
+	SummarizeForced(ctx context.Context, who principal.Principal, msgIdToRunId map[string]string, messages []messages.Message, keepFraction float64) (*SummaryResult, error)
+}
+
 // SummarizationObserver receives start and end notifications around a summarizer
 // execution after its decision to compact. End includes the result or error. Observers
 // run in the caller, outside any durable summarizer activity.
@@ -56,12 +69,43 @@ const SummaryMessagePrefix = "<conversation_summary>\n"
 // IsSummaryMessage reports whether a bundle is a summarizer's replacement for
 // earlier turns rather than a message anyone sent. Views of a thread skip it.
 func IsSummaryMessage(bundle messages.Message) bool {
+	_, ok := SummaryText(bundle)
+	return ok
+}
+
+// SummaryText is the text of a summary bundle, frame included. A summary read
+// back from JSON decodes as an easy input rather than an input message, so
+// both shapes are read.
+func SummaryText(bundle messages.Message) (string, bool) {
 	if bundle.SenderID != "" || bundle.BackgroundTaskID != "" || len(bundle.Messages) != 1 {
-		return false
+		return "", false
 	}
-	m := bundle.Messages[0].OfInputMessage
-	if m == nil || m.Role != constants.RoleUser || len(m.Content) == 0 || m.Content[0].OfInputText == nil {
-		return false
+	var text string
+	switch msg := bundle.Messages[0]; {
+	case msg.OfInputMessage != nil:
+		m := msg.OfInputMessage
+		if m.Role != constants.RoleUser || len(m.Content) == 0 || m.Content[0].OfInputText == nil {
+			return "", false
+		}
+		text = m.Content[0].OfInputText.Text
+	case msg.OfEasyInput != nil:
+		m := msg.OfEasyInput
+		if m.Role != constants.RoleUser {
+			return "", false
+		}
+		switch {
+		case m.Content.OfString != nil:
+			text = *m.Content.OfString
+		case len(m.Content.OfInputMessageList) > 0 && m.Content.OfInputMessageList[0].OfInputText != nil:
+			text = m.Content.OfInputMessageList[0].OfInputText.Text
+		default:
+			return "", false
+		}
+	default:
+		return "", false
 	}
-	return strings.HasPrefix(m.Content[0].OfInputText.Text, SummaryMessagePrefix)
+	if !strings.HasPrefix(text, SummaryMessagePrefix) {
+		return "", false
+	}
+	return text, true
 }

@@ -1667,6 +1667,24 @@ handle, err = agent.Execute(ctx, &agents.AgentInput{
 })
 ```
 
+#### Compaction
+
+`summariser.NewLLMHistorySummarizer` keeps a long thread inside the context window. Once the context passes `TokenThreshold`, it summarizes everything before the recent tail. The tail is the last `KeepRecentCount` runs, capped at `KeepRecentTokens` (default 15000, at most half the threshold). Because of the cap, a single run whose tool calls fill the window is compacted while it works. The cut never separates a tool call from its output.
+
+```go
+summarizer := summariser.NewLLMHistorySummarizer(&summariser.LLMHistorySummarizerOptions{
+    LLM:              client,
+    Instruction:      prompts.New("Summarize for the assistant."),
+    TokenThreshold:   150000,
+    KeepRecentTokens: 15000,
+})
+memory := history.NewConversationManager(persistence, history.WithSummarizer(summarizer))
+```
+
+Each compaction updates the previous summary rather than starting again. Only what the model is sent changes; history keeps every message. The cut is stored with the run state, so the next turn, a resumed approval or a durable replay starts from the compacted view.
+
+If the provider still refuses a request as too long (`llm.IsContextOverflow`), the loop compacts harder and retries. Each retry keeps less of the tail: 100%, 50%, 25%, then nothing. After that, the refusal is returned. A summarizer opts into this by implementing `history.ForcedSummarizer`; the LLM summarizer does. Under Temporal and Restate an overflow is never retried as is: the LLM step fails with `ContextOverflow` / code 596 and the workflow compacts. Summarization events carry a `reason` of `auto` or `overflow`.
+
 #### Reading a thread back
 
 To render a thread — a chat window, an audit view — use `LoadTranscript`:

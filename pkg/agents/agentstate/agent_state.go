@@ -110,6 +110,18 @@ type RunState struct {
 	// sentence in the transcript, which is no use to a page that has just
 	// loaded and wants to say that something is still running.
 	BackgroundTasks map[string]BackgroundTask `json:"background_tasks,omitempty"`
+
+	// Compaction is the thread's compacted view of history, carried from run
+	// to run. Nil until the summarizer first cuts.
+	Compaction *Compaction `json:"compaction,omitempty"`
+}
+
+// Compaction replaces every bundle through ThroughMessageID with Summary (or
+// drops them, when Summary is nil) in what the model is sent. History itself
+// is never rewritten.
+type Compaction struct {
+	ThroughMessageID string            `json:"through_message_id"`
+	Summary          *messages.Message `json:"summary,omitempty"`
 }
 
 // BackgroundTask is one tool call that outlived the call that started it: the
@@ -459,6 +471,10 @@ func (s *RunState) ToMeta(opts ...MetaOption) map[string]any {
 		runStateMap["tool_state"] = s.ToolState
 	}
 
+	if s.Compaction != nil {
+		runStateMap["compaction"] = s.Compaction
+	}
+
 	meta := map[string]any{"run_state": runStateMap}
 	if !s.StartedAt.IsZero() {
 		meta[StartedAtMetaKey] = s.StartedAt.UTC().Format(time.RFC3339Nano)
@@ -622,6 +638,15 @@ func LoadRunStateFromMeta(meta map[string]any) *RunState {
 		pendingNestedToolCallsBytes, err := sonic.Marshal(pendingNestedToolCalls)
 		if err == nil {
 			sonic.Unmarshal(pendingNestedToolCallsBytes, &state.PendingNestedToolCalls)
+		}
+	}
+
+	if compaction, ok := runStateData["compaction"]; ok {
+		if b, err := sonic.Marshal(compaction); err == nil {
+			var c Compaction
+			if sonic.Unmarshal(b, &c) == nil && c.ThroughMessageID != "" {
+				state.Compaction = &c
+			}
 		}
 	}
 

@@ -205,19 +205,25 @@ func TestSummaryBoundaryNeverNamesInFlightRun(t *testing.T) {
 		t.Fatalf("NewRun: %v", err)
 	}
 	run.AddMessages(ctx, userTurn("hello"))
+	latest := assistantTurn("working on it")
+	run.AddMessages(ctx, latest)
 
 	// The summarizer claims to have covered the run in flight.
 	cap.result = &SummaryResult{
 		SummaryID:           "sum-1",
 		LastSummarizedRunID: run.GetRunID(),
+		MessagesToKeep:      []Message{latest},
 	}
 
 	if _, err := run.GetMessages(ctx, "agent", principal.Principal{}, nil); err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
 
-	if got := run.summaries.LastSummarizedRunID; got != "" {
-		t.Fatalf("LastSummarizedMessageID = %q, want \"\" (clamped off the in-flight run)", got)
+	if run.summaries != nil {
+		t.Fatalf("summary row boundary = %q, want none persisted for the in-flight run", run.summaries.LastSummarizedRunID)
+	}
+	if run.RunState.Compaction == nil {
+		t.Fatal("the in-run cut was not kept as the run's compaction")
 	}
 }
 

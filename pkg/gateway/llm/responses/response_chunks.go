@@ -1071,4 +1071,7 @@ type ChunkSummarization[T any] struct {
 	AgentName string `json:"agent_name"`
 	Compacted bool   `json:"compacted,omitempty"`
 	Failed    bool   `json:"failed,omitempty"`
+	// Reason is why it ran: "auto" past the threshold, "overflow" after the
+	// provider refused a request as too long.
+	Reason string `json:"reason,omitempty"`
 }
