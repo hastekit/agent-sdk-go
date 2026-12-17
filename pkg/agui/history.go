@@ -41,6 +41,8 @@ func stripContextBlocks(s string) string {
 //     summary text (and any encrypted content) so the reasoning panel
 //     rehydrates the same way it rendered live; empty reasoning items
 //     (no summary) are skipped
+//   - assistant and reasoning messages from a model reply carry the model
+//     that wrote it as metadata.provider and metadata.model
 //   - user, assistant and tool messages carry their bundle's time as
 //     metadata.createdAt, null when the bundle was stored without one (so a
 //     client can tell a stored message from one it only saw live)
@@ -209,6 +211,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 				}
 			}
 			stampCreatedAt(out[bundleStart:], bundle)
+			stampGeneration(out[bundleStart:], bundle)
 		}
 	}
 	return out
@@ -283,6 +286,26 @@ func functionOutputText(output responses.FunctionCallOutputContentUnion) string 
 		}
 	}
 	return ""
+}
+
+// stampGeneration records the model that wrote a generated bundle on the
+// assistant and reasoning messages built from it, as metadata.provider and
+// metadata.model.
+func stampGeneration(msgs []Message, bundle history.Message) {
+	g := bundle.Generation
+	if g == nil {
+		return
+	}
+	for i := range msgs {
+		if msgs[i].Role != RoleAssistant && msgs[i].Role != RoleReasoning {
+			continue
+		}
+		if msgs[i].Metadata == nil {
+			msgs[i].Metadata = map[string]any{}
+		}
+		msgs[i].Metadata["provider"] = g.Provider
+		msgs[i].Metadata["model"] = g.Model
+	}
 }
 
 // stampCreatedAt records the stored bundle's time on the user, assistant and

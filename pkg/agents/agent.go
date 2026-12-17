@@ -923,6 +923,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			// context window as part of the call's reported total, so
 			// estimating it here would count it twice.
 			reply := messages.NewWithID(messageIDs.Next(), e.Name, inputMsgs)
+			reply.Generation = messages.GenerationOf(resp)
 			// When the model call returned, as stamped inside its step. It is
 			// a display nicety: a reply without a readable one is still the
 			// model's answer, and joins the run at the run clock's time.

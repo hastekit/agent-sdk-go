@@ -244,6 +244,9 @@ func (s *LLMHistorySummarizer) summarizeAt(ctx context.Context, who principal.Pr
 		},
 	}
 
+	summaryBundle := messages.New("", []responses.InputMessageUnion{summaryMessage})
+	summaryBundle.Generation = messages.GenerationOf(resp)
+
 	// Generate summary ID
 	summaryID := uuid.NewString()
 
@@ -256,7 +259,7 @@ func (s *LLMHistorySummarizer) summarizeAt(ctx context.Context, who principal.Pr
 		// The sender stays empty on purpose: attributeMessages treats an empty
 		// SenderID as the running agent's own, so the summary is passed through
 		// as-is instead of being rewritten as "(Agent) … said:".
-		Summary:             utils.Ptr(messages.New("", []responses.InputMessageUnion{summaryMessage})),
+		Summary:             utils.Ptr(summaryBundle),
 		LastSummarizedRunID: lastSummarizedRunID,
 		SummaryID:           summaryID,
 		MessagesToKeep:      messagesToKeep,

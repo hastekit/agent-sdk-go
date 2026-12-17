@@ -91,6 +91,11 @@ func (c *LLMClient) NewResponses(ctx context.Context, in *responses.Request) (*r
 	if err != nil {
 		return nil, err
 	}
+	// A gateway that did not say who answered (a remote one, say) answered
+	// with the route taken here.
+	if resp.OfResponsesOutput != nil {
+		stampResponse(resp.OfResponsesOutput, string(providerName), model)
+	}
 	return resp.OfResponsesOutput, nil
 }
 
@@ -109,7 +114,10 @@ func (c *LLMClient) NewStreamingResponses(ctx context.Context, in *responses.Req
 	if err != nil {
 		return nil, err
 	}
-	return resp.ResponsesStreamData, nil
+	if resp.ResponsesStreamData == nil {
+		return nil, nil
+	}
+	return stampStream(resp.ResponsesStreamData, string(providerName), model), nil
 }
 
 func (c *LLMClient) NewEmbedding(ctx context.Context, in *embeddings.Request) (*embeddings.Response, error) {

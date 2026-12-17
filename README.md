@@ -1685,6 +1685,20 @@ Each compaction updates the previous summary rather than starting again. Only wh
 
 If the provider still refuses a request as too long (`llm.IsContextOverflow`), the loop compacts harder and retries. Each retry keeps less of the tail: 100%, 50%, 25%, then nothing. After that, the refusal is returned. A summarizer opts into this by implementing `history.ForcedSummarizer`; the LLM summarizer does. Under Temporal and Restate an overflow is never retried as is: the LLM step fails with `ContextOverflow` / code 596 and the workflow compacts. Summarization events carry a `reason` of `auto` or `overflow`.
 
+#### Which model wrote a message
+
+Every model reply and summary is stored with a `Generation`. It records the provider and model that answered, the provider's response id, and that one call's token usage:
+
+```go
+for _, bundle := range row.Messages {
+    if g := bundle.Generation; g != nil {
+        fmt.Println(g.Provider, g.Model, g.Usage.TotalTokens)
+    }
+}
+```
+
+The gateway records the model that actually answered, after any routing or fallback. When the provider reports its exact model version, that version is stored. A reply a middleware gave without calling a model has no `Generation`. Threads read back through AG-UI carry `metadata.provider` and `metadata.model` on assistant and reasoning messages.
+
 #### Reading a thread back
 
 To render a thread — a chat window, an audit view — use `LoadTranscript`:

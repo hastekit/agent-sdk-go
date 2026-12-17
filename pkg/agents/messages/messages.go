@@ -41,6 +41,32 @@ type Message struct {
 	// the run's clock. Both are recorded by a durable runtime, so replay
 	// repeats them. Zero on bundles stored before it existed.
 	CreatedAt time.Time `json:"created_at,omitzero" db:"created_at"`
+
+	// Generation names the model call that produced the bundle: set on model
+	// replies and summaries, nil on everything else, including a reply a
+	// middleware gave without calling a model.
+	Generation *Generation `json:"generation,omitempty" db:"generation"`
+}
+
+// Generation is the model call behind a bundle.
+type Generation struct {
+	// Provider and Model are the ones that answered, after any routing or
+	// fallback. Model is as the provider reported it where it did.
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	// ResponseID is the provider's id for the response.
+	ResponseID string `json:"response_id,omitempty"`
+	// Usage is what this one call cost.
+	Usage *responses.Usage `json:"usage,omitempty"`
+}
+
+// GenerationOf is the model call behind resp, or nil when no model answered
+// it, as when a middleware replies itself.
+func GenerationOf(resp *responses.Response) *Generation {
+	if resp == nil || (resp.Provider == "" && resp.Model == "") {
+		return nil
+	}
+	return &Generation{Provider: resp.Provider, Model: resp.Model, ResponseID: resp.ID, Usage: resp.Usage}
 }
 
 // New builds a bundle under a fresh uuid.

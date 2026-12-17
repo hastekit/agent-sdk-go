@@ -835,6 +835,8 @@ type ChunkResponseData struct {
 	IncompleteDetails interface{}          `json:"incomplete_details"`
 	Output            []OutputMessageUnion `json:"output"`
 	Usage             Usage                `json:"usage"`
+	// Provider is the provider that answered, set by the gateway.
+	Provider string `json:"provider,omitempty"`
 	Request
 }
 
