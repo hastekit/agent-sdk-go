@@ -165,3 +165,18 @@ func TestProvidersWithoutDecisionsSaySo(t *testing.T) {
 	})
 	require.ErrorIs(t, err, base.ErrDecisionsUnsupported)
 }
+
+// An assistant reply from history goes to the Decisions API as plain text:
+// the API refuses output_text parts with null annotations.
+func TestOpenAIDecisionSendsAssistantRepliesAsText(t *testing.T) {
+	srv, got, _ := stubServer(t, "/decisions", `{"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "a", "probability": 0.5}], "usage": {}}`)
+	_, err := decisionClient(llm.ProviderNameOpenAI, srv.URL, "gpt-6-luna").NewDecision(t.Context(), &decisions.Request{
+		Input: responses.InputUnion{OfInputMessageList: responses.InputMessageList{
+			responses.UserMessage("hi"),
+			{OfOutputMessage: &responses.OutputMessage{ID: "msg_1", Role: "assistant", Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "Hello!"}}}}},
+		}},
+		Questions: []decisions.Question{decisions.Predicate("a", "x")},
+	})
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"type": "message", "role": "assistant", "content": "Hello!"}, (*got)["input"].([]any)[1])
+}

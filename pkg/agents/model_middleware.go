@@ -64,6 +64,10 @@ type ModelCall struct {
 	// Target explicitly overrides routing for this attempt (Provider/model).
 	Target string `json:"target,omitempty"`
 
+	// Routing is the choice a router made on this run's first call for this
+	// agent, nil until then. A router keeps it for the rest of the run.
+	Routing *responses.Routing `json:"routing,omitempty"`
+
 	// LoopIteration is the run's loop counter as MaxLoops counts it: zero
 	// for the first call of the run, one more after each round of tools.
 	LoopIteration int `json:"loop_iteration"`

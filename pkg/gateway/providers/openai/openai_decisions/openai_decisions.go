@@ -4,6 +4,7 @@
 package openai_decisions
 
 import (
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/decisions"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
@@ -74,12 +75,56 @@ func decisionInput(in responses.InputUnion) responses.InputUnion {
 	clean := responses.WithoutSDKFields(&responses.Request{Input: in}).Input
 	items := make(responses.InputMessageList, 0, len(clean.OfInputMessageList))
 	for _, m := range clean.OfInputMessageList {
-		if m.OfEasyInput != nil || m.OfInputMessage != nil || m.OfOutputMessage != nil ||
-			m.OfFunctionCall != nil || m.OfFunctionCallOutput != nil {
+		switch {
+		case m.OfOutputMessage != nil:
+			// An assistant reply goes as its text: the API refuses its
+			// output_text parts' null annotations.
+			items = append(items, assistantText(m.OfOutputMessage))
+		case m.OfEasyInput != nil:
+			easy := *m.OfEasyInput
+			easy.Content.OfInputMessageList = withAnnotations(easy.Content.OfInputMessageList)
+			items = append(items, responses.InputMessageUnion{OfEasyInput: &easy})
+		case m.OfInputMessage != nil:
+			msg := *m.OfInputMessage
+			msg.Content = withAnnotations(msg.Content)
+			items = append(items, responses.InputMessageUnion{OfInputMessage: &msg})
+		case m.OfFunctionCall != nil || m.OfFunctionCallOutput != nil:
 			items = append(items, m)
 		}
 	}
 	return responses.InputUnion{OfInputMessageList: items}
+}
+
+func assistantText(m *responses.OutputMessage) responses.InputMessageUnion {
+	text := ""
+	if m.Content != nil {
+		for _, c := range *m.Content {
+			if c.OfOutputText != nil {
+				text += c.OfOutputText.Text
+			}
+		}
+	}
+	return responses.InputMessageUnion{OfEasyInput: &responses.EasyMessage{
+		Role: constants.RoleAssistant, Content: responses.EasyInputContentUnion{OfString: &text},
+	}}
+}
+
+// withAnnotations copies content, giving output_text parts an empty
+// annotation list where they have none.
+func withAnnotations(content responses.InputContent) responses.InputContent {
+	if content == nil {
+		return nil
+	}
+	out := make(responses.InputContent, len(content))
+	for i, c := range content {
+		if c.OfOutputText != nil && c.OfOutputText.Annotations == nil {
+			text := *c.OfOutputText
+			text.Annotations = []responses.Annotation{}
+			c.OfOutputText = &text
+		}
+		out[i] = c
+	}
+	return out
 }
 
 func (r *Response) ToNativeResponse() *decisions.Response {

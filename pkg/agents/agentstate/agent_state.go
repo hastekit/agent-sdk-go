@@ -114,6 +114,10 @@ type RunState struct {
 	// Compaction is the thread's compacted view of history, carried from run
 	// to run. Nil until the summarizer first cuts.
 	Compaction *Compaction `json:"compaction,omitempty"`
+
+	// Routes holds the run's routing choice for each agent that routed, so
+	// every call of the run after the first goes to the same model.
+	Routes map[string]responses.Routing `json:"routes,omitempty"`
 }
 
 // Compaction replaces every bundle through ThroughMessageID with Summary (or
@@ -475,6 +479,10 @@ func (s *RunState) ToMeta(opts ...MetaOption) map[string]any {
 		runStateMap["compaction"] = s.Compaction
 	}
 
+	if len(s.Routes) > 0 {
+		runStateMap["routes"] = s.Routes
+	}
+
 	meta := map[string]any{"run_state": runStateMap}
 	if !s.StartedAt.IsZero() {
 		meta[StartedAtMetaKey] = s.StartedAt.UTC().Format(time.RFC3339Nano)
@@ -647,6 +655,12 @@ func LoadRunStateFromMeta(meta map[string]any) *RunState {
 			if sonic.Unmarshal(b, &c) == nil && c.ThroughMessageID != "" {
 				state.Compaction = &c
 			}
+		}
+	}
+
+	if routes, ok := runStateData["routes"]; ok {
+		if b, err := sonic.Marshal(routes); err == nil {
+			_ = sonic.Unmarshal(b, &state.Routes)
 		}
 	}
 

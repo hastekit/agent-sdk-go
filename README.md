@@ -1476,6 +1476,43 @@ step, and external stream delivery is not exactly-once. Budget activity timeouts
 for the whole chain. Avoid also installing gateway retry/fallback middleware
 under an agent policy, which would multiply attempts.
 
+##### Routing
+
+`agentmiddleware.NewRouter` picks the model for each run. It asks its decider
+on the run's first model call and keeps that model for the rest of the run, so
+a tool loop stays on one model and keeps its prompt cache; the user's next turn
+decides again. The choice is kept in the run state, so a resumed or replayed
+run (Temporal, Restate) does not decide twice. Only the loop's own calls are
+routed: summaries and other calls with a purpose keep their model.
+
+`NewTierDecider` decides with one choice question to a decision model (see
+[Decisions](#decisions)):
+
+```go
+router := agentmiddleware.NewRouter(agentmiddleware.NewTierDecider(agentmiddleware.TierDeciderConfig{
+    Model: client.Model("OpenAI/gpt-6-luna"), // or "TypeSafe/jev-latest"
+    Tiers: []agentmiddleware.Tier{
+        {Name: "fast", Description: "greetings and single-fact questions", Target: "Anthropic/claude-haiku-4-5"},
+        {Name: "strong", Description: "multi-step planning that needs tools", Target: "OpenAI/gpt-5.5"},
+    },
+    MinConfidence: 0.5,      // a less confident choice goes to Default
+    Default:       "strong", // also used when the decision fails
+}))
+
+// Router outermost, so a routed model that fails still falls back.
+Middlewares: []agents.Middleware{router, agentmiddleware.NewFallbackModels("Gemini/gemini-3-flash"), retry}
+```
+
+The decision model reads the last 20 items of the request, starting at a user
+message (`TierDeciderConfig.Input` changes that). A tier with no `Target`, a
+decision that fails with no `Default`, or a custom `Decider` that returns an
+error all keep the agent's own model. For rules instead of a model, pass a
+`agentmiddleware.DeciderFunc`.
+
+Every reply records the routing behind it in `Generation.Routing`: the target,
+tier, confidence, a reason (`decided by gpt-6-luna`, `decision failed: …;
+default tier`), and `Pinned` on the calls that kept the run's choice.
+
 Each attempt gets a fresh top-level request and call-metadata copy. As with all
 agent middleware, nested content is read-only: copy any nested values before
 modifying them. Middleware inside retry can execute more than once; accounting
@@ -1727,7 +1764,7 @@ for _, bundle := range row.Messages {
 }
 ```
 
-The gateway records the model that actually answered, after any routing or fallback. When the provider reports its exact model version, that version is stored. A reply a middleware gave without calling a model has no `Generation`. Threads read back through AG-UI carry `metadata.provider` and `metadata.model` on assistant and reasoning messages.
+The gateway records the model that actually answered, after any routing or fallback. When the provider reports its exact model version, that version is stored. When a router chose the model, `Routing` says how (see [Routing](#routing)). A reply a middleware gave without calling a model has no `Generation`. Threads read back through AG-UI carry `metadata.provider` and `metadata.model` on assistant and reasoning messages.
 
 #### Switching models mid-thread
 

@@ -58,15 +58,17 @@ type Generation struct {
 	ResponseID string `json:"response_id,omitempty"`
 	// Usage is what this one call cost.
 	Usage *responses.Usage `json:"usage,omitempty"`
+	// Routing is how a router chose the model, when one did.
+	Routing *responses.Routing `json:"routing,omitempty"`
 }
 
 // GenerationOf is the model call behind resp, or nil when no model answered
 // it, as when a middleware replies itself.
 func GenerationOf(resp *responses.Response) *Generation {
-	if resp == nil || (resp.Provider == "" && resp.Model == "") {
+	if resp == nil || (resp.Provider == "" && resp.Model == "" && resp.Routing == nil) {
 		return nil
 	}
-	return &Generation{Provider: resp.Provider, Model: resp.Model, ResponseID: resp.ID, Usage: resp.Usage}
+	return &Generation{Provider: resp.Provider, Model: resp.Model, ResponseID: resp.ID, Usage: resp.Usage, Routing: resp.Routing}
 }
 
 // New builds a bundle under a fresh uuid.

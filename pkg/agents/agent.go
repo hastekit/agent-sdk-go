@@ -901,6 +901,12 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 				return &AgentOutput{Status: agentstate.RunStatusError, RunID: runId}, err
 			}
 			overflowAttempt = 0
+			if resp.Routing != nil && !resp.Routing.Pinned {
+				if run.RunState.Routes == nil {
+					run.RunState.Routes = map[string]responses.Routing{}
+				}
+				run.RunState.Routes[e.Name] = *resp.Routing
+			}
 
 			// Track the LLM's usage
 			run.TrackUsage(resp.Usage)
@@ -1312,6 +1318,7 @@ func (e *Agent) modelCall(in *AgentInput, runID string, run *history.Conversatio
 		ForwardedProps: in.ForwardedProps,
 		Principal:      in.Principal,
 		LoopIteration:  run.RunState.LoopIteration,
+		Routing:        runRouting(run.RunState.Routes, e.Name),
 		ContextTokens:  run.ContextTokens(),
 		Usage:          run.RunState.Usage,
 		// A snapshot: a wrap reads the app's state and never writes it.
@@ -1448,4 +1455,13 @@ func applyAppState(state, updates map[string]any) map[string]any {
 		state[key] = value
 	}
 	return state
+}
+
+// runRouting is the routing choice the run made for agent, or nil.
+func runRouting(routes map[string]responses.Routing, agent string) *responses.Routing {
+	r, ok := routes[agent]
+	if !ok {
+		return nil
+	}
+	return &r
 }
