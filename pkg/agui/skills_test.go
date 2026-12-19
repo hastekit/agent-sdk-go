@@ -69,8 +69,8 @@ type alwaysOn struct {
 	names []string
 }
 
-func (s alwaysOn) ListSkills(ctx context.Context, namespace string, rc map[string]any) ([]agents.Skill, error) {
-	listed, err := s.Store.ListSkills(ctx, namespace, rc)
+func (s alwaysOn) ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error) {
+	listed, err := s.Store.ListSkills(ctx, scope)
 	for i := range listed {
 		listed[i].AlwaysOn = slices.Contains(s.names, listed[i].Name)
 	}
@@ -85,7 +85,7 @@ func TestAgentSkillsRoute(t *testing.T) {
 		"reviewer": agents.NewAgent(&agents.AgentOptions{Name: "reviewer", SkillClient: skills.NewClient(alwaysOn{Store: store, names: []string{"review"}})}),
 		"plain":    agents.NewAgent(&agents.AgentOptions{Name: "plain"}),
 	}
-	handler := NewHandler(registry, WithNamespaceResolver(func(*http.Request) (string, error) { return "tenant", nil }))
+	handler := NewHandler(registry, WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "tenant"}, nil }))
 	get := func(path string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))

@@ -37,7 +37,7 @@ func TestStoreIsSharedAcrossAgents(t *testing.T) {
 		configured = append(configured, agents.NewAgent(&agents.AgentOptions{Name: name, SkillClient: skills.NewClient(store)}))
 	}
 	for _, agent := range configured {
-		catalog, err := agent.ListSkills(ctx, "tenant", nil, agents.SkillSelection{})
+		catalog, err := agent.ListSkills(ctx, agents.Scope{Namespace: "tenant"}, agents.SkillSelection{})
 		require.NoError(t, err)
 		require.Empty(t, catalog)
 	}
@@ -45,11 +45,11 @@ func TestStoreIsSharedAcrossAgents(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "review", "SKILL.md"), []byte("---\nname: review\ndescription: Review work\n---\nInstructions"), 0o644))
 	for _, agent := range configured {
 		for _, namespace := range []string{"tenant", "other"} {
-			catalog, err := agent.ListSkills(ctx, namespace, nil, agents.SkillSelection{})
+			catalog, err := agent.ListSkills(ctx, agents.Scope{Namespace: namespace}, agents.SkillSelection{})
 			require.NoError(t, err)
 			require.Len(t, catalog, 1)
 			require.True(t, catalog[0].Enabled, "on unless a run turns it off")
-			catalog, err = agent.ListSkills(ctx, namespace, nil, agents.SkillSelection{Disable: []string{"review"}})
+			catalog, err = agent.ListSkills(ctx, agents.Scope{Namespace: namespace}, agents.SkillSelection{Disable: []string{"review"}})
 			require.NoError(t, err)
 			require.False(t, catalog[0].Enabled, "a run may turn a store's skill off")
 		}

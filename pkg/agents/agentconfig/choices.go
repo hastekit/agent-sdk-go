@@ -3,6 +3,8 @@ package agentconfig
 import (
 	"context"
 	"sort"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 )
 
 // Choice is one thing a config may pick, for a UI building one.
@@ -76,7 +78,7 @@ func (b *Builder) Choices(ctx context.Context, namespace string) (Choices, error
 		choices.Tools = append(choices.Tools, choice)
 	}
 	if b.deps.Skills != nil {
-		listed, err := b.deps.Skills.ListSkills(ctx, namespace, nil)
+		listed, err := b.deps.Skills.ListSkills(ctx, agents.Scope{Namespace: namespace})
 		if err != nil {
 			return Choices{}, err
 		}
@@ -85,7 +87,7 @@ func (b *Builder) Choices(ctx context.Context, namespace string) (Choices, error
 		}
 	}
 	if b.deps.MCP != nil {
-		servers, err := b.deps.MCP.ListServers(ctx, namespace, nil)
+		servers, err := b.deps.MCP.ListServers(ctx, agents.Scope{Namespace: namespace})
 		if err != nil {
 			return Choices{}, err
 		}

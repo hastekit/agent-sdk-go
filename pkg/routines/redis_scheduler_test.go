@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -24,7 +25,7 @@ func redisTestClient(t *testing.T) (*redis.Client, string) {
 	}
 	prefix := "{routines-test-" + uuid.NewString() + "}"
 	t.Cleanup(func() {
-		_ = client.Del(context.Background(), prefix+":owner", prefix+":state", prefix+":due").Err()
+		_ = client.Del(context.Background(), prefix+":owner", prefix+":state", prefix+":due", prefix+":queued").Err()
 		_ = client.Close()
 	})
 	return client, prefix
@@ -132,5 +133,71 @@ func TestRedisLeaseLossCancelsExecution(t *testing.T) {
 	}
 	if owner := client.Get(context.Background(), prefix+":owner").Val(); owner != "replacement" {
 		t.Fatal("old owner removed replacement lease")
+	}
+}
+
+// A process that is not running the scheduler queues a manual run in Redis,
+// and the one running it takes it up; queued before it starts too.
+func TestRedisRunNowFromAnotherProcess(t *testing.T) {
+	client, prefix := redisTestClient(t)
+	ctx := context.Background()
+	release := make(chan struct{})
+	started := make(chan Run, 2)
+	service := NewService(testStore(t), &fakeExecutor{execute: func(ctx context.Context, _ Routine, run Run) error {
+		started <- run
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}})
+	routine, err := service.Create(ctx, "tenant", principal.Principal{}, definition())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := RedisSchedulerConfig{Prefix: prefix, SchedulerConfig: SchedulerConfig{PollInterval: time.Millisecond}}
+	other := NewRedisScheduler(service, client, config)
+	queued, err := other.RunNow(ctx, routine.Namespace, routine.ID)
+	if err != nil || !queued.Manual || queued.Status != "queued" {
+		t.Fatalf("queue before the scheduler runs: %+v %v", queued, err)
+	}
+
+	owner := NewRedisScheduler(service, client, config)
+	stop := startScheduler(t, owner)
+	defer stop()
+	select {
+	case run := <-started:
+		if run.ID != queued.ID || !run.Manual {
+			t.Fatalf("dispatched %+v, queued %+v", run, queued)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the queued run was not taken up")
+	}
+	if _, err := other.RunNow(ctx, routine.Namespace, routine.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a second run while one is pending: %v", err)
+	}
+	release <- struct{}{}
+	await(t, func() bool { return completed(owner, routine) })
+	if last := state(t, owner, routine).LastRun; last.ID != queued.ID || last.Status != "succeeded" {
+		t.Fatalf("%+v", last)
+	}
+
+	again, err := other.RunNow(ctx, routine.Namespace, routine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case run := <-started:
+		if run.ID != again.ID {
+			t.Fatalf("dispatched %+v, queued %+v", run, again)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a run queued while the scheduler runs was not taken up")
+	}
+	release <- struct{}{}
+	await(t, func() bool { return state(t, owner, routine).LastRun.ID == again.ID })
+	if n, _ := client.LLen(ctx, prefix+":queued").Result(); n != 0 {
+		t.Fatalf("%d runs left queued", n)
 	}
 }

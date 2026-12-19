@@ -219,7 +219,37 @@ Provider constants: `hastekit.ProviderOpenAI`, `ProviderAnthropic`,
 `ProviderGemini`, `ProviderXAI`, `ProviderBedrock`, `ProviderOllama`,
 `ProviderOpenRouter`, `ProviderElevenLabs`, `ProviderSarvam`,
 `ProviderDeepSeek`, `ProviderMoonshot` (Kimi models), `ProviderZAI` (GLM
-models).
+models), `ProviderTypeSafe` (Jev decision models).
+
+#### Decisions
+
+A decision model answers typed questions about an input instead of writing
+text: how likely a statement is (`predicate`), which of a set of values fits
+(`choice`, with each value's probability), or where the input falls on a scale
+(`score`). They are fast and cheap, which suits classifying, gating and model
+routing. OpenAI (`OpenAI/gpt-6-luna`, the Decisions API) and TypeSafe
+(`TypeSafe/jev-latest`) serve them; other providers return
+`base.ErrDecisionsUnsupported`.
+
+```go
+resp, err := client.Model("OpenAI/gpt-6-luna").NewDecision(ctx, &decisions.Request{
+    Input: responses.InputUnion{OfInputMessageList: history}, // or OfString
+    Questions: []decisions.Question{
+        decisions.Predicate("needs_tools", "The assistant must call more tools to finish."),
+        decisions.ChoiceOf("tier", "Which model tier should handle the next step?",
+            decisions.Choice{Value: "fast", Description: "simple, single-step work"},
+            decisions.Choice{Value: "strong", Description: "multi-step planning"}),
+        decisions.ScoreOf("difficulty", "How hard is the task?",
+            decisions.Level{Label: "trivial"}, decisions.Level{Label: "moderate"}, decisions.Level{Label: "hard"}),
+    },
+})
+tier, _ := resp.Answer("tier") // tier.Choice, tier.ChoiceProbabilities, tier.Confidence
+```
+
+Answers come back in question order. An answer of type `refusal` means the
+model declined that question; the others still stand. A conversation is sent to
+OpenAI as its messages, tool calls and tool results; TypeSafe gets it as a JSON
+list of the same. Image input is not supported for TypeSafe yet.
 
 #### Middleware
 
@@ -558,6 +588,37 @@ is left unanswered if the run has used up `MaxLoops` or is a `SingleTurn` agent,
 arrives after that last check, as the run is finishing. Clients should treat a
 message as delivered only once the run announces taking it in.
 
+#### Turn context
+
+`AgentInput.Context` is what a turn tells the model about where it was sent
+from: the page on screen, the selected text, the channel being edited.
+
+```go
+handle, err := agent.Execute(ctx, &agents.AgentInput{
+    ThreadID: "thread", Principal: who,
+    Message:  hastekit.UserTurn("Fill the gaps."),
+    Context: []agents.ContextItem{
+        {Description: "channelId", Value: "ch-1"},
+        {Description: "page", Value: "/schedule"},
+    },
+})
+```
+
+The agent renders it as a `<context>` block on the turn's user message, one
+`description: value` line each, so every caller gets the same block: an AG-UI
+request, a scheduled job, your own code. The block is saved with the message;
+AG-UI strips it when it reads a thread back for a client.
+
+The run's tool calls carry it as `call.Context`, and templates read an item by
+its description: `{{Context.channelId}}` in a prompt
+(`prompts.ResolveTemplate`) or in per-call MCP metadata.
+
+A sub-agent gets its caller's turn context as its own: its model reads the
+block on its message and its tool calls carry it. A run a background result
+wakes carries the context of the turn that started the task, for its tool
+calls; the result's notice is not given the block again, since the thread's
+model already read it.
+
 ### AG-UI
 
 Agents are served to the browser over the [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui) — the standard event-stream protocol that frontend agent frameworks (CopilotKit, raw `@ag-ui/client`, etc.) speak. The `pkg/agui` package translates the SDK's streaming chunks into canonical AG-UI events (text messages, reasoning, tool calls, steps, human-in-the-loop interrupts) over SSE:
@@ -655,23 +716,32 @@ Options (shared by `agui.NewHandler`, `agui.AgentHandler`, `web.Handler`, and `w
 
 ```go
 web.Serve(":8080", client,
-    agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
+    agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
         // Resolve from identity supplied by your authentication middleware.
-        return "user-123", nil
+        return agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada"}, nil
     }),
-    agui.WithSenderID("alice"),     // sender attribution (default "user")
+    agui.WithSenderID("guest"),     // the sender of turns whose principal has no ID (default "user")
+    agui.WithContextResolver(func(r *http.Request, threadID string, items []agents.ContextItem) ([]agents.ContextItem, error) {
+        return append(items, agents.ContextItem{Description: "plan", Value: planOf(r)}), nil
+    }),                             // the turn context, settled on the server
     agui.WithFullHistory(),         // forward the client's full message list
                                     // (only for agents without persistence)
     agui.WithKeepalive(10*time.Second), // SSE keep-alive interval (default 15s)
 )
 ```
 
-`WithNamespace` has been replaced by `WithNamespaceResolver`. The resolver runs
-once per API request after route matching, so request context and `PathValue`
-are available. Its namespace is used for runs, history, thread listing, stream
-rejoining, attachments, and the default run-feed scope. A nil resolver or an
-empty/whitespace-only result uses `"default"`. Resolver errors return HTTP 403
-without exposing the error text or falling back to another namespace.
+Every per-caller value is resolved per request, so one handler serves every
+user: there is no need to build a handler per namespace. Features left
+unconfigured (attachments, connectors) answer 501 with why.
+
+The principal resolver runs once per API request after route matching, so
+request context and `PathValue` are available. Its principal's `Namespace` is
+used for runs, history, thread listing, stream rejoining, attachments,
+connectors, routines, agent configs and the default run-feed scope. A nil
+resolver or an empty/whitespace-only namespace uses `"default"`. Resolver
+errors return HTTP 403 without exposing the error text or falling back to
+another namespace. (`WithNamespace`, and later `WithNamespaceResolver`, were
+replaced by it.)
 
 The embedded UI has no namespace selector and sends no namespace overrides,
 including on run-feed requests. With no resolver configured, it uses `"default"`
@@ -812,7 +882,8 @@ client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
     Name: "sample", Endpoint: "http://localhost:9001/sse", Transport: mcpclient.TransportSSE,
     ToolPrefix: "sample__",
     ToolFilter: mcpclient.ToolFilter{Include: []string{"list_users", "get_user"}},
-    Meta: map[string]any{"thread_id": "{{thread_id}}", "run_id": "{{run_id}}"},
+    Headers: map[string]string{"X-Tenant": "{{Principal.Attributes.tenant}}", "X-User": "{{Principal.ID}}"},
+    Meta: map[string]any{"thread_id": "{{Thread.ID}}", "run_id": "{{run_id}}"},
 }))
 
 agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
@@ -824,10 +895,37 @@ agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
 
 `NewFileStore(path)` reads `{"servers": [ ... ]}` from one file on every
 listing, so an edit appears on the next run. Both stores serve the same
-servers to every namespace. A store receives the namespace and run
-context, so a host's own `mcpclient.Store`, such as one over a database, can add
-servers for one namespace; those are held to user rules, and the host serves
-its own routes to manage them.
+servers to every namespace. A store receives the run's scope, so a host's own
+`mcpclient.Store`, such as one over a database, can add servers for one
+namespace; those are held to user rules, and the host serves its own routes to
+manage them.
+
+#### Scope: what a connection may depend on
+
+An `agents.Scope` is who a run acts for and where it runs: its `Principal`,
+`Namespace`, `ThreadID` and `SessionID`. The agent builds it from the
+`AgentInput` (`in.Scope()`), and it is all that a connection to something
+outside the agent sees: an MCP server's `Headers` and `Env` templates, a
+`CredentialProvider`, an `mcpclient.Store` and a `skills.Store`. The run
+context is not part of it. A principal and a thread are therefore enough to
+start or resume a run that reaches every connector, which is what a sub-agent,
+a background wake and a scheduled run have.
+
+Header and env templates read these keys. One that is not set resolves to the
+empty string; a template naming anything else fails the connection:
+
+| Template | Value |
+| --- | --- |
+| `{{Principal.ID}}` | who the run acts for |
+| `{{Principal.Attributes.<key>}}` | one of your facts about them |
+| `{{Thread.ID}}`, `{{Thread.ConversationID}}` | the thread, and the conversation it belongs to |
+| `{{Namespace}}`, `{{Principal.Namespace}}` | the run's storage partition |
+
+Put what a connector needs to know about the caller on the principal, in your
+`PrincipalResolver`. Attribute keys are yours to name; one a template reads
+must be a plain identifier (`tenant`, `account_id`). An attribute the principal
+does not carry reads as empty, so a misspelled one is not caught: check it
+where you build the principal.
 
 `client.Only(servers)` gives an agent only the named servers, each narrowed to
 the tools it names, such as
@@ -853,11 +951,15 @@ contract, selection, caching, and connector management APIs.
 
 #### Per-call MCP metadata
 
-`ServerConfig.Meta` supports nested `{{key}}` string templates resolved from
-`ToolCall.RunContext` immediately before execution. Use it for changing thread/run
-IDs instead of headers: metadata does not affect connection or schema cache keys.
-The MCP server reads `req.Params.Meta`. Resolution happens inside Temporal
-activities or Restate steps, so retries use the persisted run context.
+`ServerConfig.Meta` supports nested `{{key}}` string templates resolved
+immediately before execution, from `ToolCall.TemplateData()`: the scope keys
+above, plus the turn's context as `{{Context.x}}`, the request's
+`{{ForwardedProps.x}}` and the app's `{{AppState.x}}`. Use it for what belongs to one call of one
+turn, such as a run ID, instead of headers: metadata does not affect connection
+or schema cache keys. The MCP server reads `req.Params.Meta`. Resolution
+happens inside Temporal activities or Restate steps, so retries use the
+persisted call. A template naming a value the call does not have resolves to
+the empty string.
 
 #### MCP servers over stdio
 
@@ -867,7 +969,7 @@ Developer-owned configs can start an MCP process on demand:
 client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
     Name: "filesystem", Transport: mcpclient.TransportStdio,
     Command: []string{"npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
-    Env: map[string]string{"WORKSPACE": "{{workspace}}"},
+    Env: map[string]string{"TENANT": "{{Principal.Attributes.tenant}}"},
     ToolPrefix: "fs__",
 }))
 ```
@@ -888,7 +990,7 @@ server name, and OAuth client), without a separate server registry.
 // gmail is a ServerConfig with Authorization set; see OAUTH.md.
 client := mcpclient.NewClient(mcpclient.NewInlineStore(gmail), mcpclient.WithCredentials(provider))
 handler := web.Handler(registry,
-    agui.WithNamespaceResolver(authenticatedNamespace),
+    agui.WithPrincipalResolver(authenticatedPrincipal),
     agui.WithMCPClient(client, mcpclient.WithOAuth(provider)),
 )
 ```
@@ -1242,7 +1344,7 @@ type credits struct {
 
 func (c *credits) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallFunc {
     return func(ctx context.Context, call *agents.ModelCall, req *responses.Request) (*responses.Response, error) {
-        if balanceFor(call.RunContext) <= 0 {
+        if balanceFor(call.Principal.Attributes["tenant"]) <= 0 {
             // Answering is kinder than failing: the run ends with a message the
             // user can read rather than an error they cannot.
             return agents.ModelCallText("You're out of credits — top up to continue."), nil
@@ -1251,7 +1353,7 @@ func (c *credits) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallFunc 
         if err != nil {
             return nil, err
         }
-        recordSpend(call.RunContext, resp.Usage) // this one call's usage
+        recordSpend(call.Principal.Attributes["tenant"], resp.Usage) // this one call's usage
         return resp, nil
     }
 }
@@ -1273,12 +1375,12 @@ type policy struct {
 
 func (p *policy) WrapToolCall(next agents.ToolCallFunc) agents.ToolCallFunc {
     return func(ctx context.Context, tool *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
-        if tool.Annotations.IsDestructive() && !allowed(call.RunContext, call.Name) {
+        if tool.Annotations.IsDestructive() && !allowed(call.Principal, call.Name) {
             // The tool never runs, and this stands in as its output.
             return agents.ToolCallResult(call, "Denied by policy."), nil
         }
         resp, err := next(ctx, tool, call)
-        audit(call.Name, call.RunContext, err)
+        audit(call.Name, call.Principal, err)
         return resp, err
     }
 }
@@ -1287,12 +1389,15 @@ func (p *policy) WrapToolCall(next agents.ToolCallFunc) agents.ToolCallFunc {
 Notes:
 
 - **Answering is a return, not an error.** Return a result without calling `next` and the real call never happens; the model reads what you returned. An error of your own ends the run, and under Temporal or Restate it is not retried — what you refused once you would refuse again (`agents.IsToolCallAborted`, `agents.IsModelCallAborted`). An error `next` hands back is the tool's or the provider's — pass it through as it came, wrapped or not, and it keeps the classification the runtime gives that kind of failure.
-- **Run context comes along.** `call.RunContext` is the per-run map you set on `AgentInput`, so per-tenant data (a JWT, an org id) is available without threading it through every tool.
+- **Who the run is for comes along.** `call.Principal` is the `AgentInput.Principal` of the run: `agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}`. `ID` names who it is: AG-UI records their turns as sent by it, and traces carry it as `principal.id`. `Attributes` are your own facts about them, which the SDK reads none of; each is traced as `principal.<key>`. It is saved and traced with the run, so keep secrets out of it. The run hands it to every model call and tool call, to the sub-agents and background runs it starts, and across a durable runtime's boundaries, so a middleware never has to recover identity from a context value or a templating map. At the provider call the SDK binds the client to it (`llm.CallProvider`), so the gateway request names it: gateway middleware reads `llm.Request.Principal`, and a `ConfigStore` receives it as an argument, to resolve that tenant's provider credentials. Outside a run, bind a client yourself with `client.For(llm.Call{Principal: who})`. Name it from your authentication, never from a request body: per request with `agui.WithPrincipalResolver` (which also covers AG-UI's connector and routine routes), `mcpclient.WithPrincipalResolver` for a standalone connector handler, and `sdk.WithHTTPPrincipalResolver` for `NewHTTPHandler`, which ignores a principal in the body; `agents.WithA2APrincipalResolver` for a standalone A2A adapter; `workflow.HTTPConfig.PrincipalResolver` for workflow routes. A workflow called as a tool acts for its caller: its agent and MCP steps carry the caller's principal. A routine acts for whoever last created or redefined it, recorded as `Routine.Principal` (saved with the routine, never shown by the routine routes or tools); `routines.AgentExecutor.PrincipalResolver` sees that record when the routine fires, and can check that they may still act, refresh their facts, or refuse.
+- **What the run was sent with comes along too.** `call.ForwardedProps` is the request's own data (AG-UI's `forwardedProps`), for this run only and never saved. `call.AppState` is the application's state for the thread: seeded by the caller (AG-UI's `state`), written by tools through `ToolCallResponse.AppStateUpdates`, and saved with each run. `call.Context` is the turn's context. None of them is identity and no connection depends on them; use `Principal` for that.
+- **The run's bookkeeping is `RunState`.** `call.RunState` is a copy of it: step, usage, background tasks, activated deferred tools, and `ToolState`, where the SDK's own tools keep what they need for the thread (a sub-agent's thread, a sandbox, a paused workflow, an elicitation) through `ToolCallResponse.ToolStateUpdates`. Nothing a client sends reaches it. A handoff continues the same run, so its `RunState` and `AppState`; a sub-agent runs on its own thread with its own `RunState`, given the caller's `ForwardedProps` and `AppState` to start from.
+- **The loop's model calls go through `WrapModelCall`.** They have an empty `call.Purpose`. A summary is not one of them: the summarizer calls its own LLM, bound to the run's principal, so a gateway middleware on that client sees it. Calls with a purpose never stream to the client. To make a one-off call outside any run through the same middleware, use `agent.CallModel(ctx, &agents.ModelCall{Principal: who, Purpose: "..."}, request)`.
 - **The tool arrives as plain data.** `tool` is the same `*agents.BaseTool` its `GetToolDescriptor` returns — name, schema, annotations, meta — because the real tool may be a proxy for one running in another process. It is always non-nil.
 - **Middlewares nest in registration order, the first outermost.** The first registered sees a request first and a result last. A middleware that answers without calling `next` skips every middleware inside it.
 - **Wraps run inside the step that makes the call, never as steps of their own.** Under Temporal and Restate that is the tool activity or run step and the LLM activity or run step; locally it is the loop. What a wrap hands `next` is what the tool or provider sees, and what it returns is what the loop keeps — so `WrapToolCall` can rewrite a result before it is journaled, which is how the attachment middleware keeps file bytes out of every journal and transcript. Because a wrap is not journaled, it may run again if its step retries: keep it idempotent, and never write to the request or result you were handed.
 - **A note for this call only.** To put something in front of the model once, hand `next` a copy of the request with a message appended. The loop keeps its own request, so the note is never stored and does not accumulate — the same treatment the loop gives its own "one turn left" reminder.
-- **State is read-only here.** `call.State` is a snapshot of the run's scratchpad, on model calls and tool calls alike. Tools write to it through `ToolCallResponse.StateUpdates`; a wrap reads what they wrote.
+- **State is read-only here.** `call.AppState` and `call.RunState` are snapshots, on model calls and tool calls alike. Tools change them only through their response; a wrap reads what they wrote.
 
 The SDK installs `agents.StopMiddleware` outside the configured tool and model
 middleware. It watches the call's stream while the entire chain runs, including
@@ -1371,6 +1476,43 @@ step, and external stream delivery is not exactly-once. Budget activity timeouts
 for the whole chain. Avoid also installing gateway retry/fallback middleware
 under an agent policy, which would multiply attempts.
 
+##### Routing
+
+`agentmiddleware.NewRouter` picks the model for each run. It asks its decider
+on the run's first model call and keeps that model for the rest of the run, so
+a tool loop stays on one model and keeps its prompt cache; the user's next turn
+decides again. The choice is kept in the run state, so a resumed or replayed
+run (Temporal, Restate) does not decide twice. Only the loop's own calls are
+routed: summaries and other calls with a purpose keep their model.
+
+`NewTierDecider` decides with one choice question to a decision model (see
+[Decisions](#decisions)):
+
+```go
+router := agentmiddleware.NewRouter(agentmiddleware.NewTierDecider(agentmiddleware.TierDeciderConfig{
+    Model: client.Model("OpenAI/gpt-6-luna"), // or "TypeSafe/jev-latest"
+    Tiers: []agentmiddleware.Tier{
+        {Name: "fast", Description: "greetings and single-fact questions", Target: "Anthropic/claude-haiku-4-5"},
+        {Name: "strong", Description: "multi-step planning that needs tools", Target: "OpenAI/gpt-5.5"},
+    },
+    MinConfidence: 0.5,      // a less confident choice goes to Default
+    Default:       "strong", // also used when the decision fails
+}))
+
+// Router outermost, so a routed model that fails still falls back.
+Middlewares: []agents.Middleware{router, agentmiddleware.NewFallbackModels("Gemini/gemini-3-flash"), retry}
+```
+
+The decision model reads the last 20 items of the request, starting at a user
+message (`TierDeciderConfig.Input` changes that). A tier with no `Target`, a
+decision that fails with no `Default`, or a custom `Decider` that returns an
+error all keep the agent's own model. For rules instead of a model, pass a
+`agentmiddleware.DeciderFunc`.
+
+Every reply records the routing behind it in `Generation.Routing`: the target,
+tier, confidence, a reason (`decided by gpt-6-luna`, `decision failed: …;
+default tier`), and `Pinned` on the calls that kept the run's choice.
+
 Each attempt gets a fresh top-level request and call-metadata copy. As with all
 agent middleware, nested content is read-only: copy any nested values before
 modifying them. Middleware inside retry can execute more than once; accounting
@@ -1385,6 +1527,102 @@ attachment middleware lives in `pkg/agents/middleware` as `AttachmentMiddleware`
 Embed `agents.NoopMiddleware` for the operations you do not override. The root
 package exposes `AgentMiddleware`; its existing `Middleware` alias continues
 referring to gateway middleware.
+
+A budget that covers every model call, summaries and calls outside any agent
+included, belongs on the LLM client instead, as a gateway middleware: it reads
+who the call is for from `llm.Request.Principal`, and declines with
+`&llm.DeclinedError{Reply: "..."}`. The gateway never retries or falls back on
+it; the agent answers a declined turn with `Reply` in the model's place, and a
+summarizer skips a declined summary, leaving history as it is.
+
+Migration: summarizers call their own LLM again, for the run's principal.
+`history.HistorySummarizer.Summarize(ctx, who, msgIdToRunId, messages,
+contextTokens)` and `ConversationRunManager.GetMessages(ctx, agentName, who,
+observer)` take the principal; `history.ModelCaller`, `agents.NewModelCaller`,
+`agents.ModelCallPurposeSummary` and `agents.ErrModelCallSkipped` are gone.
+`LLMHistorySummarizerOptions.LLM` is back; `ModelName` routes the summary to
+another model through it. The Temporal and Restate summarizer wrappers take the
+summarizer alone.
+
+Migration: nothing about who a model call is for travels on a
+`context.Context` any more.
+
+- `gateway.ConfigStore.GetProviderConfig` takes the principal as its second
+  argument.
+- `routines.Service.Create(ctx, ns, who, definition)` and
+  `Update(ctx, ns, id, who, definition)` take the principal the routine will act
+  for. The routine tools pass the calling run's, and the HTTP routes the one
+  `HTTPConfig.PrincipalResolver` names. Without a `PrincipalResolver`,
+  `AgentExecutor` runs a routine for its recorded principal; routines saved
+  before this have none.
+- `RunContext` is gone, from `AgentInput`, `ToolCall`, `ModelCall`,
+  `BackgroundTaskRef` and prompt `Dependencies`. Per-request data is
+  `ForwardedProps` (`{{ForwardedProps.x}}`); the application's state for the
+  thread is `AppState` (`{{AppState.x}}`), which replaces `run.State`,
+  `ToolCall.State` and `ModelCall.State`. AG-UI maps `forwardedProps` and
+  `state` onto them and no longer captures request headers; A2A requests put
+  their details in `ForwardedProps["A2A"]`.
+- What the SDK's own tools keep is `RunState.ToolState`, written through
+  `ToolCallResponse.ToolStateUpdates` (was `StateUpdates`) and read with
+  `call.ToolState(key)`. Application tools write `AppStateUpdates`.
+- `routines.AgentExecutor.ContextResolver` is `ForwardedPropsResolver`, and a
+  routine's runs no longer carry `routine_id`, `routine_agent` or
+  `routine_occurrence_id`: those are the run's `GroupID`, its saved
+  `agent_name`, and its thread. `workflow.HTTPConfig.RunContextResolver` is
+  `ForwardedPropsResolver`.
+- `AgentInput.SessionID` is `ConversationID` (JSON `conversation_id`, was
+  `shared_session_id`), as are `ToolCall`'s, `ModelCall`'s,
+  `BackgroundTaskRef`'s and `Scope`'s; templates read `{{Thread.ConversationID}}`.
+  Durable runs in flight across the deploy lose it and settle a new one from
+  their thread.
+- `NewHTTPHandler` ignores `principal` and `namespace` in the request body;
+  pass `WithHTTPPrincipalResolver`.
+- `WithNamespaceResolver` (AG-UI, `mcpclient`, `agentconfig`) and
+  `NamespaceResolver` (`routines.HTTPConfig`, `workflow.HTTPConfig`) are gone:
+  the principal resolver returns the namespace as `Principal.Namespace`. A run
+  whose `AgentInput.Namespace` is empty takes its principal's; one that names
+  another is refused.
+- `gateway.AddContext`/`GetContext` and `gateway.WithProviderConfigKey` are
+  gone, with Temporal's `ProviderConfigKeyPropagator` and Restate's
+  `ProviderConfigKey` inputs. Set `AgentInput.Principal` and resolve the
+  credential from it in your `ConfigStore`.
+- `gateway.LLMGatewayAdapter` is now `HandleRequest` and
+  `HandleStreamingRequest`, taking the `llm.Request` that names the principal.
+- `LLMClient.NewStreamingResponsesForModel(ctx, target, req)` is
+  `client.For(llm.Call{Target: target}).NewStreamingResponses(ctx, req)`.
+
+Migration: MCP servers, credential providers and stores take an `agents.Scope`
+where they took a namespace and a run context.
+
+- Header and env templates read the scope only. Move `{{Header.X_Tenant}}` and
+  the like to `{{Principal.ID}}`, `{{Principal.Attributes.<key>}}` or
+  `{{Thread.ID}}`, and set those on
+  `AgentInput.Principal`. A value that is only known per turn belongs in
+  `ServerConfig.Meta`, which reads the turn's context, forwarded props and app
+  state.
+- `agents.MCPClient.ListTools(ctx, scope, selection...)`,
+  `agents.MCPToolset.ListTools(ctx, scope)`,
+  `agents.SkillClient.ListSkills(ctx, scope)` and `GetSkillTools(scope, skills)`.
+- `mcpclient.Store.ListServerConfigs(ctx, scope)`,
+  `mcpclient.CredentialProvider.Resolve(ctx, scope, server)`,
+  `mcpclient.Client.ListServers(ctx, scope)`.
+- `skills.Store.ListSkills(ctx, scope)` and `ReadSkill(ctx, scope, name, file)`.
+- A header or env template that names something the scope does not hold fails
+  the connection; it used to be sent as written or as `<no value>`. A metadata
+  template naming a value the call lacks resolves to the empty string.
+- Temporal: the MCP and skill activities take a scope, so their argument lists
+  changed. Let in-flight workflows drain before deploying, or an activity
+  scheduled by the old code fails to decode under the new.
+
+Migration: a turn's context is `AgentInput.Context`, and the agent renders it.
+
+- The AG-UI handler no longer appends the `<context>` block to the message. A
+  tool reads `call.Context` (`agents.ContextValues(call.Context)` as a map).
+  `{{Context.x}}` in prompts and per-call metadata resolves as before.
+- A caller that built the `<context>` block itself sets `AgentInput.Context`
+  instead.
+- `agui.InputContext` is an alias of `agents.ContextItem`.
+- `Scope.CallTemplateData(runContext)` is `ToolCall.TemplateData()`.
 
 #### Limiting tool response size
 
@@ -1426,7 +1664,7 @@ media type, excerpt, and guidance to request fewer results, paginate, filter, or
 use another tool to read smaller sections from the source. It explicitly says the
 full response was not saved and contains no file ID, filename, or mount path.
 
-Uploads use `ToolCall.Namespace` and `ToolCall.SessionID`. IDs, state updates,
+Uploads use `ToolCall.Namespace` and `ToolCall.ConversationID`. IDs, state updates,
 interrupts, and background-task metadata are preserved and are not counted toward
 the output limit. Tool errors pass through unchanged. Upload or metadata failures
 from a configured store, and a limit too small to hold replacement metadata, abort the middleware
@@ -1495,6 +1733,46 @@ handle, err = agent.Execute(ctx, &agents.AgentInput{
     Message:       history.Message{ /* ... */ },
 })
 ```
+
+#### Compaction
+
+`summariser.NewLLMHistorySummarizer` keeps a long thread inside the context window. Once the context passes `TokenThreshold`, it summarizes everything before the recent tail. The tail is the last `KeepRecentCount` runs, capped at `KeepRecentTokens` (default 15000, at most half the threshold). Because of the cap, a single run whose tool calls fill the window is compacted while it works. The cut never separates a tool call from its output.
+
+```go
+summarizer := summariser.NewLLMHistorySummarizer(&summariser.LLMHistorySummarizerOptions{
+    LLM:              client,
+    Instruction:      prompts.New("Summarize for the assistant."),
+    TokenThreshold:   150000,
+    KeepRecentTokens: 15000,
+})
+memory := history.NewConversationManager(persistence, history.WithSummarizer(summarizer))
+```
+
+Each compaction updates the previous summary rather than starting again. Only what the model is sent changes; history keeps every message. The cut is stored with the run state, so the next turn, a resumed approval or a durable replay starts from the compacted view.
+
+If the provider still refuses a request as too long (`llm.IsContextOverflow`), the loop compacts harder and retries. Each retry keeps less of the tail: 100%, 50%, 25%, then nothing. After that, the refusal is returned. A summarizer opts into this by implementing `history.ForcedSummarizer`; the LLM summarizer does. Under Temporal and Restate an overflow is never retried as is: the LLM step fails with `ContextOverflow` / code 596 and the workflow compacts. Summarization events carry a `reason` of `auto` or `overflow`.
+
+#### Which model wrote a message
+
+Every model reply and summary is stored with a `Generation`. It records the provider and model that answered, the provider's response id, and that one call's token usage:
+
+```go
+for _, bundle := range row.Messages {
+    if g := bundle.Generation; g != nil {
+        fmt.Println(g.Provider, g.Model, g.Usage.TotalTokens)
+    }
+}
+```
+
+The gateway records the model that actually answered, after any routing or fallback. When the provider reports its exact model version, that version is stored. When a router chose the model, `Routing` says how (see [Routing](#routing)). A reply a middleware gave without calling a model has no `Generation`. Threads read back through AG-UI carry `metadata.provider` and `metadata.model` on assistant and reasoning messages.
+
+#### Switching models mid-thread
+
+A thread can move between providers, even in the middle of a tool loop. Before each call, the gateway fixes up the history for the provider it is about to call:
+
+- **Reasoning:** reasoning is tagged with the provider that produced it, and moves as it is between models of the same provider. Signatures and encrypted content only work at the provider that made them, so another provider gets only the reasoning's text (reasoning with no text is dropped). Gemini takes that text as a thought. Anthropic, Bedrock and OpenAI take only reasoning they signed, so for them it becomes assistant text wrapped in `<thinking>` tags.
+- **Tool call ids:** ids are rewritten to the `[a-zA-Z0-9_-]` characters Anthropic and Bedrock require, and cut to 64 characters for Bedrock. A call and its result are rewritten the same way, so they still match.
+- **Gemini signatures:** a tool call from another model gets Gemini's documented placeholder signature when it falls in the current turn, where Gemini 3 requires one. Gemini's own thought signatures are removed before a request goes to OpenAI or xAI.
 
 #### Reading a thread back
 
@@ -1583,18 +1861,19 @@ Explore complete working examples in the [documentation repository](https://gith
 
 ## Supported Providers
 
-| Provider | Text | Streaming | Tool Calling | Vision | Embeddings | Image Gen | Image Edit | Speech | Transcription |
-|----------|:----:|:---------:|:------------:|:------:|:----------:|:---------:|:----------:|:------:|:-------------:|
-| **OpenAI** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Anthropic** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Gemini** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **xAI** | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅¹ | ❌ |
-| **Bedrock** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **ElevenLabs** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| **Sarvam** | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ✅³ | ✅ |
-| **DeepSeek** | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Moonshot** (Kimi) | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Z.ai** (GLM) | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Provider | Text | Streaming | Tool Calling | Vision | Embeddings | Image Gen | Image Edit | Speech | Transcription | Decisions |
+|----------|:----:|:---------:|:------------:|:------:|:----------:|:---------:|:----------:|:------:|:-------------:|:---------:|
+| **OpenAI** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Anthropic** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Gemini** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| **xAI** | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅¹ | ❌ | ❌ |
+| **Bedrock** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **ElevenLabs** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ |
+| **Sarvam** | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ✅³ | ✅ | ❌ |
+| **DeepSeek** | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Moonshot** (Kimi) | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Z.ai** (GLM) | ✅² | ✅² | ✅² | ✅² | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **TypeSafe** (Jev) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 
 ¹ Non-streaming only — xAI has no `NewStreamingSpeech`.
 ² Served by the chat-completions bridge (see below); vision depends on the model.
@@ -1608,7 +1887,7 @@ Any other OpenAI-compatible endpoint can be added the same way: point `openaicom
 
 `ProviderOllama` and `ProviderOpenRouter` are not in the table because their capabilities aren't the SDK's to state: both are served by the OpenAI client, so every method is wired up and each call is passed straight through. What actually answers depends on the endpoint and the model behind it. OpenRouter defaults to `https://openrouter.ai/api/v1`; Ollama needs an explicit `BaseURL` on its provider config.
 
-> A ❌ is not a graceful "unsupported" error. Unimplemented methods fall through to the embedded base provider, where the text and embedding methods `panic` and the media methods return `(nil, nil)` — so a call for a capability a provider doesn't have will either crash or hand back a silent nil. Check this table before reaching for a non-text method on a non-OpenAI provider.
+> A ❌ is not a graceful "unsupported" error, except for decisions, which return `base.ErrDecisionsUnsupported`. Unimplemented methods fall through to the embedded base provider, where the text and embedding methods `panic` and the media methods return `(nil, nil)` — so a call for a capability a provider doesn't have will either crash or hand back a silent nil. Check this table before reaching for a non-text method on a non-OpenAI provider.
 
 ## Architecture
 

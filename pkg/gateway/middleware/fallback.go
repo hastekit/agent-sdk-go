@@ -128,6 +128,9 @@ func DefaultFallbackable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	if _, declined := llm.AsDeclined(err); declined {
+		return false
+	}
 	switch llm.StatusCodeOf(err) {
 	case 400, 422:
 		return false
@@ -144,7 +147,7 @@ func (m *Fallback) HandleRequest(next gateway.RequestHandler) gateway.RequestHan
 		}
 
 		for _, target := range m.cfg.Targets {
-			targetKey, keyErr := m.keyFor(ctx, target)
+			targetKey, keyErr := m.keyFor(ctx, r, target)
 			if keyErr != nil {
 				err = errors.Join(err, keyErr)
 				continue
@@ -176,7 +179,7 @@ func (m *Fallback) HandleStreamingRequest(next gateway.StreamingRequestHandler) 
 			t := m.cfg.Targets[target]
 			target++
 
-			targetKey, keyErr := m.keyFor(ctx, t)
+			targetKey, keyErr := m.keyFor(ctx, r, t)
 			if keyErr != nil {
 				err = errors.Join(err, keyErr)
 				continue
@@ -216,7 +219,7 @@ func (m *Fallback) nextTarget(
 			t := m.cfg.Targets[*target]
 			*target++
 
-			targetKey, err := m.keyFor(ctx, t)
+			targetKey, err := m.keyFor(ctx, r, t)
 			if err != nil {
 				continue
 			}
@@ -238,13 +241,14 @@ func (m *Fallback) nextTarget(
 	}
 }
 
-// keyFor resolves the API key for a target from the config store.
-func (m *Fallback) keyFor(ctx context.Context, t FallbackTarget) (string, error) {
+// keyFor resolves the API key for a target from the config store, for the
+// principal r is made for.
+func (m *Fallback) keyFor(ctx context.Context, r *llm.Request, t FallbackTarget) (string, error) {
 	if m.store == nil {
 		return "", fmt.Errorf("fallback %s: no config store to resolve an API key from", t)
 	}
 
-	cfg, err := m.store.GetProviderConfig(ctx, t.Provider, "")
+	cfg, err := m.store.GetProviderConfig(ctx, r.Principal, t.Provider, "")
 	if err != nil {
 		return "", fmt.Errorf("fallback %s: %w", t, err)
 	}

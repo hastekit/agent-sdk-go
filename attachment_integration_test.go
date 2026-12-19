@@ -69,7 +69,7 @@ func completedStream(w http.ResponseWriter) {
 
 func runTurn(t *testing.T, agent *Agent, ctx context.Context, thread string, msg history.Message) error {
 	t.Helper()
-	handle, err := agent.Execute(ctx, &agents.AgentInput{Namespace: "tenant", ThreadID: thread, SessionID: thread, Message: msg})
+	handle, err := agent.Execute(ctx, &agents.AgentInput{Namespace: "tenant", ThreadID: thread, ConversationID: thread, Message: msg})
 	require.NoError(t, err)
 	_, err = handle.Result()
 	return err

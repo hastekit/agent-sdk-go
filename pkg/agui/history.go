@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
 
 // contextBlockRE matches a <context>...</context> block (the grounding
-// context appendContextBlock injects into user messages before a run).
+// context the agent renders onto a turn's user message; see agents.ContextBlock).
 // These are model-facing scaffolding, not authored content, so they are
 // stripped back out when a thread is rehydrated for a client.
 var contextBlockRE = regexp.MustCompile(`(?s)\s*<context>.*?</context>\s*`)
@@ -40,9 +41,13 @@ func stripContextBlocks(s string) string {
 //     summary text (and any encrypted content) so the reasoning panel
 //     rehydrates the same way it rendered live; empty reasoning items
 //     (no summary) are skipped
+//   - assistant and reasoning messages from a model reply carry the model
+//     that wrote it as metadata.provider and metadata.model
 //   - user, assistant and tool messages carry their bundle's time as
 //     metadata.createdAt, null when the bundle was stored without one (so a
 //     client can tell a stored message from one it only saw live)
+//   - an input message stored without an id of its own gets the one the
+//     run's stream announced it under, so a client holding both shows it once
 //   - bundles carrying a background task's result are skipped whole:
 //     they are a synthetic user turn addressed to the model
 //   - approval responses and other variants are skipped — hydration is
@@ -89,7 +94,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 				continue
 			}
 			bundleStart := len(out)
-			for _, msg := range bundle.Messages {
+			for i, msg := range bundle.Messages {
 				switch {
 				case msg.OfEasyInput != nil:
 					m := msg.OfEasyInput
@@ -99,7 +104,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 						continue
 					}
 					out = append(out, Message{
-						ID:           uniq(m.ID),
+						ID:           uniq(agents.InputMessageID(bundle, i, m.ID)),
 						Role:         roleOrUser(string(m.Role)),
 						Content:      text,
 						ContentParts: parts,
@@ -113,7 +118,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 						continue
 					}
 					out = append(out, Message{
-						ID:           uniq(m.ID),
+						ID:           uniq(agents.InputMessageID(bundle, i, m.ID)),
 						Role:         roleOrUser(string(m.Role)),
 						Content:      text,
 						ContentParts: parts,
@@ -206,6 +211,7 @@ func HistoryToMessages(rows []history.ConversationMessage) []Message {
 				}
 			}
 			stampCreatedAt(out[bundleStart:], bundle)
+			stampGeneration(out[bundleStart:], bundle)
 		}
 	}
 	return out
@@ -280,6 +286,26 @@ func functionOutputText(output responses.FunctionCallOutputContentUnion) string 
 		}
 	}
 	return ""
+}
+
+// stampGeneration records the model that wrote a generated bundle on the
+// assistant and reasoning messages built from it, as metadata.provider and
+// metadata.model.
+func stampGeneration(msgs []Message, bundle history.Message) {
+	g := bundle.Generation
+	if g == nil {
+		return
+	}
+	for i := range msgs {
+		if msgs[i].Role != RoleAssistant && msgs[i].Role != RoleReasoning {
+			continue
+		}
+		if msgs[i].Metadata == nil {
+			msgs[i].Metadata = map[string]any{}
+		}
+		msgs[i].Metadata["provider"] = g.Provider
+		msgs[i].Metadata["model"] = g.Model
+	}
 }
 
 // stampCreatedAt records the stored bundle's time on the user, assistant and

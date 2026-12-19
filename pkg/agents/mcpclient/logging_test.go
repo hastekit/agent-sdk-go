@@ -90,7 +90,7 @@ func TestClientLogsRequestsConnectionsAndToolCalls(t *testing.T) {
 		ServerConfig{Name: "adp", Endpoint: up.URL, Transport: TransportStreamableHTTP, Headers: headers},
 		ServerConfig{Name: "down", Endpoint: down.URL, Transport: TransportStreamableHTTP},
 	))
-	statuses, tools, err := client.ListTools(t.Context(), "acc-alice", nil)
+	statuses, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "acc-alice"})
 	require.NoError(t, err)
 	require.Len(t, statuses, 2)
 	require.Len(t, tools, 1)
@@ -163,7 +163,7 @@ func TestToolErrorsAreLoggedWithTheirText(t *testing.T) {
 	t.Cleanup(func() { httpServer.CloseClientConnections(); httpServer.Close() })
 
 	client := NewClient(NewInlineStore(ServerConfig{Name: "adp", Endpoint: httpServer.URL, Transport: TransportStreamableHTTP}))
-	_, tools, err := client.ListTools(t.Context(), "acc-alice", nil)
+	_, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "acc-alice"})
 	require.NoError(t, err)
 	_, err = tools[0].Execute(t.Context(), &agents.ToolCall{
 		Namespace:           "acc-alice",

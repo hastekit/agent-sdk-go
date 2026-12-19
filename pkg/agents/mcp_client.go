@@ -28,7 +28,7 @@ type MCPToolSelection struct {
 // Listing failures for individual servers are statuses; store/configuration failures are errors.
 // Implementations must support concurrent namespaces without mutating shared run configuration.
 type MCPClient interface {
-	ListTools(context.Context, string, map[string]any, ...MCPSelection) ([]ConnectorStatus, []Tool, error)
+	ListTools(context.Context, Scope, ...MCPSelection) ([]ConnectorStatus, []Tool, error)
 	CallTool(context.Context, *BaseTool, *ToolCall) (*ToolCallResponse, error)
 }
 

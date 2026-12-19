@@ -14,6 +14,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/decisions"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/embeddings"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_edit"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_generation"
@@ -104,7 +105,7 @@ var (
 // A remote agent that lists no tasks is the call's error, returned before
 // anything is streamed: no runtime should try it again.
 func (m *remoteAgentModel) NewStreamingResponsesForCall(ctx context.Context, call *ModelCall, request *responses.Request) (chan *responses.ResponseChunk, error) {
-	if call == nil || request == nil {
+	if call == nil || request == nil || call.Purpose != "" {
 		return nil, ErrRemoteAgentProxyModel
 	}
 	r := m.remote
@@ -164,9 +165,11 @@ func (m *remoteAgentModel) begin(parent context.Context, call *ModelCall, said s
 		AgentName:           call.AgentName,
 		Namespace:           call.Namespace,
 		ThreadID:            call.ThreadID,
-		SessionID:           call.SessionID,
+		ConversationID:      call.ConversationID,
 		StreamID:            call.StreamID,
-		RunContext:          call.RunContext,
+		ForwardedProps:      call.ForwardedProps,
+		Principal:           call.Principal,
+		AppState:            call.AppState,
 	}
 	ctx, cancel, conn, err := r.reach(parent, asking, r.opts.Timeout, "")
 	turn := proxyTurn{ctx: ctx, cancel: cancel, conn: conn}
@@ -492,6 +495,10 @@ func (*remoteAgentModel) NewTranscription(context.Context, *transcription.Reques
 }
 
 func (*remoteAgentModel) NewImageGeneration(context.Context, *image_generation.Request) (*image_generation.Response, error) {
+	return nil, ErrRemoteAgentProxyModel
+}
+
+func (*remoteAgentModel) NewDecision(context.Context, *decisions.Request) (*decisions.Response, error) {
 	return nil, ErrRemoteAgentProxyModel
 }
 

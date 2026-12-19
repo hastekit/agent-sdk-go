@@ -24,6 +24,7 @@ var (
 	ProviderDeepSeek   = llm.ProviderNameDeepSeek
 	ProviderMoonshot   = llm.ProviderNameMoonshot // Kimi models
 	ProviderZAI        = llm.ProviderNameZAI      // GLM models
+	ProviderTypeSafe   = llm.ProviderNameTypeSafe // Jev decision models
 )
 
 // Middleware wraps every call a client makes to a provider — retries,

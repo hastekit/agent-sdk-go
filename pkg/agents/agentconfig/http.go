@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // ErrReserved reports a config whose name belongs to a built-in or code agent,
@@ -18,15 +20,16 @@ var ErrReserved = errors.New("agent name is reserved")
 type HandlerOption func(*handlerOptions)
 
 type handlerOptions struct {
-	namespace func(*http.Request) (string, error)
+	principal func(*http.Request) (principal.Principal, error)
 	validate  func(context.Context, Config) error
 	choices   func(context.Context, string) (Choices, error)
 }
 
-// WithNamespaceResolver supplies the authenticated subject whose configs the
-// routes manage. Never derive it from an untrusted query parameter or body.
-func WithNamespaceResolver(resolve func(*http.Request) (string, error)) HandlerOption {
-	return func(o *handlerOptions) { o.namespace = resolve }
+// WithPrincipalResolver names who a request acts for; the routes manage the
+// configs of the principal's namespace. Never derive it from an untrusted
+// query parameter or body.
+func WithPrincipalResolver(resolve func(*http.Request) (principal.Principal, error)) HandlerOption {
+	return func(o *handlerOptions) { o.principal = resolve }
 }
 
 // WithValidator checks each config before it is stored, beyond its own shape:
@@ -53,7 +56,7 @@ func WithChoices(choices func(ctx context.Context, namespace string) (Choices, e
 //
 // Built-in agents are never managed here: a namespace that resolves empty is
 // refused, whatever the resolver says, so no request can write the empty
-// namespace. Without a namespace resolver every request fails closed. It
+// namespace. Without a principal resolver every request fails closed. It
 // mirrors mcpclient.NewHandler.
 func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
 	settings := handlerOptions{}
@@ -66,11 +69,12 @@ func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
 	route := func(pattern string, fn func(http.ResponseWriter, *http.Request, string)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
-			if settings.namespace == nil {
+			if settings.principal == nil {
 				http.Error(w, "namespace denied", http.StatusForbidden)
 				return
 			}
-			ns, err := settings.namespace(r)
+			who, err := settings.principal(r)
+			ns := who.Namespace
 			if err != nil || strings.TrimSpace(ns) == "" {
 				http.Error(w, "namespace denied", http.StatusForbidden)
 				return

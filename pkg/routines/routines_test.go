@@ -17,6 +17,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 type fakeExecutor struct {
@@ -65,7 +66,7 @@ func due(t *testing.T, s Store) Routine {
 	at := time.Now().Add(time.Hour)
 	d := definition()
 	d.Schedule = Schedule{At: &at}
-	r, err := NewService(s, &fakeExecutor{}).Create(context.Background(), "tenant", d)
+	r, err := NewService(s, &fakeExecutor{}).Create(context.Background(), "tenant", principal.Principal{}, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +148,7 @@ func TestScheduleValidationAndTimezone(t *testing.T) {
 	}
 	d = definition()
 	d.Agent = "missing"
-	if _, err := svc.Create(context.Background(), "tenant", d); !errors.Is(err, ErrInvalid) {
+	if _, err := svc.Create(context.Background(), "tenant", principal.Principal{}, d); !errors.Is(err, ErrInvalid) {
 		t.Fatal("unknown agent accepted")
 	}
 }
@@ -358,7 +359,7 @@ func TestLocalRecoveryAndTimeout(t *testing.T) {
 }
 func TestCronCatchUpAndExhaustedRecovery(t *testing.T) {
 	store := testStore(t)
-	r, err := NewService(store, &fakeExecutor{}).Create(context.Background(), "tenant", definition())
+	r, err := NewService(store, &fakeExecutor{}).Create(context.Background(), "tenant", principal.Principal{}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,11 +400,11 @@ func TestServiceRejectsMultipleSchedulers(t *testing.T) {
 }
 func TestHTTPAndToolsShareServiceAndNamespace(t *testing.T) {
 	svc := NewService(testStore(t), &fakeExecutor{})
-	handler := NewHTTPHandler(svc, HTTPConfig{NamespaceResolver: func(r *http.Request) (string, error) {
+	handler := NewHTTPHandler(svc, HTTPConfig{PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
 		if r.Header.Get("X-Tenant") == "denied" {
-			return "", errors.New("denied")
+			return agents.Principal{}, errors.New("denied")
 		}
-		return r.Header.Get("X-Tenant"), nil
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
 	}})
 	request := func(method, path, tenant, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -480,7 +481,9 @@ func TestSchedulerStatusAPIAndToolIsolation(t *testing.T) {
 	scheduler := NewLocalScheduler(svc, testStateStore(t), SchedulerConfig{PollInterval: time.Millisecond})
 	startScheduler(t, scheduler)
 	await(t, func() bool { return completed(scheduler, r) })
-	handler := NewHTTPHandler(svc, HTTPConfig{Scheduler: scheduler, NamespaceResolver: func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }})
+	handler := NewHTTPHandler(svc, HTTPConfig{Scheduler: scheduler, PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+	}})
 	for _, ns := range []string{"tenant", "other"} {
 		req := httptest.NewRequest("GET", "/routines/"+r.ID+"/status", nil)
 		req.Header.Set("X-Tenant", ns)

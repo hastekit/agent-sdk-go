@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -192,6 +193,75 @@ var redisRenew = redis.NewScript(`if redis.call('GET',KEYS[1]) == ARGV[1] then r
 var redisRelease = redis.NewScript(`if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0`)
 var _ Scheduler = (*RedisScheduler)(nil)
 
+// RunNow queues a manual run. Any process can: one not running the scheduler
+// queues it in Redis, and the scheduler takes it up at its next poll.
 func (s *RedisScheduler) RunNow(ctx context.Context, ns, id string) (Run, error) {
-	return s.engine.runNow(ctx, ns, id)
+	run, err := s.engine.runNow(ctx, ns, id)
+	if !errors.Is(err, ErrSchedulerNotRunning) {
+		return run, err
+	}
+	if s.backend.client == nil {
+		return Run{}, errors.New("Redis client is required")
+	}
+	ns = namespace(ns)
+	definition, err := s.engine.service.Get(ctx, ns, id)
+	if err != nil {
+		return Run{}, err
+	}
+	if !definition.Enabled {
+		return Run{}, fmt.Errorf("%w: resume the routine before running it", ErrConflict)
+	}
+	state, err := s.Status(ctx, ns, id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return Run{}, err
+	case state.Pending != nil:
+		return Run{}, fmt.Errorf("%w: routine already has a pending run", ErrConflict)
+	case state.Paused:
+		return Run{}, fmt.Errorf("%w: routine is waiting for input", ErrConflict)
+	}
+	run = newManualRun()
+	raw, err := json.Marshal(queuedRun{Namespace: ns, ID: id, Run: run})
+	if err != nil {
+		return Run{}, err
+	}
+	if err := s.backend.client.RPush(ctx, s.backend.prefix+":queued", raw).Err(); err != nil {
+		return Run{}, err
+	}
+	return run, nil
 }
+
+func (s *RedisScheduler) StopRun(ctx context.Context, ns, id string) (Run, error) {
+	return stopRunning(ctx, s.engine.service, s.Status, ns, id)
+}
+
+// redisQueueBatch bounds the queued runs one poll takes up.
+const redisQueueBatch = 100
+
+func (s *redisState) queuedRuns(ctx context.Context) ([]queuedRun, error) {
+	raws, err := s.client.LRange(ctx, s.prefix+":queued", 0, redisQueueBatch-1).Result()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]queuedRun, 0, len(raws))
+	for _, raw := range raws {
+		// A malformed entry stays in the batch as an empty run, so it is
+		// dropped with it.
+		var q queuedRun
+		if err := json.Unmarshal([]byte(raw), &q); err != nil {
+			slog.WarnContext(ctx, "malformed queued routine run dropped", slog.Any("error", err))
+			q = queuedRun{}
+		}
+		out = append(out, q)
+	}
+	return out, nil
+}
+
+// dropQueuedRuns removes the n runs taken from the head of the queue; runs
+// queued since stay behind them.
+func (s *redisState) dropQueuedRuns(ctx context.Context, n int) error {
+	return s.client.LTrim(ctx, s.prefix+":queued", int64(n), -1).Err()
+}
+
+var _ runQueue = (*redisState)(nil)

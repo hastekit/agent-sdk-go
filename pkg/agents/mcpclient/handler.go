@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 )
 
 // HandlerOption configures trusted identity resolution and optional OAuth
@@ -12,14 +14,18 @@ import (
 type HandlerOption func(*handlerOptions)
 
 type handlerOptions struct {
-	namespace func(*http.Request) (string, error)
+	principal func(*http.Request) (agents.Principal, error)
 	oauth     *OAuthCredentialProvider
 }
 
-// WithNamespaceResolver supplies the authenticated subject used by agent runs.
-// Never derive this identity from an untrusted query parameter or request body.
-func WithNamespaceResolver(resolve func(*http.Request) (string, error)) HandlerOption {
-	return func(options *handlerOptions) { options.namespace = resolve }
+// WithPrincipalResolver names who a request acts for and their namespace, as
+// the agent runs that use these connectors name them, so a Store or
+// CredentialProvider sees the same scope when a user connects as when a run
+// connects. Grants are kept under the principal's namespace. Never derive it
+// from an untrusted query parameter or request body; an error, or an empty
+// namespace, refuses the request.
+func WithPrincipalResolver(resolve func(*http.Request) (agents.Principal, error)) HandlerOption {
+	return func(options *handlerOptions) { options.principal = resolve }
 }
 
 // WithOAuth enables authorization routes using the same provider as the MCP client.
@@ -56,7 +62,7 @@ type ConnectorInfo struct {
 // narrowed with Only. It never writes definitions: a host whose store keeps
 // each namespace's own servers serves routes to change them itself, checking
 // each with ValidateServerConfig and revoking a removed server's grant with
-// OAuthCredentialProvider.Disconnect. Without a namespace resolver requests
+// OAuthCredentialProvider.Disconnect. Without a principal resolver requests
 // fail closed. Authorizations in progress are sealed into their OAuth states,
 // so a callback may reach any process whose provider has the same
 // AuthorizationKey.
@@ -74,7 +80,7 @@ func NewHandler(client *Client, options ...HandlerOption) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.list)
 	if settings.oauth != nil {
-		oauth := &oauthHandler{provider: settings.oauth, client: h.client, namespace: h.namespace}
+		oauth := &oauthHandler{provider: settings.oauth, client: h.client, scope: h.scope}
 		mux.HandleFunc("GET /{server}/connect", oauth.connect)
 		mux.HandleFunc("GET /{server}/callback", oauth.callback)
 		mux.HandleFunc("POST /{server}/callback", oauth.complete)
@@ -87,21 +93,30 @@ type configHandler struct {
 	options handlerOptions
 }
 
-func (h *configHandler) namespace(r *http.Request) (string, error) {
-	if h.options.namespace == nil {
-		return "", errors.New("MCP handler requires an authenticated namespace resolver")
+// scope is who the request acts for and their namespace, which must not be empty.
+func (h *configHandler) scope(r *http.Request) (agents.Scope, error) {
+	if h.options.principal == nil {
+		return agents.Scope{}, errors.New("MCP handler requires an authenticated principal resolver")
 	}
-	return h.options.namespace(r)
+	who, err := h.options.principal(r)
+	if err != nil {
+		return agents.Scope{}, err
+	}
+	if strings.TrimSpace(who.Namespace) == "" {
+		return agents.Scope{}, errors.New("MCP handler resolved an empty namespace")
+	}
+	return agents.Scope{Principal: who, Namespace: who.Namespace}, nil
 }
 
 func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	namespace, err := h.namespace(r)
-	if err != nil || strings.TrimSpace(namespace) == "" {
+	scope, err := h.scope(r)
+	if err != nil {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return
 	}
-	resolved, err := h.client.listServerConfigs(r.Context(), namespace, nil)
+	namespace := scope.Namespace
+	resolved, err := h.client.listServerConfigs(r.Context(), scope)
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)
 		return

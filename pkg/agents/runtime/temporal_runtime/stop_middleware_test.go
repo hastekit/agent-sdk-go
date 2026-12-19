@@ -68,7 +68,7 @@ func TestStopMiddlewareRunsInsideTemporalActivities(t *testing.T) {
 				fn = temporal_runtime.NewTemporalTool(tool, broker, middleware).Execute
 			case "mcp":
 				fn = temporal_runtime.NewTemporalMCPClient(testutil.NewMCPClient(&transformToolset{tool: tool}), broker, middleware).ExecuteTool
-				args = []any{tool.BaseTool, call, map[string]any{}}
+				args = []any{tool.BaseTool, call}
 			case "model":
 				fn = temporal_runtime.NewTemporalLLM(nil, broker, middleware).NewStreamingResponsesActivity
 				args = []any{&responses.Request{}, &agents.ModelCall{StreamID: "model-stream"}}

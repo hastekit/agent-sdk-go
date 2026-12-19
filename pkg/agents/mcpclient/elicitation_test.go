@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -127,10 +128,10 @@ func TestElicitation_PausesThenCompletesOnResume(t *testing.T) {
 	assert.NotNil(t, intr.Elicitations[0].RequestedSchema, "the client needs the schema to build a form")
 
 	// Second pass: the user submitted the form. The agent loop merges a
-	// pause's StateUpdates into thread state and hands them back, which is
+	// pause's ToolStateUpdates into the run's RunState and hands them back, which is
 	// how the resuming call knows which request it is answering.
 	resume := toolCall("call_1", resumeWith("call_1", responses.InterruptActionApprove, `{"full_name":"Ada Lovelace"}`))
-	resume.State = resp.StateUpdates
+	resume.RunState = &agentstate.RunState{ToolState: resp.ToolStateUpdates}
 	resp, err = tool.Execute(context.Background(), resume)
 	require.NoError(t, err)
 	assert.Empty(t, resp.Interrupts, "the answered call must not pause again")
@@ -148,7 +149,7 @@ func TestElicitation_RejectionReachesServerAsDecline(t *testing.T) {
 	require.NoError(t, err)
 
 	resume := toolCall("call_1", resumeWith("call_1", responses.InterruptActionReject, ""))
-	resume.State = paused.StateUpdates
+	resume.RunState = &agentstate.RunState{ToolState: paused.ToolStateUpdates}
 	resp, err := tool.Execute(context.Background(), resume)
 	require.NoError(t, err)
 	assert.Empty(t, resp.Interrupts)
@@ -165,14 +166,14 @@ func TestElicitation_AnswerDoesNotLeakAcrossCalls(t *testing.T) {
 	paused, err := tool.Execute(context.Background(), toolCall("call_1", nil))
 	require.NoError(t, err)
 	resume := toolCall("call_1", resumeWith("call_1", responses.InterruptActionApprove, `{"full_name":"Ada"}`))
-	resume.State = paused.StateUpdates
+	resume.RunState = &agentstate.RunState{ToolState: paused.ToolStateUpdates}
 	_, err = tool.Execute(context.Background(), resume)
 	require.NoError(t, err)
 
 	// A different call carrying the answered call's state must still ask: the
 	// record is keyed by call id, so nothing crosses over.
 	fresh := toolCall("call_2", nil)
-	fresh.State = paused.StateUpdates
+	fresh.RunState = &agentstate.RunState{ToolState: paused.ToolStateUpdates}
 	resp, err := tool.Execute(context.Background(), fresh)
 	require.NoError(t, err)
 	require.Len(t, resp.Interrupts, 1, "a new call with no answer must pause on its own")
@@ -227,7 +228,7 @@ func TestElicitation_LazyToolOverHTTP(t *testing.T) {
 	assert.Equal(t, responses.InterruptModeForm, resp.Interrupts[0].Mode)
 
 	resume := toolCall("call_1", resumeWith("call_1", responses.InterruptActionApprove, `{"full_name":"Ada Lovelace"}`))
-	resume.State = resp.StateUpdates
+	resume.RunState = &agentstate.RunState{ToolState: resp.ToolStateUpdates}
 	resp, err = tool.Execute(context.Background(), resume)
 	require.NoError(t, err)
 	assert.Empty(t, resp.Interrupts)

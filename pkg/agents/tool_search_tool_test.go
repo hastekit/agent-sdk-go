@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
+	"github.com/stretchr/testify/require"
 )
 
 func deferredTool(name, description string) agents.Tool {
@@ -32,13 +33,6 @@ func deferredTool(name, description string) agents.Tool {
 
 func runToolSearch(t *testing.T, tools []agents.Tool, args string) *agents.ToolCallResponse {
 	t.Helper()
-	return runToolSearchWithState(t, tools, args, nil)
-}
-
-// runToolSearchWithState runs ToolSearch with state as the run's state
-// snapshot, the way the loop hands it what earlier calls wrote.
-func runToolSearchWithState(t *testing.T, tools []agents.Tool, args string, state map[string]string) *agents.ToolCallResponse {
-	t.Helper()
 	search := agents.NewToolSearchTool(tools)
 	resp, err := search.Execute(context.Background(), &agents.ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{
@@ -47,7 +41,6 @@ func runToolSearchWithState(t *testing.T, tools []agents.Tool, args string, stat
 			Name:      "ToolSearch",
 			Arguments: args,
 		},
-		State: state,
 	})
 	if err != nil {
 		t.Fatalf("ToolSearch execute failed: %v", err)
@@ -66,8 +59,8 @@ func TestToolSearch_KeywordQueryActivatesTool(t *testing.T) {
 
 	resp := runToolSearch(t, tools, `{"query":"get_user_name_by_id","max_results":1}`)
 
-	if got := resp.StateUpdates["activated_deferred_tools"]; got != "get_user_name_by_id" {
-		t.Fatalf("activated = %q, want get_user_name_by_id", got)
+	if got := resp.ActivatedDeferredTools; !slices.Equal(got, []string{"get_user_name_by_id"}) {
+		t.Fatalf("activated = %v, want get_user_name_by_id", got)
 	}
 	if out := *resp.FunctionCallOutputMessage.Output.OfString; !strings.Contains(out, "get_user_name_by_id") {
 		t.Fatalf("output missing activated tool: %q", out)
@@ -86,7 +79,7 @@ func TestToolSearch_KeywordMatchesDescriptionAndRanks(t *testing.T) {
 	// "user" appears in the first two tools' text; max_results caps to 2.
 	resp := runToolSearch(t, tools, `{"query":"user","max_results":2}`)
 
-	activated := strings.Split(resp.StateUpdates["activated_deferred_tools"], ",")
+	activated := resp.ActivatedDeferredTools
 	if len(activated) != 2 {
 		t.Fatalf("activated %d tools, want 2: %v", len(activated), activated)
 	}
@@ -105,8 +98,8 @@ func TestToolSearch_SelectQueryStillWorks(t *testing.T) {
 
 	resp := runToolSearch(t, tools, `{"query":"select:get_user_name_by_id"}`)
 
-	if got := resp.StateUpdates["activated_deferred_tools"]; got != "get_user_name_by_id" {
-		t.Fatalf("activated = %q, want get_user_name_by_id", got)
+	if got := resp.ActivatedDeferredTools; !slices.Equal(got, []string{"get_user_name_by_id"}) {
+		t.Fatalf("activated = %v, want get_user_name_by_id", got)
 	}
 }
 
@@ -115,58 +108,27 @@ func TestToolSearch_NoMatchActivatesNothing(t *testing.T) {
 
 	resp := runToolSearch(t, tools, `{"query":"weather forecast"}`)
 
-	if got := resp.StateUpdates["activated_deferred_tools"]; got != "" {
-		t.Fatalf("activated = %q, want empty", got)
+	if got := resp.ActivatedDeferredTools; len(got) != 0 {
+		t.Fatalf("activated = %v, want none", got)
 	}
 	if out := *resp.FunctionCallOutputMessage.Output.OfString; !strings.Contains(out, "No matching") {
 		t.Fatalf("output should report no match, got: %q", out)
 	}
 }
 
-// A second search adds to what the first activated rather than replacing it:
-// the loop copies StateUpdates over the run's state, so a search that wrote
-// only its own names would drop the first search's tools.
-func TestToolSearch_LaterSearchKeepsEarlierActivations(t *testing.T) {
+// A search reports only what it activated; the loop keeps the running total
+// in RunState (see TestAgentLoop_ToolSearchActivationsAccumulateAcrossSearches).
+func TestToolSearch_ReportsOnlyThisCallsActivations(t *testing.T) {
 	tools := []agents.Tool{
 		deferredTool("get_user_name_by_id", "Look up a user's name"),
 		deferredTool("send_email", "Send an email"),
 	}
-
-	first := runToolSearch(t, tools, `{"query":"select:get_user_name_by_id"}`)
-	second := runToolSearchWithState(t, tools, `{"query":"email"}`, first.StateUpdates)
-
-	if got := second.StateUpdates["activated_deferred_tools"]; got != "get_user_name_by_id,send_email" {
-		t.Fatalf("activated = %q, want get_user_name_by_id,send_email", got)
+	resp := runToolSearch(t, tools, `{"query":"email"}`)
+	if !slices.Equal(resp.ActivatedDeferredTools, []string{"send_email"}) {
+		t.Fatalf("activated = %v, want send_email", resp.ActivatedDeferredTools)
 	}
-	// The output reports what this call activated, not the running total.
-	if out := *second.FunctionCallOutputMessage.Output.OfString; out != "Activated tools: send_email" {
+	if out := *resp.FunctionCallOutputMessage.Output.OfString; out != "Activated tools: send_email" {
 		t.Fatalf("output = %q, want only this call's tools", out)
-	}
-}
-
-func TestToolSearch_RepeatedActivationIsNotDuplicated(t *testing.T) {
-	tools := []agents.Tool{
-		deferredTool("get_user_name_by_id", "Look up a user's name"),
-		deferredTool("send_email", "Send an email"),
-	}
-	state := map[string]string{"activated_deferred_tools": "get_user_name_by_id,send_email"}
-
-	resp := runToolSearchWithState(t, tools, `{"query":"select:send_email,get_user_name_by_id"}`, state)
-
-	if got := resp.StateUpdates["activated_deferred_tools"]; got != "get_user_name_by_id,send_email" {
-		t.Fatalf("activated = %q, want get_user_name_by_id,send_email", got)
-	}
-}
-
-// A search that matches nothing must not clear what earlier searches activated.
-func TestToolSearch_NoMatchKeepsEarlierActivations(t *testing.T) {
-	tools := []agents.Tool{deferredTool("send_email", "Send an email")}
-	state := map[string]string{"activated_deferred_tools": "send_email"}
-
-	resp := runToolSearchWithState(t, tools, `{"query":"weather forecast"}`, state)
-
-	if got := resp.StateUpdates["activated_deferred_tools"]; got != "send_email" {
-		t.Fatalf("activated = %q, want send_email", got)
 	}
 }
 
@@ -230,10 +192,7 @@ func deferredToolWithParams(name, description string, properties map[string]any)
 }
 
 func activated(resp *agents.ToolCallResponse) []string {
-	if s := resp.StateUpdates["activated_deferred_tools"]; s != "" {
-		return strings.Split(s, ",")
-	}
-	return nil
+	return resp.ActivatedDeferredTools
 }
 
 // A catalogue of the kind an agent with a few connectors ends up deferring.
@@ -336,4 +295,31 @@ func TestToolSearch_SchemaDocumentsBothModes(t *testing.T) {
 			t.Fatalf("description does not document both modes: %q", s)
 		}
 	}
+}
+
+// Activations last for the thread: the next turn's first request still offers
+// them, a tool sees them in its RunState, and a thread saved with the old
+// state key has them moved into RunState.
+func TestDeferredActivationsLastForTheThread(t *testing.T) {
+	var seen []string
+	probe := newFakeTool("probe", false, "ok")
+	inner := probe.execute
+	probe.execute = func(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
+		seen = slices.Clone(call.RunState.ActivatedDeferredTools)
+		return inner(ctx, call)
+	}
+	llm := &scriptedLLM{script: []*responses.Response{
+		toolCallResponse("call_search", "ToolSearch", `{"query":"select:send_email"}`),
+		toolCallResponse("call_probe", "probe", `{}`),
+		textResponse("done"),
+		textResponse("again"),
+	}}
+	tools := []agents.Tool{deferredTool("get_user_name_by_id", "Look up a user's name"), deferredTool("send_email", "Send an email"), probe}
+	agent := newScriptedAgent("main", llm, nil, nil, tools, nil)
+
+	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-activation", Message: userMessage("email them")}), agentstate.RunStatusCompleted)
+	require.Equal(t, []string{"send_email"}, seen)
+
+	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-activation", Message: userMessage("and again")}), agentstate.RunStatusCompleted)
+	require.Equal(t, []string{"send_email"}, deferredToolNames(llm.request(3).Tools), "the next turn still offers it")
 }

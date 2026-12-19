@@ -149,7 +149,7 @@ func TestTemporalLLMActivityResolvesReferencesInsideTheActivity(t *testing.T) {
 	require.Contains(t, string(journaled), "attachment://")
 	require.NotContains(t, string(journaled), "base64", "what the workflow schedules carries no bytes")
 
-	_, err = env.ExecuteActivity(fn, request, &agents.ModelCall{ThreadID: "thread", SessionID: "thread", AgentName: "A", Namespace: "test"})
+	_, err = env.ExecuteActivity(fn, request, &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", AgentName: "A", Namespace: "test"})
 	require.NoError(t, err)
 
 	require.NotNil(t, provider.seen)
@@ -179,7 +179,7 @@ func TestTemporalLLMActivityReturnsOnlyGeneratedImageReference(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestActivityEnvironment()
 	env.RegisterActivity(fn)
-	value, err := env.ExecuteActivity(fn, &responses.Request{}, &agents.ModelCall{ThreadID: "thread", SessionID: "thread", AgentName: "image-agent", Namespace: "tenant", StreamID: "thread-stream"})
+	value, err := env.ExecuteActivity(fn, &responses.Request{}, &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", AgentName: "image-agent", Namespace: "tenant", StreamID: "thread-stream"})
 	require.NoError(t, err)
 	var got responses.Response
 	require.NoError(t, value.Get(&got))

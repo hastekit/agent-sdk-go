@@ -105,15 +105,15 @@ func oauthCredentialKey(namespaceOwned bool, name, clientID, tokenURL string, re
 	return scope + "/" + name + "/" + hex.EncodeToString(digest[:8])
 }
 
-// Resolve gives the token source for namespace's grant to config's server. The
-// namespace comes from the agent, never from the free-form run context, and
-// tokens stay out of serializable run state. A namespace that has not
+// Resolve gives the token source for the scope's namespace's grant to config's
+// server. Tokens stay out of serializable run state. A namespace that has not
 // connected an account gets an auth error, which the connector's status
 // reports as needing authorization.
-func (p *OAuthCredentialProvider) Resolve(ctx context.Context, namespace string, config ServerConfig, runContext map[string]any) (*Credential, error) {
+func (p *OAuthCredentialProvider) Resolve(ctx context.Context, scope agents.Scope, config ServerConfig) (*Credential, error) {
 	if p == nil {
 		return nil, errors.New("MCP OAuth credential provider is nil")
 	}
+	namespace := scope.Namespace
 	server, err := newOAuthServer(config)
 	if err != nil {
 		return nil, err

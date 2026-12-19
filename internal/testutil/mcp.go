@@ -16,14 +16,14 @@ func NewMCPClient(servers ...agents.MCPToolset) *MCPClient {
 	return &MCPClient{servers: servers}
 }
 
-func (c *MCPClient) ListTools(ctx context.Context, namespace string, runContext map[string]any, _ ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+func (c *MCPClient) ListTools(ctx context.Context, scope agents.Scope, _ ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
 	// Keep the fixture ordering deterministic like a real catalog.
 	servers := append([]agents.MCPToolset(nil), c.servers...)
 	sort.Slice(servers, func(i, j int) bool { return servers[i].GetName() < servers[j].GetName() })
 	var statuses []agents.ConnectorStatus
 	var tools []agents.Tool
 	for _, server := range servers {
-		listed, err := server.ListTools(ctx, namespace, runContext)
+		listed, err := server.ListTools(ctx, scope)
 		if err != nil {
 			statuses = append(statuses, agents.FailedConnectorStatus(server.GetName(), err))
 			continue
@@ -36,7 +36,7 @@ func (c *MCPClient) ListTools(ctx context.Context, namespace string, runContext 
 
 func (c *MCPClient) CallTool(ctx context.Context, descriptor *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	// Route test calls to their fixture tool without creating a network connection.
-	_, tools, err := c.ListTools(ctx, call.Namespace, call.RunContext)
+	_, tools, err := c.ListTools(ctx, agents.Scope{Namespace: call.Namespace})
 	if err != nil {
 		return nil, err
 	}

@@ -325,9 +325,12 @@ type ResponseChunkToNativeResponseChunkConverter struct {
 	outputItemID     string
 	// callID is the open function call's ID, as announced on output_item.added:
 	// the call keeps it through output_item.done and the completed response.
-	callID       string
-	outputIndex  int
-	contentIndex int
+	callID string
+	// callSignature is the open function call's thought signature. Gemini 3
+	// needs it back with the call.
+	callSignature *string
+	outputIndex   int
+	contentIndex  int
 
 	// For detecting content type transitions
 	previousPart *Part
@@ -388,7 +391,9 @@ func (c *ResponseChunkToNativeResponseChunkConverter) ResponseChunkToNativeRespo
 	if in.UsageMetadata != nil {
 		c.usage = *in.UsageMetadata
 	}
-	c.model = in.ResponseID
+	if in.ModelVersion != "" {
+		c.model = in.ModelVersion
+	}
 
 	var out []*responses2.ResponseChunk
 
@@ -496,6 +501,11 @@ func (c *ResponseChunkToNativeResponseChunkConverter) shouldEndPreviousPart(part
 	if c.previousPart == nil {
 		return false
 	}
+	// Gemini sends each function call whole, in a part of its own: a second
+	// call is parallel to the first, not more of it.
+	if c.previousPart.FunctionCall != nil && part.FunctionCall != nil {
+		return true
+	}
 	return c.getPartType(c.previousPart) != c.getPartType(part)
 }
 
@@ -590,6 +600,7 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleFunctionCallPart(par
 	// Emit start events if this is a new output item
 	if !c.outputItemActive {
 		c.callID = uuid.NewString() + "_" + part.FunctionCall.Name
+		c.callSignature = part.ThoughtSignature
 		out = append(out, c.buildOutputItemAddedFunctionCall(c.callID, part.FunctionCall.Name, argsStr, part.ThoughtSignature))
 	}
 
@@ -614,10 +625,11 @@ func (c *ResponseChunkToNativeResponseChunkConverter) completeFunctionCallPart()
 	// Store completed output for final response
 	c.completedOutputs = append(c.completedOutputs, responses2.OutputMessageUnion{
 		OfFunctionCall: &responses2.FunctionCallMessage{
-			ID:        c.outputItemID,
-			CallID:    callID,
-			Name:      fnName,
-			Arguments: args,
+			ID:               c.outputItemID,
+			CallID:           callID,
+			Name:             fnName,
+			Arguments:        args,
+			ThoughtSignature: c.callSignature,
 		},
 	})
 
@@ -967,7 +979,7 @@ func (c *ResponseChunkToNativeResponseChunkConverter) buildOutputItemDoneFunctio
 				CallID:           utils.Ptr(callID),
 				Name:             utils.Ptr(name),
 				Arguments:        utils.Ptr(args),
-				ThoughtSignature: c.previousPart.ThoughtSignature,
+				ThoughtSignature: c.callSignature,
 			},
 		},
 	}

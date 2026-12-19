@@ -93,7 +93,6 @@ func (t *DeleteUserTool) Execute(ctx context.Context, params *agents.ToolCall) (
 				OfString: utils.Ptr(fmt.Sprintf("User %s has been deleted", args["user_id"])),
 			},
 		},
-		StateUpdates: nil,
 	}, nil
 }
 

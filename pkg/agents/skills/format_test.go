@@ -4,6 +4,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,10 +17,10 @@ func TestReadSkillStripsFrontmatter(t *testing.T) {
 	} {
 		store, err := NewFSStore(fstest.MapFS{"review/SKILL.md": {Data: []byte(document)}})
 		require.NoError(t, err)
-		instructions, err := store.ReadSkill(t.Context(), "", nil, "review", "")
+		instructions, err := store.ReadSkill(t.Context(), agents.Scope{Namespace: ""}, "review", "")
 		require.NoError(t, err)
 		require.Equal(t, "Instructions\n", instructions)
-		raw, err := store.ReadSkill(t.Context(), "", nil, "review", "SKILL.md")
+		raw, err := store.ReadSkill(t.Context(), agents.Scope{Namespace: ""}, "review", "SKILL.md")
 		require.NoError(t, err)
 		require.Equal(t, document, raw)
 	}

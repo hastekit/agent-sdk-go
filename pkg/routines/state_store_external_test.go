@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/routines"
 )
 
@@ -41,7 +42,7 @@ func TestExternalStateStorePlugin(t *testing.T) {
 	plugin := &recordingStateStore{StateStore: disk}
 	var _ routines.StateStore = plugin
 	svc := routines.NewService(defs, executor{})
-	_, err = svc.Create(context.Background(), "tenant", routines.Definition{Name: "example", Agent: "agent", Instruction: "hello", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
+	_, err = svc.Create(context.Background(), "tenant", principal.Principal{}, routines.Definition{Name: "example", Agent: "agent", Instruction: "hello", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
 	if err != nil {
 		t.Fatal(err)
 	}

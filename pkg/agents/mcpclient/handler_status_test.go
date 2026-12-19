@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
@@ -17,7 +18,7 @@ func TestHandlerReportsOAuthConnectionAndDisconnectForgetsIt(t *testing.T) {
 	require.NoError(t, store.Put(t.Context(), "alice", config))
 	require.NoError(t, store.Put(t.Context(), "alice", ServerConfig{Name: "docs", Endpoint: "https://docs.example/mcp"}))
 	provider := authorizationProvider(t)
-	alice := WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil })
+	alice := WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "alice"}, nil })
 	list := func(handler http.Handler) map[string]ConnectorInfo {
 		t.Helper()
 		recorder := httptest.NewRecorder()

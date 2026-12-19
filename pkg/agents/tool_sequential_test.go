@@ -16,7 +16,7 @@ type sequentialTool struct {
 }
 
 func (t *sequentialTool) Execute(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
-	id := call.RunContext["id"].(int)
+	id := call.ForwardedProps["id"].(int)
 	t.started <- id
 	select {
 	case <-t.gates[id]:
@@ -35,7 +35,7 @@ func TestExecutorRunsAllToolsSequentially(t *testing.T) {
 		tool.gates[i] = make(chan struct{})
 		calls[i] = ExecutableToolCall{Tool: tool, ToolName: "test", ToolCall: &ToolCall{
 			FunctionCallMessage: &responses.FunctionCallMessage{Name: "test", CallID: string(rune('a' + i))},
-			RunContext:          map[string]any{"id": i},
+			ForwardedProps:      map[string]any{"id": i},
 		}}
 	}
 	done := make(chan []ToolExecutionResult, 1)

@@ -16,7 +16,12 @@ type DeferredToolInfo struct {
 }
 
 type Dependencies struct {
-	RunContext    map[string]any
+	// ForwardedProps and AppState are the run's, which a template reads as
+	// {{ForwardedProps.x}} and {{AppState.x}}.
+	ForwardedProps map[string]any
+	AppState       map[string]any
+	// Context is the turn's context, which a template reads as {{Context.x}}.
+	Context       []ContextItem
 	Handoffs      []*Handoff
 	DeferredTools []DeferredToolInfo
 

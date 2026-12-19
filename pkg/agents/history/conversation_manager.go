@@ -3,7 +3,6 @@ package history
 import (
 	"context"
 	"log/slog"
-	"maps"
 	"time"
 
 	"github.com/bytedance/sonic"
@@ -11,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"go.opentelemetry.io/otel"
 )
 
@@ -157,14 +157,12 @@ type ConversationRunManager struct {
 	// AsInput).
 	staleToolOutputs int
 
-	// runContext
-	runContext map[string]any
-
 	// agentName is the agent the run entered at (see WithAgentName).
 	agentName string
 
-	// State is used to store any key-value pairs that need to be persisted along with the run
-	State map[string]string
+	// AppState is the application's state for the thread: seeded from what a
+	// run's caller sends, written by its tools, and saved with each run.
+	AppState map[string]any
 
 	// RunState is used to store the state of the run, such as the current step and the usage of the run
 	RunState *agentstate.RunState
@@ -200,7 +198,7 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		steeringNotices:                cm.SteeringNotices,
 		msgIdToRunId:                   make(map[string]string),
 		groupID:                        DefaultGroupID,
-		State:                          make(map[string]string),
+		AppState:                       map[string]any{},
 	}
 
 	// Load messages
@@ -236,7 +234,17 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		var lastAgent string
 		var contextTokens, pendingContextTokens int
 		var backgroundTasks map[string]agentstate.BackgroundTask
+		var activated []string
+		var toolState map[string]string
+		// The compaction is the thread's too: without it, the next turn would
+		// send the whole of a run that was compacted while it worked.
+		var compaction *agentstate.Compaction
 		if cr.RunState != nil {
+			compaction = cr.RunState.Compaction
+			// Deferred tools a search made available stay so for the thread,
+			// and so do the records the SDK's tools keep.
+			activated = cr.RunState.ActivatedDeferredTools
+			toolState = cr.RunState.ToolState
 			lastAgent = cr.RunState.LastAgentName
 			backgroundTasks = cr.RunState.BackgroundTasks
 			contextTokens = cr.RunState.ContextTokens
@@ -255,6 +263,9 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 		cr.RunState.ContextTokens = contextTokens
 		cr.RunState.PendingContextTokens = pendingContextTokens
 		cr.RunState.BackgroundTasks = backgroundTasks
+		cr.RunState.Compaction = compaction
+		cr.RunState.ActivatedDeferredTools = activated
+		cr.RunState.ToolState = toolState
 	} else {
 		// Continuing the previous run
 		runID = cr.previousRunId
@@ -345,10 +356,6 @@ func WithConversationID(cid string) RunOption {
 	}
 }
 
-// RunContextMetaKey is the saved row meta entry under which
-// SaveMessages records the run's RunContext (see WithRunContext).
-const RunContextMetaKey = "run_context"
-
 // AgentMetaKey is the saved row meta entry under which SaveMessages records
 // the agent the run entered at (see WithAgentName).
 const AgentMetaKey = "agent_name"
@@ -362,16 +369,6 @@ const AgentMetaKey = "agent_name"
 func WithAgentName(name string) RunOption {
 	return func(cm *ConversationRunManager) {
 		cm.agentName = name
-	}
-}
-
-// WithRunContext records the run's RunContext, which SaveMessages
-// stores in the saved row's meta under RunContextMetaKey. It is
-// persistence-only — never sent to the provider — so later reads can
-// recover the context a turn ran under (e.g. the inbound sender).
-func WithRunContext(rc map[string]any) RunOption {
-	return func(cm *ConversationRunManager) {
-		cm.runContext = rc
 	}
 }
 
@@ -426,18 +423,19 @@ func (cm *ConversationRunManager) AddMessagesToQueue(ctx context.Context, msgs [
 	}
 }
 
-func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName string, observer SummarizationObserver) ([]responses.InputMessageUnion, error) {
+// GetMessages is the conversation to send agentName's model, summarized first
+// when the summarizer says so, for who the run acts for.
+func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName string, who principal.Principal, observer SummarizationObserver) ([]responses.InputMessageUnion, error) {
 	cm.RunState.LastAgentName = agentName
 
 	if cm.summarizer != nil {
-		if err := cm.summarize(ctx, observer); err != nil {
+		if err := cm.summarize(ctx, who, observer); err != nil {
 			return nil, err
 		}
 	}
 
-	// Queued messages join this run's messages after summarization. Draining
-	// earlier would let the summarizer see them, but it could not act on them:
-	// they belong to the run in flight, which every summarizer keeps whole. They
+	// Queued messages join this run's messages after summarization, so they
+	// are always in the kept tail: the model has not answered them yet. They
 	// already carry this run's id from when they were queued — QueuedMessages is
 	// not carried into a fresh RunState, so a queued message is only ever
 	// drained by the same run that queued it.
@@ -454,12 +452,7 @@ func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName str
 		cm.RunState.QueuedMessages = nil
 	}
 
-	// Build the outgoing list into its own backing array. `append(cm.oldMessages,
-	// ...)` writes the run's messages into oldMessages' spare capacity whenever
-	// it has any, so the filter below would mutate the history it was handed.
-	msgList := make([]Message, 0, len(cm.oldMessages)+len(cm.newMessages))
-	msgList = append(msgList, cm.oldMessages...)
-	msgList = append(msgList, cm.newMessages...)
+	msgList := cm.view()
 
 	if cm.messageFilter != nil {
 		msgList = cm.messageFilter.Filter(ctx, msgList, agentName)
@@ -467,102 +460,148 @@ func (cm *ConversationRunManager) GetMessages(ctx context.Context, agentName str
 	return cm.attributeMessages(msgList, agentName), nil
 }
 
-// summarize hands the summarizer the whole outgoing conversation — the history
-// loaded from persistence *and* everything this run has produced so far — and
-// applies what it decides to trim.
-//
-// Passing both halves changes the decision, not just the bookkeeping. A run's
-// own output is the fastest-growing part of the request: each loop iteration
-// appends an assistant turn plus its tool results, and none of it reaches
-// persistence until the run reaches a terminal step. A summarizer shown only
-// the loaded history sees a conversation that has stopped growing, and declines
-// to act while the request it is being asked about keeps expanding.
-//
-// Only the loaded half is reshaped by the result. cm.newMessages is also the
-// save buffer — SaveMessages persists exactly those messages — so dropping from
-// it here would leave a hole in the thread's history. Both shipped summarizers
-// keep the most recent run whole and every in-flight message belongs to it, so
-// the partition below defends an invariant rather than changing behaviour.
-func (cm *ConversationRunManager) summarize(ctx context.Context, observer SummarizationObserver) (err error) {
-	candidates := make([]Message, 0, len(cm.oldMessages)+len(cm.newMessages))
-	candidates = append(candidates, cm.oldMessages...)
-	candidates = append(candidates, cm.newMessages...)
+// view is the conversation as the model sees it: loaded history and this
+// run's messages, with the thread's compaction applied.
+func (cm *ConversationRunManager) view() []Message {
+	// Its own backing array: appending to oldMessages could write into its
+	// spare capacity, and a filter would then mutate stored history.
+	msgList := make([]Message, 0, len(cm.oldMessages)+len(cm.newMessages))
+	msgList = append(msgList, cm.oldMessages...)
+	msgList = append(msgList, cm.newMessages...)
+	compacted, ok := applyCompaction(msgList, cm.RunState.Compaction)
+	if !ok {
+		// Persistence already trimmed past the boundary; its summary row
+		// stands in for this one.
+		cm.RunState.Compaction = nil
+	}
+	return compacted
+}
+
+// summarize hands the summarizer the conversation the model would be sent —
+// loaded history and everything this run has produced so far — and applies
+// what it decides to cut. A run's own output is the fastest-growing part of the
+// request, so the cut may fall inside the run in flight.
+func (cm *ConversationRunManager) summarize(ctx context.Context, who principal.Principal, observer SummarizationObserver) error {
+	candidates := cm.view()
 	shouldSummarize, err := cm.summarizer.ShouldSummarize(ctx, cm.msgIdToRunId, candidates, cm.contextTokens())
 	if err != nil || !shouldSummarize {
 		return err
 	}
+	_, err = cm.runSummarizer(ctx, observer, candidates, func() (*SummaryResult, error) {
+		return cm.summarizer.Summarize(ctx, who, cm.msgIdToRunId, candidates, cm.contextTokens())
+	})
+	return err
+}
+
+// Compact cuts the conversation on demand, keeping keepFraction of the recent
+// tail the summarizer usually keeps. The loop calls it after the provider
+// refused a request as too long. It reports whether anything was cut.
+func (cm *ConversationRunManager) Compact(ctx context.Context, who principal.Principal, observer SummarizationObserver, keepFraction float64) (bool, error) {
+	forced, ok := cm.summarizer.(ForcedSummarizer)
+	if !ok {
+		return false, nil
+	}
+	candidates := cm.view()
+	return cm.runSummarizer(ctx, observer, candidates, func() (*SummaryResult, error) {
+		return forced.SummarizeForced(ctx, who, cm.msgIdToRunId, candidates, keepFraction)
+	})
+}
+
+// runSummarizer runs one summarization and applies its result.
+func (cm *ConversationRunManager) runSummarizer(ctx context.Context, observer SummarizationObserver, candidates []Message, summarize func() (*SummaryResult, error)) (compacted bool, err error) {
 	var result *SummaryResult
 	if observer != nil {
 		observer(true, nil, nil)
 	}
 	defer func() {
 		if observer != nil {
+			if !compacted {
+				result = nil
+			}
 			observer(false, result, err)
 		}
 	}()
 
-	result, err = cm.summarizer.Summarize(ctx, cm.msgIdToRunId, candidates, cm.contextTokens())
-	if err != nil {
-		return err
-	}
-	if result == nil {
-		return nil
+	result, err = summarize()
+	if err != nil || result == nil {
+		return false, err
 	}
 
-	// Bill what the summary cost, without touching ContextTokens — the size of a
-	// summarization request says nothing about the agent's context window.
+	// Bill what the summary cost. Its request size says nothing about the
+	// agent's context window, so ContextTokens is left to the step below.
 	cm.TrackAuxiliaryUsage(result.Usage)
+	return cm.applySummary(ctx, candidates, result), nil
+}
 
-	// A summary is persisted as "history up to and including run X is covered",
-	// and a boundary naming the run still being written is not a claim this
-	// manager should make. No summarizer here produces one — both floor their
-	// keep window at one run, so the boundary always stops short of the most
-	// recent — and the bundled persistence adapter would ignore it anyway: it
-	// applies a summary only when the named run is strictly older than the row
-	// being loaded, which by then is a run that finished saving. Neither of
-	// those is guaranteed by an interface a caller can implement, so refuse the
-	// claim rather than rely on both holding. Clearing it leaves the summary row
-	// saved but inert on reload.
+// applySummary records the cut a summarizer made as the thread's compaction.
+// It reports false when the result cuts nothing.
+func (cm *ConversationRunManager) applySummary(ctx context.Context, candidates []Message, result *SummaryResult) bool {
+	cut := len(candidates) - len(result.MessagesToKeep)
+	if cut < 0 || !keptIsSuffix(candidates, result.MessagesToKeep) {
+		slog.WarnContext(ctx, "summarizer kept messages that are not the conversation's tail; ignoring it")
+		return false
+	}
+	if cut == 0 {
+		return false
+	}
+	if cut == len(candidates) {
+		// The newest turn is what the model has to answer; never send nothing.
+		slog.WarnContext(ctx, "summarizer cut the whole conversation; ignoring it")
+		return false
+	}
+	through := candidates[cut-1]
+	if through.ID == "" {
+		slog.WarnContext(ctx, "summarizer cut after a message with no id; ignoring it")
+		return false
+	}
+	if cm.RunState.Compaction != nil && cm.RunState.Compaction.Summary != nil && through.ID == cm.RunState.Compaction.Summary.ID {
+		// Only the previous summary was cut: nothing new.
+		return false
+	}
+
+	// A summary is persisted as "history up to and including run X is
+	// covered". Naming the run still being written would drop it on reload.
 	if result.LastSummarizedRunID == cm.runId {
 		slog.WarnContext(ctx, "summarizer covered the in-flight run; not persisting the summary boundary",
 			"run_id", cm.runId)
 		result.LastSummarizedRunID = ""
 	}
 
-	cm.summaries = result
-
-	inFlight := make(map[string]struct{}, len(cm.newMessages))
-	for _, m := range cm.newMessages {
-		if m.ID != "" {
-			inFlight[m.ID] = struct{}{}
-		}
+	cm.RunState.Compaction = &agentstate.Compaction{ThroughMessageID: through.ID, Summary: result.Summary}
+	if result.Summary != nil && result.Summary.ID != "" {
+		// The summary stands where the message it ends at stood.
+		cm.msgIdToRunId[result.Summary.ID] = cm.msgIdToRunId[through.ID]
+	}
+	if result.LastSummarizedRunID != "" {
+		cm.summaries = result
 	}
 
-	kept := make([]Message, 0, len(result.MessagesToKeep))
-	for _, m := range result.MessagesToKeep {
-		if _, ok := inFlight[m.ID]; ok {
-			// Already held in the save buffer; GetMessages appends it after
-			// oldMessages, so keeping it here too would send it twice.
-			continue
-		}
-		kept = append(kept, m)
+	// The last measurement described the uncompacted prompt. Until the next
+	// call measures again, estimate what is left.
+	pending := 0
+	for _, m := range candidates[cut:] {
+		pending += estimateBundleTokens(m)
 	}
-
 	if result.Summary != nil {
-		// Register the summary under its own run id, the same way LoadMessages
-		// does when it reads the summary row back. Without this the summary is
-		// unplaced for the rest of this run and groups with whatever unplaced
-		// message sits next to it, so the run the summarizer sees in memory
-		// differs from the one it sees after a reload.
-		if result.Summary.ID != "" {
-			cm.msgIdToRunId[result.Summary.ID] = result.SummaryID
-		}
-		cm.oldMessages = append([]Message{*result.Summary}, kept...)
-	} else {
-		cm.oldMessages = kept
+		pending += estimateBundleTokens(*result.Summary)
 	}
+	cm.RunState.ContextTokens = 0
+	cm.RunState.PendingContextTokens = pending
+	return true
+}
 
-	return nil
+// keptIsSuffix reports whether kept is the tail of msgs, by id.
+func keptIsSuffix(msgs, kept []Message) bool {
+	off := len(msgs) - len(kept)
+	if off < 0 {
+		return false
+	}
+	for i, m := range kept {
+		if msgs[off+i].ID != m.ID {
+			return false
+		}
+	}
+	return true
 }
 
 // markSteered records that a bundle reached this run mid-flight rather than
@@ -693,13 +732,8 @@ func (cm *ConversationRunManager) SaveMessages(ctx context.Context) error {
 		meta = map[string]any{}
 	}
 
-	meta["state"] = cm.State
+	meta["app_state"] = cm.AppState
 
-	// Record the run's RunContext (persistence-only; never sent to the
-	// provider) so later reads recover the turn's context.
-	if len(cm.runContext) > 0 {
-		meta[RunContextMetaKey] = cm.runContext
-	}
 	if cm.agentName != "" {
 		meta[AgentMetaKey] = cm.agentName
 	}
@@ -810,7 +844,7 @@ func (cm *ConversationRunManager) accumulateUsage(usage *responses.Usage) {
 }
 
 func (cm *ConversationRunManager) loadSubAgentContext(ctx context.Context) {
-	data := cm.lastMessageMeta["state"]
+	data := cm.lastMessageMeta["app_state"]
 
 	if data == nil {
 		return
@@ -822,7 +856,7 @@ func (cm *ConversationRunManager) loadSubAgentContext(ctx context.Context) {
 		return
 	}
 
-	if err = sonic.Unmarshal(buf, &cm.State); err != nil {
+	if err = sonic.Unmarshal(buf, &cm.AppState); err != nil {
 		slog.ErrorContext(ctx, "failed to unmarshal state", "error", err)
 		return
 	}
@@ -841,19 +875,15 @@ func (cm *ConversationRunManager) processIncoming(ctx context.Context, message M
 	// every incoming bundle already passes and where the run state is to hand.
 	// Both ways a result can arrive reach this: the turn that opens a run
 	// woken by one, and the queue a run already going drains.
-	if len(message.StateUpdates) > 0 {
-		// A result's state changes are its task's to make, and only once: a
-		// bundle that claims a task the thread is not waiting on changes
-		// nothing.
+	if len(message.ToolStateUpdates) > 0 {
+		// A result's records are its task's to make, and only once: a bundle
+		// that claims a task the thread is not waiting on changes nothing.
 		if cm.RunState != nil {
 			if _, waiting := cm.RunState.BackgroundTasks[message.BackgroundTaskID]; waiting {
-				if cm.State == nil {
-					cm.State = map[string]string{}
-				}
-				maps.Copy(cm.State, message.StateUpdates)
+				cm.RunState.ApplyToolState(message.ToolStateUpdates)
 			}
 		}
-		message.StateUpdates = nil
+		message.ToolStateUpdates = nil
 	}
 	cm.RunState.CompleteBackgroundTask(message.BackgroundTaskID)
 

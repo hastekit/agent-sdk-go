@@ -127,7 +127,7 @@ service, proxy, or TLS URL instead. No implicit port forwarding is launched.
 - `ReadyTimeout` defaults to two minutes. Provider TTL is unsupported; use
   `IdleTimeout` and `MaxLifetime`.
 
-References live in `run.State`. Concurrent runs of one session remain unsupported,
+References live in `RunState.ToolState`. Concurrent runs of one session remain unsupported,
 and a crash before a reference is persisted can still leave orphan compute.
 
 ## Idle pods

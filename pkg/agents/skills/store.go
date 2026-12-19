@@ -87,7 +87,7 @@ func NewDirStore(dir string, options ...Option) (*FSStore, error) {
 // ListSkills lists every skill, ordered by name, whatever the namespace. Each
 // folder not starting with "." must hold a SKILL.md naming it, or the listing
 // fails: the folder is the developer's, so a broken skill is a bug to fix.
-func (s *FSStore) ListSkills(ctx context.Context, _ string, _ map[string]any) ([]agents.Skill, error) {
+func (s *FSStore) ListSkills(ctx context.Context, _ agents.Scope) ([]agents.Skill, error) {
 	entries, err := fs.ReadDir(s.files, ".")
 	if err != nil {
 		return nil, fmt.Errorf("list skills: %w", err)
@@ -134,7 +134,7 @@ func (s *FSStore) metadata(name string) (Metadata, error) {
 // file reads the instructions, SKILL.md without its frontmatter; any other
 // path reads that file as stored. It returns ErrNotFound when there is no such
 // skill and ErrFileNotFound when the skill lacks the file.
-func (s *FSStore) ReadSkill(ctx context.Context, _ string, _ map[string]any, name, file string) (string, error) {
+func (s *FSStore) ReadSkill(ctx context.Context, _ agents.Scope, name, file string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

@@ -15,12 +15,12 @@ import (
 // mark the ones runs may not turn off AlwaysOn. ReadSkill reads one file of a
 // listed skill: an empty file asks for the instructions, SKILL.md without its
 // frontmatter; any other path is relative to the skill's folder. Return
-// ErrNotFound and ErrFileNotFound for missing skills and files. Namespace is
-// authoritative and passed explicitly; RunContext is application data.
+// ErrNotFound and ErrFileNotFound for missing skills and files. The scope is
+// the run's: its namespace and principal are authoritative.
 // Implementations must be safe for concurrent use.
 type Store interface {
-	ListSkills(ctx context.Context, namespace string, runContext map[string]any) ([]agents.Skill, error)
-	ReadSkill(ctx context.Context, namespace string, runContext map[string]any, name, file string) (string, error)
+	ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error)
+	ReadSkill(ctx context.Context, scope agents.Scope, name, file string) (string, error)
 }
 
 // NewClient reads skills from store, for AgentOptions.SkillClient. Durable
@@ -31,13 +31,13 @@ func NewClient(store Store) agents.SkillClient {
 
 type client struct{ store Store }
 
-func (c client) ListSkills(ctx context.Context, namespace string, runContext map[string]any) ([]agents.Skill, error) {
-	return c.store.ListSkills(ctx, namespace, runContext)
+func (c client) ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error) {
+	return c.store.ListSkills(ctx, scope)
 }
 
 // GetSkillTools returns the run's skill tools, read_skill, limited to skills.
-func (c client) GetSkillTools(namespace string, runContext map[string]any, skills []agents.Skill) []agents.Tool {
-	return []agents.Tool{newReadTool(c.store, namespace, runContext, skills)}
+func (c client) GetSkillTools(scope agents.Scope, skills []agents.Skill) []agents.Tool {
+	return []agents.Tool{newReadTool(c.store, scope, skills)}
 }
 
 // GetSkillHint tells the model to read skills with read_skill.

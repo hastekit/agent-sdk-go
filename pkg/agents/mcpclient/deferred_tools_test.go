@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -91,7 +92,7 @@ func TestDeferredToolsWithAndWithoutCache(t *testing.T) {
 			direct := cachingClient(t, url, cache, withDeferredTools(ToolFilter{Exclude: []string{"echo"}}))
 			for range 2 {
 				for _, client := range []*server{deferred, direct} {
-					tools, err := client.ListTools(t.Context(), "default", nil)
+					tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "default"})
 					require.NoError(t, err)
 					require.Len(t, tools, 1)
 					assert.Equal(t, "echo", tools[0].GetToolDescriptor().Name)

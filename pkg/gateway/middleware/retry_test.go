@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"syscall"
@@ -391,4 +392,12 @@ func TestRetryStreamPassesNonResponsesStreamsThrough(t *testing.T) {
 	resp, err := handler(context.Background(), llm.ProviderNameOpenAI, "k", responsesRequest())
 	require.NoError(t, err)
 	assert.Nil(t, resp.ResponsesStreamData)
+}
+
+// A request a middleware declined is neither retried nor sent elsewhere.
+func TestDeclinedIsNeitherRetriedNorFallenBack(t *testing.T) {
+	declined := fmt.Errorf("wrapped: %w", &llm.DeclinedError{Reply: "no credits"})
+	if DefaultRetryable(declined) || DefaultFallbackable(declined) {
+		t.Fatal("a declined request must be final")
+	}
 }

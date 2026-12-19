@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 	"github.com/hastekit/agent-sdk-go/pkg/agui"
 	"github.com/stretchr/testify/require"
@@ -44,13 +45,13 @@ func TestMCPCredentialsThroughWebHandler(t *testing.T) {
 
 	// Use the same resolver as chat and verify it receives the matched server exactly once.
 	resolutions := 0
-	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
+	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		resolutions++
 		require.NotEmpty(t, r.PathValue("server"))
 		if r.Header.Get("Subject") == "denied" {
-			return "", errors.New("private authentication failure")
+			return agents.Principal{}, errors.New("private authentication failure")
 		}
-		return r.Header.Get("Subject"), nil
+		return agents.Principal{Namespace: r.Header.Get("Subject")}, nil
 	}))
 	request := func(path, subject string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		t.Helper()
@@ -87,7 +88,7 @@ func TestMCPCredentialsThroughWebHandler(t *testing.T) {
 
 	// Store the result under the chat namespace and resolve it through the shared MCP provider.
 	require.Equal(t, http.StatusOK, request(callback, "alice", cookies[0]).Code)
-	credential, err := provider.Resolve(t.Context(), "alice", mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: callbackURL, AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}}, nil)
+	credential, err := provider.Resolve(t.Context(), agents.Scope{Namespace: "alice"}, mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: callbackURL, AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}})
 	require.NoError(t, err)
 	token, err := credential.TokenSource.Token()
 	require.NoError(t, err)
@@ -113,8 +114,8 @@ func TestMCPCredentialsFromScriptThroughWebHandler(t *testing.T) {
 	require.NoError(t, err)
 	authorization := &mcpclient.OAuthConfig{ClientID: "client", RedirectURL: "https://app.example/oauth-callback.html", AuthURL: "https://accounts.example/authorize", TokenURL: tokenServer.URL}
 	configs := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{Name: "gmail", Endpoint: "https://mcp.example/gmail", Authorization: authorization}))
-	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
-		return r.Header.Get("Subject"), nil
+	handler := Handler(registry{}, agui.WithMCPClient(configs, mcpclient.WithOAuth(provider)), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("Subject")}, nil
 	}))
 
 	connect := httptest.NewRequest(http.MethodGet, APIPrefix+"/mcp/gmail/connect", nil)
@@ -142,13 +143,14 @@ func TestMCPCredentialsFromScriptThroughWebHandler(t *testing.T) {
 }
 
 func TestMCPCredentialsDisabled(t *testing.T) {
-	// Missing or explicitly nil providers leave OAuth routes unmounted.
+	// Missing or explicitly nil providers leave OAuth routes unmounted; they
+	// answer that connectors are not enabled.
 	for _, opts := range [][]agui.Option{nil, {agui.WithMCPClient(nil)}} {
 		handler := Handler(registry{}, opts...)
 		for _, action := range []string{"connect", "callback"} {
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, APIPrefix+"/mcp/gmail/"+action, nil))
-			require.Equal(t, http.StatusNotFound, response.Code)
+			require.Equal(t, http.StatusNotImplemented, response.Code)
 		}
 	}
 }

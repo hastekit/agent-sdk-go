@@ -2,15 +2,22 @@ package llm
 
 import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/decisions"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/embeddings"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_edit"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_generation"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/speech"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/transcription"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
+// Request is one gateway request: a body for one modality, and who it is for.
 type Request struct {
+	// Principal is who the request is made for. Middleware and the config
+	// store read it here; it is never sent to the provider.
+	Principal principal.Principal
+
 	OfEmbeddingsInput     *embeddings.Request
 	OfResponsesInput      *responses.Request
 	OfChatCompletionInput *chat_completion.Request
@@ -18,6 +25,7 @@ type Request struct {
 	OfTranscription       *transcription.Request
 	OfImageGeneration     *image_generation.Request
 	OfImageEdit           *image_edit.Request
+	OfDecision            *decisions.Request
 }
 
 func (r *Request) GetRequestedModel() string {
@@ -47,6 +55,10 @@ func (r *Request) GetRequestedModel() string {
 
 	if r.OfImageEdit != nil {
 		return r.OfImageEdit.Model
+	}
+
+	if r.OfDecision != nil {
+		return r.OfDecision.Model
 	}
 
 	return ""
@@ -81,6 +93,8 @@ func (r *Request) SetRequestedModel(model string) {
 		r.OfImageGeneration.Model = model
 	case r.OfImageEdit != nil:
 		r.OfImageEdit.Model = model
+	case r.OfDecision != nil:
+		r.OfDecision.Model = model
 	}
 }
 
@@ -120,6 +134,9 @@ func (r *Request) Clone() *Request {
 	case r.OfImageEdit != nil:
 		in := *r.OfImageEdit
 		out.OfImageEdit = &in
+	case r.OfDecision != nil:
+		in := *r.OfDecision
+		out.OfDecision = &in
 	}
 	return &out
 }
@@ -132,6 +149,7 @@ type Response struct {
 	OfTranscription        *transcription.Response
 	OfImageGeneration      *image_generation.Response
 	OfImageEdit            *image_edit.Response
+	OfDecision             *decisions.Response
 	Error                  *Error
 }
 

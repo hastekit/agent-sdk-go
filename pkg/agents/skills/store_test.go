@@ -47,7 +47,7 @@ func TestStoreReadsAnyFS(t *testing.T) {
 	})
 	require.NoError(t, err)
 	for _, namespace := range []string{"", "alice", "bob"} {
-		listed, err := store.ListSkills(ctx, namespace, nil)
+		listed, err := store.ListSkills(ctx, agents.Scope{Namespace: namespace})
 		require.NoError(t, err)
 		require.Equal(t, []agents.Skill{
 			{Name: "deploy", Description: "About deploy"},
@@ -55,22 +55,22 @@ func TestStoreReadsAnyFS(t *testing.T) {
 		}, listed, "every namespace sees the same skills, none always on")
 	}
 
-	instructions, err := store.ReadSkill(ctx, "", nil, "review", "")
+	instructions, err := store.ReadSkill(ctx, agents.Scope{Namespace: ""}, "review", "")
 	require.NoError(t, err)
 	require.Equal(t, "Review it", instructions)
-	ref, err := store.ReadSkill(ctx, "", nil, "review", "refs/check.md")
+	ref, err := store.ReadSkill(ctx, agents.Scope{Namespace: ""}, "review", "refs/check.md")
 	require.NoError(t, err)
 	require.Equal(t, "check", ref)
 
-	_, err = store.ReadSkill(ctx, "", nil, "missing", "")
+	_, err = store.ReadSkill(ctx, agents.Scope{Namespace: ""}, "missing", "")
 	require.ErrorIs(t, err, ErrNotFound)
 	require.NotErrorIs(t, err, ErrFileNotFound)
 	for _, file := range []string{"nope.md", "refs", "../deploy/SKILL.md", "/etc/passwd", `refs\check.md`} {
-		_, err = store.ReadSkill(ctx, "", nil, "review", file)
+		_, err = store.ReadSkill(ctx, agents.Scope{Namespace: ""}, "review", file)
 		require.ErrorIs(t, err, ErrFileNotFound, file)
 	}
 	for _, name := range []string{"", ".", "..", "a/b", ".hidden/.."} {
-		_, err = store.ReadSkill(ctx, "", nil, name, "")
+		_, err = store.ReadSkill(ctx, agents.Scope{Namespace: ""}, name, "")
 		require.ErrorIs(t, err, ErrNotFound, name)
 	}
 }
@@ -86,16 +86,16 @@ func TestDirStoreSeesChangesAndStaysInsideItsFolder(t *testing.T) {
 
 	store, err := NewDirStore(dir)
 	require.NoError(t, err)
-	listed, err := store.ListSkills(ctx, "", nil)
+	listed, err := store.ListSkills(ctx, agents.Scope{Namespace: ""})
 	require.NoError(t, err)
 	require.Equal(t, []string{"review"}, names(listed), "a symlink out of the folder is no skill")
-	_, err = store.ReadSkill(ctx, "", nil, "review", "leak.md")
+	_, err = store.ReadSkill(ctx, agents.Scope{Namespace: ""}, "review", "leak.md")
 	require.ErrorIs(t, err, ErrFileNotFound, "a symlink out of the folder is never read")
-	_, err = store.ReadSkill(ctx, "", nil, "escaped", "secret.md")
+	_, err = store.ReadSkill(ctx, agents.Scope{Namespace: ""}, "escaped", "secret.md")
 	require.ErrorIs(t, err, ErrNotFound)
 
 	writeSkill(t, dir, "deploy", map[string]string{})
-	listed, err = store.ListSkills(ctx, "", nil)
+	listed, err = store.ListSkills(ctx, agents.Scope{Namespace: ""})
 	require.NoError(t, err)
 	require.Equal(t, []string{"deploy", "review"}, names(listed), "a skill added on disk appears on the next listing")
 
@@ -120,7 +120,7 @@ func TestBrokenSkillFailsTheListing(t *testing.T) {
 	} {
 		store, err := NewFSStore(files)
 		require.NoError(t, err)
-		_, err = store.ListSkills(t.Context(), "", nil)
+		_, err = store.ListSkills(t.Context(), agents.Scope{Namespace: ""})
 		require.Error(t, err, name)
 	}
 }
@@ -134,7 +134,7 @@ func TestMountPathSetsLocations(t *testing.T) {
 	} {
 		store, err := NewFSStore(files, WithMountPath(mountPath))
 		require.NoError(t, err)
-		listed, err := store.ListSkills(t.Context(), "", nil)
+		listed, err := store.ListSkills(t.Context(), agents.Scope{Namespace: ""})
 		require.NoError(t, err)
 		require.Equal(t, want, listed[0].FileLocation, mountPath)
 	}
@@ -144,7 +144,7 @@ func TestMountPathSetsLocations(t *testing.T) {
 	}
 	store, err := NewFSStore(files)
 	require.NoError(t, err)
-	listed, err := store.ListSkills(t.Context(), "", nil)
+	listed, err := store.ListSkills(t.Context(), agents.Scope{Namespace: ""})
 	require.NoError(t, err)
 	require.Empty(t, listed[0].FileLocation, "no location without a mount path")
 }

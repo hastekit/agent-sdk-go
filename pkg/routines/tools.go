@@ -72,11 +72,11 @@ func (t *createRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 		return nil, fmt.Errorf("routine is required")
 	}
 
-	value, err := t.service.Create(ctx, call.Namespace, *args.Routine)
+	value, err := t.service.Create(ctx, call.Namespace, call.Principal, *args.Routine)
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(shown(value))
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (t *listRoutinesTool) Execute(ctx context.Context, call *agents.ToolCall) (
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(shown(value))
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ func (t *getRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) (*a
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(shown(value))
 	if err != nil {
 		return nil, err
 	}
@@ -237,11 +237,11 @@ func (t *updateRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 		return nil, fmt.Errorf("routine is required")
 	}
 
-	value, err := t.service.Update(ctx, call.Namespace, args.ID, *args.Routine)
+	value, err := t.service.Update(ctx, call.Namespace, args.ID, call.Principal, *args.Routine)
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(shown(value))
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +296,7 @@ func (t *deleteRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 		return nil, err
 	}
 	value := map[string]bool{"deleted": true}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(shown(value))
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +351,7 @@ func (t *pauseRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) (
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(shown(value))
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +406,7 @@ func (t *resumeRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(shown(value))
 	if err != nil {
 		return nil, err
 	}
@@ -461,7 +461,7 @@ func (t *listAgentsTool) Execute(ctx context.Context, call *agents.ToolCall) (*a
 		}
 		value = append(value, listed...)
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(shown(value))
 	if err != nil {
 		return nil, err
 	}
@@ -524,7 +524,7 @@ func (t *getRoutineStatusTool) Execute(ctx context.Context, call *agents.ToolCal
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(shown(value))
 	if err != nil {
 		return nil, err
 	}

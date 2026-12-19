@@ -314,7 +314,7 @@ func (p *Provider) Create(ctx context.Context, req sandbox.CreateRequest) (sandb
 }
 
 // Include namespace, name AND immutable UID. A replacement at the same name is
-// a different sandbox and must not be adopted by a stale run.State reference.
+// a different sandbox and must not be adopted by a stale RunState.ToolState reference.
 func reference(pod *corev1.Pod) (sandbox.Reference, error) {
 	if pod.UID == "" {
 		return sandbox.Reference{}, fmt.Errorf("Kubernetes returned a pod without a UID")

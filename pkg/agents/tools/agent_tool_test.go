@@ -20,7 +20,7 @@ func TestAgentToolKeepsSubAgentThreadsInCallerNamespace(t *testing.T) {
 	require.NoError(t, store.SaveMessages(ctx, "tenant", "routine-1", "", false, "parent-run", "", "parent", "session", nil, nil))
 
 	call := toolCall("research", `{"message":"look this up"}`, "parent")
-	call.SessionID = "session"
+	call.ConversationID = "session"
 	resp, err := tool.Execute(ctx, call)
 	require.NoError(t, err)
 	output := *resp.Output.OfString

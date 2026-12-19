@@ -438,7 +438,7 @@ func convertFunctionCallToAssistant(fc *responses.FunctionCallMessage) ConverseM
 		Content: []ContentBlock{
 			{
 				ToolUse: &ToolUseBlock{
-					ToolUseId: fc.CallID,
+					ToolUseId: responses.SafeToolCallID(fc.CallID, bedrockToolUseIDMax),
 					Name:      fc.Name,
 					Input:     args,
 				},
@@ -480,7 +480,7 @@ func convertFunctionCallOutputToUser(fco *responses.FunctionCallOutputMessage) C
 		Content: []ContentBlock{
 			{
 				ToolResult: &ToolResultBlock{
-					ToolUseId: fco.CallID,
+					ToolUseId: responses.SafeToolCallID(fco.CallID, bedrockToolUseIDMax),
 					Content:   resultContent,
 				},
 			},
@@ -505,17 +505,9 @@ func convertReasoningToAssistant(rm *responses.ReasoningMessage) *ConverseMessag
 				},
 			},
 		})
-	} else if len(rm.Summary) > 0 {
-		// Summary text only (no signature)
-		for _, s := range rm.Summary {
-			blocks = append(blocks, ContentBlock{
-				ReasoningContent: &ReasoningContent{
-					ReasoningText: &ReasoningText{
-						Text: s.Text,
-					},
-				},
-			})
-		}
+	} else if text := responses.ReasoningText(rm); text != "" {
+		// Unsigned reasoning (another provider's) goes in as marked text.
+		blocks = append(blocks, ContentBlock{Text: &text})
 	}
 
 	if len(blocks) == 0 {
@@ -795,3 +787,6 @@ func effortToBudgetTokens(effort string) int {
 func ImageBytesToBase64(data []byte) string {
 	return base64.StdEncoding.EncodeToString(data)
 }
+
+// bedrockToolUseIDMax is the longest toolUseId Bedrock takes.
+const bedrockToolUseIDMax = 64

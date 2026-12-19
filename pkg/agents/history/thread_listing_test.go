@@ -69,7 +69,7 @@ func TestRoutineAttributionSurvivesFollowupsAndRestart(t *testing.T) {
 	require.NoError(t, p.SaveMessages(ctx, "tenant",
 
 		"routine-1", "", false, "run-1", "", "scheduled", "", nil, map[string]any{
-			RunContextMetaKey: map[string]any{RoutineAgentContextKey: "assistant"},
+			AgentMetaKey: "assistant",
 		}))
 	saveTurn(t, p, "tenant", "followup", "run-1", "scheduled")
 	saveTurn(t, p, "tenant", "normal-run", "", "normal")

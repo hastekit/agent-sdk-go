@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,7 +32,7 @@ func process(t *testing.T, store CredentialStore, key []byte, client *Client) ht
 	t.Helper()
 	provider, err := NewOAuthCredentialProvider(OAuthCredentialProviderConfig{Store: store, AuthorizationKey: key})
 	require.NoError(t, err)
-	return NewHandler(client, WithOAuth(provider), WithNamespaceResolver(func(*http.Request) (string, error) { return "ada", nil }))
+	return NewHandler(client, WithOAuth(provider), WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "ada"}, nil }))
 }
 
 // connectGmail starts ada's browser attempt for gmail, returning its state

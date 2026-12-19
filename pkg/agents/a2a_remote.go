@@ -52,8 +52,9 @@ type RemoteAgentOptions struct {
 	// except the model's message and what Headers returns. An error fails the
 	// call before anything is sent.
 	//
-	// call.Namespace is the run's host-resolved namespace. call.RunContext is
-	// what the run's caller supplied, so it identifies nobody on its own.
+	// call.Principal is who the run acts for, and call.Namespace its
+	// host-resolved namespace. call.ForwardedProps is what the run's caller
+	// supplied, so it identifies nobody.
 	Headers func(ctx context.Context, call *ToolCall) (map[string]string, error)
 
 	// Timeout bounds one call, the remote agent's work included. Zero is

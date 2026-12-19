@@ -128,8 +128,8 @@ a host's store runs under Temporal or Restate unchanged.
 ## Namespaces
 
 An agent run passes `Input.Namespace` explicitly to listing and reading.
-`RunContext` remains application data; a key named `Namespace` has no special
-meaning. `FSStore` ignores both.
+`ForwardedProps` and `AppState` are application data; a key named `Namespace`
+in them has no special meaning. `FSStore` ignores both.
 
 New runs refresh the catalog. An active run's enabled names stay fixed; content
 reads see the latest files. Removing a skill makes later reads fail; it does

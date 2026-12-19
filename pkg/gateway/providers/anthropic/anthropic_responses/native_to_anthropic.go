@@ -44,6 +44,11 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 	}
 
 	if in.Reasoning != nil {
+		// A budget alone, with no effort, is a valid request too.
+		effort := ""
+		if in.Reasoning.Effort != nil {
+			effort = *in.Reasoning.Effort
+		}
 		if IsAdaptiveThinkingModel(in.Model) {
 			out.Thinking = &ThinkingParam{
 				Type: utils.Ptr("adaptive"),
@@ -53,7 +58,7 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 				out.OutputConfig = &OutputConfig{}
 			}
 
-			switch *in.Reasoning.Effort {
+			switch effort {
 			case "none":
 				out.Thinking.Type = utils.Ptr("disabled")
 			case "low":
@@ -74,7 +79,7 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 			}
 
 			// Budget tokens (derived from effort)
-			switch *in.Reasoning.Effort {
+			switch effort {
 			case "none":
 				out.Thinking.Type = utils.Ptr("disabled")
 			case "low":
@@ -85,6 +90,11 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 				out.Thinking.BudgetTokens = utils.Ptr(6000)
 			case "xhigh":
 				out.Thinking.BudgetTokens = utils.Ptr(10000)
+			default:
+				out.Thinking.BudgetTokens = utils.Ptr(3000)
+			}
+			if in.Reasoning.BudgetTokens != nil && out.Thinking.Type != nil && *out.Thinking.Type == "enabled" {
+				out.Thinking.BudgetTokens = in.Reasoning.BudgetTokens
 			}
 		}
 	}
@@ -322,7 +332,7 @@ func NativeMessagesToMessage(in responses2.InputUnion) []MessageUnion {
 						OfList: Contents{
 							{
 								OfToolUse: &ToolUseContent{
-									ID:    nativeMessage.OfFunctionCall.CallID,
+									ID:    responses2.SafeToolCallID(nativeMessage.OfFunctionCall.CallID, 0),
 									Name:  nativeMessage.OfFunctionCall.Name,
 									Input: args,
 								},
@@ -354,7 +364,7 @@ func NativeMessagesToMessage(in responses2.InputUnion) []MessageUnion {
 					Content: ContentUnionParam{OfList: Contents{
 						{
 							OfToolResult: &ToolUseResultContent{
-								ToolUseID: nativeMessage.OfFunctionCallOutput.CallID,
+								ToolUseID: responses2.SafeToolCallID(nativeMessage.OfFunctionCallOutput.CallID, 0),
 								Content:   ContentUnionParam{OfList: output},
 								IsError:   nil,
 							},
@@ -365,7 +375,15 @@ func NativeMessagesToMessage(in responses2.InputUnion) []MessageUnion {
 
 			// Reasoning can be thinking or redacted_thinking
 			if nativeMessage.OfReasoning != nil {
+				// Unsigned reasoning (another provider's) can't be a thinking
+				// block, so it goes in as marked text.
 				if nativeMessage.OfReasoning.EncryptedContent == nil || *nativeMessage.OfReasoning.EncryptedContent == "" {
+					if text := responses2.ReasoningText(nativeMessage.OfReasoning); text != "" {
+						out = append(out, MessageUnion{
+							Role:    RoleAssistant,
+							Content: ContentUnionParam{OfList: Contents{{OfText: &TextContent{Text: text}}}},
+						})
+					}
 					continue
 				}
 

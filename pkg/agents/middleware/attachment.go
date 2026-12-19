@@ -101,7 +101,7 @@ func (h *AttachmentMiddleware) WrapModelCall(next agents.ModelCallFunc) agents.M
 	return func(ctx context.Context, call *agents.ModelCall, request *responses.Request) (*responses.Response, error) {
 		namespace, sessionID := "", ""
 		if call != nil {
-			namespace, sessionID = call.Namespace, call.SessionID
+			namespace, sessionID = call.Namespace, call.ConversationID
 		}
 		if request != nil {
 			prepared, err := h.prepareAttachmentReferences(ctx, namespace, sessionID, request)
@@ -333,7 +333,7 @@ func (h *AttachmentMiddleware) WrapToolCall(next agents.ToolCallFunc) agents.Too
 		}
 		namespace, sessionID := "", ""
 		if call != nil {
-			namespace, sessionID = call.Namespace, call.SessionID
+			namespace, sessionID = call.Namespace, call.ConversationID
 		}
 		return h.externalize(ctx, namespace, sessionID, result)
 	}

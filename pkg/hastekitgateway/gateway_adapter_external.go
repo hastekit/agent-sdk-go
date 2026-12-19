@@ -12,6 +12,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/decisions"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/embeddings"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_edit"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_generation"
@@ -596,5 +597,48 @@ func (p *ExternalLLMGateway) NewImageEdit(ctx context.Context, providerName llm.
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 
+	return &nativeResp, nil
+}
+
+// NewDecision sends a decision request to the agent-server's gateway.
+func (p *ExternalLLMGateway) NewDecision(ctx context.Context, providerName llm.ProviderName, key string, req *decisions.Request) (*decisions.Response, error) {
+	routed := *req
+	routed.Model = fmt.Sprintf("%s:%s", providerName, req.Model)
+
+	payload, err := sonic.Marshal(&routed)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint+"/api/gateway/decisions", bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	carrier := propagation.MapCarrier{}
+	otel.GetTextMapPropagator().Inject(ctx, carrier)
+	for k, v := range carrier {
+		httpReq.Header.Add(k, v)
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("x-virtual-key", key)
+
+	resp, err := p.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		var errResp map[string]any
+		_ = utils.DecodeJSON(resp.Body, &errResp)
+		return nil, fmt.Errorf("gateway error (status %d): %v", resp.StatusCode, errResp)
+	}
+
+	var nativeResp decisions.Response
+	if err := utils.DecodeJSON(resp.Body, &nativeResp); err != nil {
+		return nil, fmt.Errorf("failed to decode response: %w", err)
+	}
 	return &nativeResp, nil
 }

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+
 	"golang.org/x/oauth2"
 )
 
@@ -87,9 +89,9 @@ func (a authorizationAttempt) oauth2Config(server oauthServer, secret string) oa
 // oauthHandler runs authorizations; grants go to the provider's credential
 // store, and attempts are sealed into their OAuth states.
 type oauthHandler struct {
-	provider  *OAuthCredentialProvider
-	client    *Client
-	namespace func(*http.Request) (string, error)
+	provider *OAuthCredentialProvider
+	client   *Client
+	scope    func(*http.Request) (agents.Scope, error)
 }
 
 // resolveServer authenticates the requester and finds the OAuth server the
@@ -98,13 +100,14 @@ func (h *oauthHandler) resolveServer(w http.ResponseWriter, r *http.Request) (st
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 
-	namespace, err := h.namespace(r)
-	if err != nil || strings.TrimSpace(namespace) == "" {
+	scope, err := h.scope(r)
+	if err != nil {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return "", oauthServer{}, false
 	}
+	namespace := scope.Namespace
 
-	resolved, err := h.client.listServerConfigs(r.Context(), namespace, nil)
+	resolved, err := h.client.listServerConfigs(r.Context(), scope)
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)
 		return "", oauthServer{}, false

@@ -220,7 +220,7 @@ func TestToolPrefixCallsServerUnderItsOwnName(t *testing.T) {
 
 	// The model-facing path: whatever ListTools advertised is what comes back as
 	// the call's name.
-	tools, err := client.ListTools(ctx, "default", nil)
+	tools, err := client.ListTools(ctx, agents.Scope{Namespace: "default"})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	require.Equal(t, "xyz__echo", tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
@@ -232,7 +232,7 @@ func TestToolPrefixCallsServerUnderItsOwnName(t *testing.T) {
 
 	// The durable-runtime path: the tool crosses the boundary as data alongside
 	// the call, so its own name is already in hand and nothing is resolved here.
-	res, err = client.CallToolDirect(ctx, nil, tools[0].GetToolDescriptor(), echoCall("xyz__echo"))
+	res, err = client.CallToolDirect(ctx, tools[0].GetToolDescriptor(), echoCall("xyz__echo"))
 	require.NoError(t, err)
 	require.NotNil(t, res.FunctionCallOutputMessage)
 	assert.Equal(t, "called as echo", *res.FunctionCallOutputMessage.Output.OfString)
@@ -262,7 +262,7 @@ func TestSchemaCacheIsSharedAcrossPrefixes(t *testing.T) {
 		client := newPrefixed(prefix)
 
 		for pass := range 2 { // the second pass reads the cache
-			tools, err := client.ListTools(ctx, "default", nil)
+			tools, err := client.ListTools(ctx, agents.Scope{Namespace: "default"})
 			require.NoError(t, err)
 			require.Len(t, tools, 1)
 
@@ -290,11 +290,11 @@ func TestCallToolDirectNeedsTheTool(t *testing.T) {
 	client, err := newServer(ctx, "prefix", url, withTransport("streamable-http"), withToolPrefix("xyz__"))
 	require.NoError(t, err)
 
-	_, err = client.CallToolDirect(ctx, nil, nil, echoCall("xyz__echo"))
+	_, err = client.CallToolDirect(ctx, nil, echoCall("xyz__echo"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "xyz__echo")
 
-	_, err = client.CallToolDirect(ctx, nil, &agents.BaseTool{}, echoCall("xyz__echo"))
+	_, err = client.CallToolDirect(ctx, &agents.BaseTool{}, echoCall("xyz__echo"))
 	require.Error(t, err, "a tool with no name of its own is no better than none")
 
 	assert.Empty(t, namesSeen(), "nothing reached the server")

@@ -470,8 +470,8 @@ type pickedSkills struct {
 	names []string
 }
 
-func (s pickedSkills) ListSkills(ctx context.Context, namespace string, runContext map[string]any) ([]agents.Skill, error) {
-	listed, err := s.store.ListSkills(ctx, namespace, runContext)
+func (s pickedSkills) ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error) {
+	listed, err := s.store.ListSkills(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -485,11 +485,11 @@ func (s pickedSkills) ListSkills(ctx context.Context, namespace string, runConte
 	return picked, nil
 }
 
-func (s pickedSkills) ReadSkill(ctx context.Context, namespace string, runContext map[string]any, name, file string) (string, error) {
+func (s pickedSkills) ReadSkill(ctx context.Context, scope agents.Scope, name, file string) (string, error) {
 	if !slices.Contains(s.names, name) {
 		return "", fmt.Errorf("skill %q is not one of the agent's", name)
 	}
-	return s.store.ReadSkill(ctx, namespace, runContext, name, file)
+	return s.store.ReadSkill(ctx, scope, name, file)
 }
 
 // MCPClient reaches a config's connectors: the picked ones and no others,
@@ -508,8 +508,8 @@ func (b *Builder) MCPClient(picks map[string]mcpclient.ToolFilter) agents.MCPCli
 // grants and checks stay its owner's.
 type alwaysOnConnectors struct{ client *mcpclient.Client }
 
-func (c alwaysOnConnectors) ListTools(ctx context.Context, namespace string, runContext map[string]any, _ ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
-	return c.client.ListTools(ctx, namespace, runContext)
+func (c alwaysOnConnectors) ListTools(ctx context.Context, scope agents.Scope, _ ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+	return c.client.ListTools(ctx, scope)
 }
 
 func (c alwaysOnConnectors) CallTool(ctx context.Context, descriptor *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -518,8 +518,8 @@ func (c alwaysOnConnectors) CallTool(ctx context.Context, descriptor *agents.Bas
 
 // ListServers lists the agent's servers without connecting, every one always
 // on, as a UI offering them shows them.
-func (c alwaysOnConnectors) ListServers(ctx context.Context, namespace string, runContext map[string]any) ([]mcpclient.ListedServer, error) {
-	listed, err := c.client.ListServers(ctx, namespace, runContext)
+func (c alwaysOnConnectors) ListServers(ctx context.Context, scope agents.Scope) ([]mcpclient.ListedServer, error) {
+	listed, err := c.client.ListServers(ctx, scope)
 	for i := range listed {
 		listed[i].AlwaysOn = true
 	}

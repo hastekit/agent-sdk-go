@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,11 +31,15 @@ func testWorkflowHandler(t *testing.T, config HTTPConfig) *HTTPHandler {
 	t.Helper()
 	registry := NewRegistry()
 	require.NoError(t, registry.Register("review", registryGraph(t)))
-	config.NamespaceResolver = func(r *http.Request) (string, error) { return r.Header.Get("X-Namespace"), nil }
+	if config.PrincipalResolver == nil {
+		config.PrincipalResolver = func(r *http.Request) (agents.Principal, error) {
+			return agents.Principal{Namespace: r.Header.Get("X-Namespace")}, nil
+		}
+	}
 	return NewHTTPHandler(registry, config)
 }
 func TestWorkflowHTTPStartStatusResumeAndIsolation(t *testing.T) {
-	h := testWorkflowHandler(t, HTTPConfig{RunContextResolver: func(*http.Request) (map[string]any, error) { return map[string]any{"token": "private-token"}, nil }})
+	h := testWorkflowHandler(t, HTTPConfig{ForwardedPropsResolver: func(*http.Request) (map[string]any, error) { return map[string]any{"token": "private-token"}, nil }})
 	list := requestWorkflow(h, "GET", "/workflows", "a", "")
 	require.Equal(t, 200, list.Code)
 	require.JSONEq(t, `{"workflows":["review"]}`, list.Body.String())
@@ -66,7 +71,7 @@ func TestWorkflowHTTPRejectsClientCheckpoints(t *testing.T) {
 		require.Equal(t, 400, w.Code, body)
 	}
 	require.Equal(t, 404, requestWorkflow(h, "POST", "/workflows/missing/runs", "a", `{"input":{}}`).Code)
-	denied := NewHTTPHandler(NewRegistry(), HTTPConfig{NamespaceResolver: func(*http.Request) (string, error) { return "", errors.New("secret") }})
+	denied := NewHTTPHandler(NewRegistry(), HTTPConfig{PrincipalResolver: func(*http.Request) (agents.Principal, error) { return agents.Principal{}, errors.New("secret") }})
 	w := requestWorkflow(denied, "GET", "/workflows", "", "")
 	require.Equal(t, 403, w.Code)
 	require.NotContains(t, w.Body.String(), "secret")

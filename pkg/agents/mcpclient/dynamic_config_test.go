@@ -46,7 +46,7 @@ func TestOAuthConfigEditsReplacePooledSessions(t *testing.T) {
 			}
 			saveGrant("old-account")
 			client := NewClient(store, WithCredentials(provider))
-			_, tools, err := client.ListTools(t.Context(), "alice", nil)
+			_, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "alice"})
 			require.NoError(t, err)
 			require.Len(t, tools, 1)
 			original := tools[0]
@@ -58,7 +58,7 @@ func TestOAuthConfigEditsReplacePooledSessions(t *testing.T) {
 				require.Equal(t, "Bearer "+wantToken, *result.Output.OfString)
 				current, err := client.build(t.Context(), config)
 				require.NoError(t, err)
-				conn, err := current.connFor(t.Context(), "alice", nil)
+				conn, err := current.connFor(t.Context(), agents.Scope{Namespace: "alice"})
 				require.NoError(t, err)
 				session, release, err := globalPool.Checkout(t.Context(), conn)
 				require.NoError(t, err)
@@ -76,7 +76,7 @@ func TestOAuthConfigEditsReplacePooledSessions(t *testing.T) {
 			saveGrant("new-account")
 			currentSession := execute(original, "new-account")
 			require.NotSame(t, originalSession, currentSession)
-			_, tools, err = client.ListTools(t.Context(), "alice", nil)
+			_, tools, err = client.ListTools(t.Context(), agents.Scope{Namespace: "alice"})
 			require.NoError(t, err)
 			require.Len(t, tools, 1)
 			require.Same(t, currentSession, execute(tools[0], "new-account"))
@@ -98,7 +98,7 @@ func TestFilterEditsRevokePreviouslyListedTools(t *testing.T) {
 			config := catalogConfig("filter-edit", catalogServer(t, "executed-write"))
 			require.NoError(t, store.Put(t.Context(), "", config))
 			client := NewClient(store)
-			_, tools, err := client.ListTools(t.Context(), "alice", nil)
+			_, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "alice"})
 			require.NoError(t, err)
 			var write agents.Tool
 			for _, tool := range tools {

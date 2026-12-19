@@ -130,6 +130,17 @@ type StreamBroker interface {
 	// for the channel. Empty slice if nothing queued.
 	DrainMessages(ctx context.Context, channel string) ([]history.Message, error)
 
+	// DrainOrFinish is the DrainMessages of a run with nothing left to do: if
+	// it finds nothing, the run is finishing from then on, in one step, and
+	// never reads its queue again. JoinRun and RunClaimBroker.EnqueueOrStart
+	// wait such a run out instead of queueing on it.
+	DrainOrFinish(ctx context.Context, channel string) ([]history.Message, error)
+
+	// JoinRun queues msg, which carries no tool outputs, for the run going on
+	// channel, and reports whether it did. It reports false when none is
+	// going, after waiting (bounded) for one that is finishing.
+	JoinRun(ctx context.Context, channel string, msg history.Message) (joined bool, err error)
+
 	// IsActive reports whether the channel has an in-flight run — used
 	// by the gateway to decide between enqueueing onto an existing
 	// stream and starting a fresh one. A channel is active once
@@ -169,12 +180,14 @@ type RunClaimBroker interface {
 	//   - if a run is already live on the channel, it appends msgs to the
 	//     run's queue (tool outputs as EnqueueMessage keeps them) and
 	//     returns started=false;
-	//   - if that run has already published its end, it waits (bounded) for
+	//   - if that run is finishing (DrainOrFinish), it waits (bounded) for
 	//     the run to release the channel, so a turn sent in answer to the
 	//     end starts the next run instead of joining one that is finishing;
 	//   - otherwise it claims the channel, resets any stale transcript /
 	//     queue / stop state, and returns started=true — the caller then
-	//     Subscribes and runs with msgs as the run's input.
+	//     Subscribes and runs with msgs as the run's input. Background task
+	//     results a failed or stopped run left on the queue stay on it, for
+	//     this run: nothing would deliver them again.
 	// The claim is released by Close.
 	EnqueueOrStart(ctx context.Context, streamID string, msgs []history.Message) (started bool, err error)
 }

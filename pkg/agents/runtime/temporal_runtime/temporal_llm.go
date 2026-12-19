@@ -2,6 +2,8 @@ package temporal_runtime
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
@@ -16,6 +18,18 @@ import (
 // already reached the client, or a middleware's own error, which would only be
 // refused again — see agents.IsTerminalModelCallError.
 const ModelCallFailedErrorType = "ModelCallFailed"
+
+// ContextOverflowErrorType marks an LLM activity the provider refused as too
+// long for the model. Retrying the same prompt would only be refused again;
+// the workflow compacts instead (see llm.ErrContextOverflow).
+const ContextOverflowErrorType = "ContextOverflow"
+
+// isContextOverflow reports whether an activity failed with
+// ContextOverflowErrorType.
+func isContextOverflow(err error) bool {
+	var appErr *temporal.ApplicationError
+	return errors.As(err, &appErr) && appErr.Type() == ContextOverflowErrorType
+}
 
 type TemporalLLM struct {
 	wrappedLLM llm.Provider
@@ -73,6 +87,9 @@ func (l *TemporalLLM) NewStreamingResponsesActivity(ctx context.Context, in *res
 		// middleware's own refusal must not be restarted by activity retries.
 		// Stops retain their own error type; a provider's failure stays
 		// retryable, as any activity failure is.
+		if !stoppedWork(err) && llm.IsContextOverflow(err) {
+			return nil, temporal.NewNonRetryableApplicationError(err.Error(), ContextOverflowErrorType, nil)
+		}
 		if !stoppedWork(err) && agents.IsTerminalModelCallError(err) {
 			return nil, temporal.NewNonRetryableApplicationError(err.Error(), ModelCallFailedErrorType, nil)
 		}
@@ -106,6 +123,9 @@ func (l *TemporalLLMProxy) NewStreamingResponses(ctx context.Context, call *agen
 		// failing it — the error type is all that survives the boundary.
 		if wasCancelled(err) {
 			return nil, agents.ErrModelCallStopped
+		}
+		if isContextOverflow(err) {
+			return nil, fmt.Errorf("%w: %w", llm.ErrContextOverflow, err)
 		}
 		return nil, err
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/speech"
 	"github.com/hastekit/agent-sdk-go/pkg/genai"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -18,23 +19,21 @@ import (
 
 var tracer = otel.Tracer("LLMGateway")
 
-// addToSpan stamps the caller's gateway context — tenant, session, whatever
-// AddContext was given — onto the request span.
-func addToSpan(ctx context.Context, span trace.Span) {
-	if span == nil {
+// addToSpan stamps who the request is for onto its span: principal.id,
+// principal.namespace, and principal.<key> for each attribute.
+func addToSpan(span trace.Span, who principal.Principal) {
+	if span == nil || who.IsZero() {
 		return
 	}
-
-	values := gateway.GetContext(ctx)
-	if len(values) == 0 {
-		return
+	if who.ID != "" {
+		span.SetAttributes(attribute.String("principal.id", who.ID))
 	}
-
-	attributes := make([]attribute.KeyValue, 0, len(values))
-	for k, v := range values {
-		attributes = append(attributes, attribute.String(k, v))
+	if who.Namespace != "" {
+		span.SetAttributes(attribute.String("principal.namespace", who.Namespace))
 	}
-	span.SetAttributes(attributes...)
+	for k, v := range who.Attributes {
+		span.SetAttributes(attribute.String("principal."+k, v))
+	}
 }
 
 // Tracing emits one OpenTelemetry span per LLM gateway request, following the
@@ -107,7 +106,7 @@ func startLLMSpan(ctx context.Context, providerName llm.ProviderName, r *llm.Req
 	model := r.GetRequestedModel()
 
 	ctx, span := tracer.Start(ctx, op+" "+model)
-	addToSpan(ctx, span)
+	addToSpan(span, r.Principal)
 	span.SetAttributes(
 		attribute.String(genai.AttrOperationName, op),
 		attribute.String(genai.AttrProviderName, string(providerName)),
@@ -149,6 +148,8 @@ func operationAndType(r *llm.Request, streaming bool) (op, reqType string) {
 		return genai.OpImageGeneration, genai.RequestTypeImageGeneration
 	case r.OfImageEdit != nil:
 		return genai.OpImageEdit, genai.RequestTypeImageEdit
+	case r.OfDecision != nil:
+		return genai.OpDecision, genai.RequestTypeDecision
 	}
 	return genai.OpChat, ""
 }
@@ -268,6 +269,18 @@ func setResponseAttributes(span trace.Span, resp *llm.Response) {
 		if out.Usage != nil {
 			// Embeddings only consume input tokens.
 			span.SetAttributes(attribute.Int64(genai.AttrUsageInputTokens, out.Usage.PromptTokens))
+		}
+
+	case resp.OfDecision != nil:
+		out := resp.OfDecision
+		span.SetAttributes(
+			attribute.String(genai.AttrResponseModel, out.Model),
+			attribute.Int(genai.AttrUsageInputTokens, out.Usage.InputTokens),
+			attribute.Int(genai.AttrCachedInputTokens, out.Usage.CachedInputTokens),
+			attribute.Int(genai.AttrUsageOutputTokens, out.Usage.OutputTokens),
+		)
+		if out.ID != "" {
+			span.SetAttributes(attribute.String(genai.AttrResponseID, out.ID))
 		}
 	}
 }
