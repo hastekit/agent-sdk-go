@@ -15,6 +15,7 @@ package openaicompat
 
 import (
 	"github.com/bytedance/sonic"
+	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
 // ChatRequest is the OpenAI /chat/completions request body. Only the fields
@@ -70,11 +71,11 @@ func StringContent(s string) Content {
 // non-addressable values.
 func (c Content) MarshalJSON() ([]byte, error) {
 	if c.OfString != nil {
-		return sonic.Marshal(*c.OfString)
+		return utils.MarshalJSON(*c.OfString)
 	}
 
 	if c.OfParts != nil {
-		return sonic.Marshal(c.OfParts)
+		return utils.MarshalJSON(c.OfParts)
 	}
 
 	return []byte("null"), nil

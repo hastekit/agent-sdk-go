@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	responses2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
@@ -132,7 +131,7 @@ func (content *Content) ToNativeMessage() responses2.InputMessageUnion {
 
 	for _, part := range content.Parts {
 		if part.FunctionCall != nil {
-			args, err := sonic.Marshal(part.FunctionCall.Args)
+			args, err := utils.MarshalJSON(part.FunctionCall.Args)
 			if err != nil {
 				args = []byte("{}")
 			}
@@ -232,7 +231,7 @@ func (in *Response) ToNativeResponse() *responses2.Response {
 		}
 
 		if part.FunctionCall != nil {
-			args, err := sonic.Marshal(part.FunctionCall.Args)
+			args, err := utils.MarshalJSON(part.FunctionCall.Args)
 			if err != nil {
 				args = []byte("{}")
 			}
@@ -581,7 +580,7 @@ func (c *ResponseChunkToNativeResponseChunkConverter) completeTextPart() []*resp
 func (c *ResponseChunkToNativeResponseChunkConverter) handleFunctionCallPart(part *Part) []*responses2.ResponseChunk {
 	var out []*responses2.ResponseChunk
 
-	args, _ := sonic.Marshal(part.FunctionCall.Args)
+	args, _ := utils.MarshalJSON(part.FunctionCall.Args)
 	if args == nil {
 		args = []byte("{}")
 	}

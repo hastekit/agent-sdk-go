@@ -216,7 +216,7 @@ func (msg *MessageUnion) ToNativeMessage() responses2.InputMessageUnion {
 	contents := responses2.InputContent{}
 	for _, content := range msg.Content.OfList {
 		if content.OfToolUse != nil {
-			argsBuf, err := sonic.Marshal(content.OfToolUse.Input)
+			argsBuf, err := utils.MarshalJSON(content.OfToolUse.Input)
 			if err != nil {
 				argsBuf = []byte("{}")
 			}
@@ -398,7 +398,7 @@ func (in *Response) ToNativeResponse() *responses2.Response {
 		}
 
 		if content.OfToolUse != nil {
-			args, err := sonic.Marshal(content.OfToolUse.Input)
+			args, err := utils.MarshalJSON(content.OfToolUse.Input)
 			if err != nil {
 				args = []byte("{}")
 			}
@@ -633,7 +633,7 @@ func (c *ResponseChunkToNativeResponseChunkConverter) handleTextBlockStart() []*
 }
 
 func (c *ResponseChunkToNativeResponseChunkConverter) handleToolUseBlockStart(toolUse *ToolUseContent) []*responses2.ResponseChunk {
-	args, _ := sonic.Marshal(toolUse.Input)
+	args, _ := utils.MarshalJSON(toolUse.Input)
 	if args == nil {
 		args = []byte("{}")
 	}

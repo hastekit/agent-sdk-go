@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/bytedance/sonic"
+	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
 type Request struct {
@@ -38,7 +39,7 @@ type ExtraFields struct {
 }
 
 func (e *ExtraFields) AsMap() map[string]any {
-	buf, err := sonic.Marshal(e)
+	buf, err := utils.MarshalJSON(e)
 	if err != nil {
 		return nil
 	}
@@ -53,8 +54,8 @@ func (e *ExtraFields) AsMap() map[string]any {
 }
 
 type CacheControlParams struct {
-	Type string `json:"type"` // "ephemeral"
-	TTL  string `json:"ttl"`  // "1h"
+	Type string `json:"type"`          // "ephemeral"
+	TTL  string `json:"ttl,omitempty"` // "5m" (Anthropic's default) or "1h"
 }
 
 type MessageUnion struct {
@@ -87,11 +88,11 @@ func (u *ContentUnionParam) UnmarshalJSON(data []byte) error {
 
 func (u *ContentUnionParam) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfList != nil {
-		return sonic.Marshal(u.OfList)
+		return utils.MarshalJSON(u.OfList)
 	}
 
 	return nil, nil
@@ -176,43 +177,43 @@ func (u *ContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *ContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfText != nil {
-		return sonic.Marshal(u.OfText)
+		return utils.MarshalJSON(u.OfText)
 	}
 
 	if u.OfImage != nil {
-		return sonic.Marshal(u.OfImage)
+		return utils.MarshalJSON(u.OfImage)
 	}
 
 	if u.OfToolUse != nil {
-		return sonic.Marshal(u.OfToolUse)
+		return utils.MarshalJSON(u.OfToolUse)
 	}
 
 	if u.OfToolResult != nil {
-		return sonic.Marshal(u.OfToolResult)
+		return utils.MarshalJSON(u.OfToolResult)
 	}
 
 	if u.OfThinking != nil {
-		return sonic.Marshal(u.OfThinking)
+		return utils.MarshalJSON(u.OfThinking)
 	}
 
 	if u.OfRedactedThinking != nil {
-		return sonic.Marshal(u.OfRedactedThinking)
+		return utils.MarshalJSON(u.OfRedactedThinking)
 	}
 
 	if u.OfServerToolUse != nil {
-		return sonic.Marshal(u.OfServerToolUse)
+		return utils.MarshalJSON(u.OfServerToolUse)
 	}
 
 	if u.OfWebSearchResult != nil {
-		return sonic.Marshal(u.OfWebSearchResult)
+		return utils.MarshalJSON(u.OfWebSearchResult)
 	}
 
 	if u.OfBashCodeExecutionToolResult != nil {
-		return sonic.Marshal(u.OfBashCodeExecutionToolResult)
+		return utils.MarshalJSON(u.OfBashCodeExecutionToolResult)
 	}
 
 	if u.OfDocument != nil {
-		return sonic.Marshal(u.OfDocument)
+		return utils.MarshalJSON(u.OfDocument)
 	}
 
 	return nil, nil
@@ -222,6 +223,8 @@ type TextContent struct {
 	Type      ContentTypeText `json:"type"` // "text"
 	Text      string          `json:"text"`
 	Citations []Citation      `json:"citations,omitempty"`
+
+	CacheControl *CacheControlParams `json:"cache_control,omitempty"`
 }
 
 type Citation struct {
@@ -378,15 +381,15 @@ func (u *ToolUnion) UnmarshalJSON(data []byte) error {
 
 func (u *ToolUnion) MarshalJSON() ([]byte, error) {
 	if u.OfCustomTool != nil {
-		return sonic.Marshal(u.OfCustomTool)
+		return utils.MarshalJSON(u.OfCustomTool)
 	}
 
 	if u.OfWebSearchTool != nil {
-		return sonic.Marshal(u.OfWebSearchTool)
+		return utils.MarshalJSON(u.OfWebSearchTool)
 	}
 
 	if u.OfCodeExecutionTool != nil {
-		return sonic.Marshal(u.OfCodeExecutionTool)
+		return utils.MarshalJSON(u.OfCodeExecutionTool)
 	}
 
 	return nil, nil

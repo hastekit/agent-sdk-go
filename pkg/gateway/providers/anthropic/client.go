@@ -51,7 +51,7 @@ func NewClient(opts *ClientOptions) *Client {
 func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*responses2.Response, error) {
 	anthropicRequest := anthropic_responses2.NativeRequestToRequest(inp)
 
-	payload, err := sonic.Marshal(anthropicRequest)
+	payload, err := utils.MarshalJSON(anthropicRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*re
 func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Request) (chan *responses2.ResponseChunk, error) {
 	anthropicRequest := anthropic_responses2.NativeRequestToRequest(inp)
 
-	payload, err := sonic.Marshal(anthropicRequest)
+	payload, err := utils.MarshalJSON(anthropicRequest)
 	if err != nil {
 		return nil, err
 	}

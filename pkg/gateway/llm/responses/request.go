@@ -88,11 +88,11 @@ func (u *InputUnion) UnmarshalJSON(data []byte) error {
 
 func (u *InputUnion) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfInputMessageList != nil {
-		return sonic.Marshal(u.OfInputMessageList)
+		return utils.MarshalJSON(u.OfInputMessageList)
 	}
 
 	return nil, nil
@@ -235,43 +235,43 @@ func (u *InputMessageUnion) UnmarshalJSON(data []byte) error {
 
 func (u *InputMessageUnion) MarshalJSON() ([]byte, error) {
 	if u.OfEasyInput != nil {
-		return sonic.Marshal(u.OfEasyInput)
+		return utils.MarshalJSON(u.OfEasyInput)
 	}
 
 	if u.OfInputMessage != nil {
-		return sonic.Marshal(u.OfInputMessage)
+		return utils.MarshalJSON(u.OfInputMessage)
 	}
 
 	if u.OfOutputMessage != nil {
-		return sonic.Marshal(u.OfOutputMessage)
+		return utils.MarshalJSON(u.OfOutputMessage)
 	}
 
 	if u.OfFunctionCall != nil {
-		return sonic.Marshal(u.OfFunctionCall)
+		return utils.MarshalJSON(u.OfFunctionCall)
 	}
 
 	if u.OfFunctionCallInterruptResolution != nil {
-		return sonic.Marshal(u.OfFunctionCallInterruptResolution)
+		return utils.MarshalJSON(u.OfFunctionCallInterruptResolution)
 	}
 
 	if u.OfFunctionCallOutput != nil {
-		return sonic.Marshal(u.OfFunctionCallOutput)
+		return utils.MarshalJSON(u.OfFunctionCallOutput)
 	}
 
 	if u.OfReasoning != nil {
-		return sonic.Marshal(u.OfReasoning)
+		return utils.MarshalJSON(u.OfReasoning)
 	}
 
 	if u.OfImageGenerationCall != nil {
-		return sonic.Marshal(u.OfImageGenerationCall)
+		return utils.MarshalJSON(u.OfImageGenerationCall)
 	}
 
 	if u.OfWebSearchCall != nil {
-		return sonic.Marshal(u.OfWebSearchCall)
+		return utils.MarshalJSON(u.OfWebSearchCall)
 	}
 
 	if u.OfCodeInterpreterCall != nil {
-		return sonic.Marshal(u.OfCodeInterpreterCall)
+		return utils.MarshalJSON(u.OfCodeInterpreterCall)
 	}
 
 	return nil, nil
@@ -399,11 +399,11 @@ func (u *EasyInputContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *EasyInputContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfInputMessageList != nil {
-		return sonic.Marshal(u.OfInputMessageList)
+		return utils.MarshalJSON(u.OfInputMessageList)
 	}
 
 	return nil, nil
@@ -453,19 +453,19 @@ func (u *InputContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *InputContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfInputText != nil {
-		return sonic.Marshal(u.OfInputText)
+		return utils.MarshalJSON(u.OfInputText)
 	}
 
 	if u.OfOutputText != nil {
-		return sonic.Marshal(u.OfOutputText)
+		return utils.MarshalJSON(u.OfOutputText)
 	}
 
 	if u.OfInputImage != nil {
-		return sonic.Marshal(u.OfInputImage)
+		return utils.MarshalJSON(u.OfInputImage)
 	}
 
 	if u.OfInputFile != nil {
-		return sonic.Marshal(u.OfInputFile)
+		return utils.MarshalJSON(u.OfInputFile)
 	}
 
 	return nil, nil
@@ -540,11 +540,11 @@ func (u *FunctionCallOutputContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *FunctionCallOutputContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfList != nil {
-		return sonic.Marshal(u.OfList)
+		return utils.MarshalJSON(u.OfList)
 	}
 
 	return nil, nil
@@ -587,19 +587,19 @@ func (u *ToolUnion) UnmarshalJSON(data []byte) error {
 
 func (u *ToolUnion) MarshalJSON() ([]byte, error) {
 	if u.OfFunction != nil {
-		return sonic.Marshal(u.OfFunction)
+		return utils.MarshalJSON(u.OfFunction)
 	}
 
 	if u.OfImageGeneration != nil {
-		return sonic.Marshal(u.OfImageGeneration)
+		return utils.MarshalJSON(u.OfImageGeneration)
 	}
 
 	if u.OfWebSearch != nil {
-		return sonic.Marshal(u.OfWebSearch)
+		return utils.MarshalJSON(u.OfWebSearch)
 	}
 
 	if u.OfCodeExecution != nil {
-		return sonic.Marshal(u.OfCodeExecution)
+		return utils.MarshalJSON(u.OfCodeExecution)
 	}
 
 	return nil, nil
@@ -676,19 +676,19 @@ func (u *WebSearchCallActionUnion) UnmarshalJSON(data []byte) error {
 
 func (u *WebSearchCallActionUnion) MarshalJSON() ([]byte, error) {
 	if u.OfSearch != nil {
-		return sonic.Marshal(u.OfSearch)
+		return utils.MarshalJSON(u.OfSearch)
 	}
 
 	if u.OfOpenPage != nil {
-		return sonic.Marshal(u.OfOpenPage)
+		return utils.MarshalJSON(u.OfOpenPage)
 	}
 
 	if u.OfFind != nil {
-		return sonic.Marshal(u.OfFind)
+		return utils.MarshalJSON(u.OfFind)
 	}
 
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	return nil, nil
@@ -746,11 +746,11 @@ func (u *CodeExecutionToolContainerUnion) UnmarshalJSON(data []byte) error {
 
 func (u *CodeExecutionToolContainerUnion) MarshalJSON() ([]byte, error) {
 	if u.ContainerID != nil {
-		return sonic.Marshal(u.ContainerID)
+		return utils.MarshalJSON(u.ContainerID)
 	}
 
 	if u.ContainerConfig != nil {
-		return sonic.Marshal(u.ContainerConfig)
+		return utils.MarshalJSON(u.ContainerConfig)
 	}
 
 	return nil, nil

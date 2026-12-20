@@ -57,7 +57,7 @@ func NewClient(opts *ClientOptions) *Client {
 func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*responses2.Response, error) {
 	xaiRequest := xai_responses2.NativeRequestToRequest(inp)
 
-	payload, err := sonic.Marshal(xaiRequest)
+	payload, err := utils.MarshalJSON(xaiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*re
 func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Request) (chan *responses2.ResponseChunk, error) {
 	xaiRequest := xai_responses2.NativeRequestToRequest(inp)
 
-	payload, err := sonic.Marshal(xaiRequest)
+	payload, err := utils.MarshalJSON(xaiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Requ
 func (c *Client) NewSpeech(ctx context.Context, in *speech2.Request) (*speech2.Response, error) {
 	xaiRequest := xai_speech.NativeRequestToRequest(in)
 
-	payload, err := sonic.Marshal(xaiRequest)
+	payload, err := utils.MarshalJSON(xaiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +181,7 @@ func (c *Client) NewSpeech(ctx context.Context, in *speech2.Request) (*speech2.R
 func (c *Client) NewImageGeneration(ctx context.Context, in *image_generation2.Request) (*image_generation2.Response, error) {
 	xaiRequest := xai_image_generation.NativeRequestToRequest(in)
 
-	payload, err := sonic.Marshal(xaiRequest)
+	payload, err := utils.MarshalJSON(xaiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (c *Client) NewImageGeneration(ctx context.Context, in *image_generation2.R
 func (c *Client) NewImageEdit(ctx context.Context, in *image_edit2.Request) (*image_edit2.Response, error) {
 	xaiRequest := xai_image_edit.NativeRequestToRequest(in)
 
-	payload, err := sonic.Marshal(xaiRequest)
+	payload, err := utils.MarshalJSON(xaiRequest)
 	if err != nil {
 		return nil, err
 	}
