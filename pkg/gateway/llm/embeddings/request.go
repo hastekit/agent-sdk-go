@@ -38,11 +38,11 @@ func (u *InputUnion) UnmarshalJSON(data []byte) error {
 
 func (u *InputUnion) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfList != nil {
-		return sonic.Marshal(u.OfList)
+		return utils.MarshalJSON(u.OfList)
 	}
 
 	return nil, nil

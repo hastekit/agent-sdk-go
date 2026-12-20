@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/anthropic"
@@ -37,7 +38,19 @@ func toolCallHistory() *responses.Request {
 			"additionalProperties": false,
 			"required":             []string{"channel"},
 			"properties": map[string]any{
-				"channel": property("c"), "start": property("s"), "end": property("e"), "filters": property("f"),
+				"channel": property("c"), "start": property("s"), "end": property("e"),
+				"filters": map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"genre": property("g"), "rating": property("r"), "language": property("l")},
+				},
+				"items": map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/item"}},
+			},
+			"$defs": map[string]any{
+				"item": map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"title": property("t"), "duration": property("d"), "slot": property("s")},
+				},
+				"other": property("o"),
 			},
 		}
 	}
@@ -53,6 +66,16 @@ func toolCallHistory() *responses.Request {
 				Role:    constants.RoleUser,
 				Content: responses.EasyInputContentUnion{OfString: utils.Ptr("What is on?")},
 			}},
+			{OfOutputMessage: &responses.OutputMessage{
+				ID: "msg_1", Role: constants.RoleAssistant,
+				Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{
+					Text: "Let me look.",
+					Annotations: []responses.Annotation{{
+						Type: "url_citation", URL: "https://example.com",
+						ExtraParams: map[string]any{"a": 1, "b": 2, "c": 3, "d": 4},
+					}},
+				}}},
+			}},
 			{OfFunctionCall: &responses.FunctionCallMessage{
 				ID: "fc_1", CallID: "call_1", Name: "search", Arguments: toolCallArguments,
 			}},
@@ -65,8 +88,30 @@ func toolCallHistory() *responses.Request {
 			Text: &responses.TextFormat{Format: map[string]any{
 				"type": "json_schema", "name": "out", "strict": false, "schema": schema(),
 			}},
-			Metadata: map[string]string{"a": "1", "b": "2", "c": "3", "d": "4"},
+			Metadata:    map[string]string{"a": "1", "b": "2", "c": "3", "d": "4"},
+			ExtraFields: map[string]any{"e": 1, "f": 2, "g": map[string]any{"h": 1, "i": 2, "j": 3}},
 		},
+	}
+}
+
+type chatCompletionProvider interface {
+	NewChatCompletion(ctx context.Context, in *chat_completion.Request) (*chat_completion.Response, error)
+	NewStreamingChatCompletion(ctx context.Context, in *chat_completion.Request) (chan *chat_completion.ResponseChunk, error)
+}
+
+func chatCompletionHistory() *chat_completion.Request {
+	in := toolCallHistory()
+	return &chat_completion.Request{
+		Model: "test-model",
+		Messages: []chat_completion.ChatCompletionMessageUnion{{OfUser: &chat_completion.UserChatCompletionMessageUnion{
+			Role:    constants.RoleUser,
+			Content: chat_completion.UserMessageContentUnion{OfString: utils.Ptr("What is on?")},
+		}}},
+		Tools: []any{map[string]any{"type": "function", "function": map[string]any{
+			"name": "search", "description": "Search", "parameters": in.Tools[0].OfFunction.Parameters,
+		}}},
+		ResponseFormat: in.Text.Format,
+		Metadata:       in.Metadata,
 	}
 }
 
@@ -80,30 +125,42 @@ func TestRequestBodyIsDeterministic(t *testing.T) {
 	}))
 	defer server.Close()
 
+	check := func(name string, send func()) {
+		t.Run(name, func(t *testing.T) {
+			var first string
+			for i := range 50 {
+				body = nil
+				send()
+				require.Contains(t, string(body), "channel")
+				if i == 0 {
+					first = string(body)
+				}
+				require.Equal(t, first, string(body), "request %d differs", i)
+			}
+		})
+	}
+
+	ctx := context.Background()
+	openaiClient := openai.NewClient(&openai.ClientOptions{BaseURL: server.URL})
+	openaicompatClient := openaicompat.NewClient(&openaicompat.ClientOptions{BaseURL: server.URL})
+
 	for name, provider := range map[string]responsesProvider{
 		"anthropic":    anthropic.NewClient(&anthropic.ClientOptions{BaseURL: server.URL}),
 		"bedrock":      bedrock.NewClient(&bedrock.ClientOptions{BaseURL: server.URL}),
 		"gemini":       gemini.NewClient(&gemini.ClientOptions{BaseURL: server.URL}),
-		"openai":       openai.NewClient(&openai.ClientOptions{BaseURL: server.URL}),
-		"openaicompat": openaicompat.NewClient(&openaicompat.ClientOptions{BaseURL: server.URL}),
+		"openai":       openaiClient,
+		"openaicompat": openaicompatClient,
 		"xai":          xai.NewClient(&xai.ClientOptions{BaseURL: server.URL}),
 	} {
-		for mode, send := range map[string]func(*responses.Request){
-			"non-streaming": func(in *responses.Request) { _, _ = provider.NewResponses(context.Background(), in) },
-			"streaming":     func(in *responses.Request) { _, _ = provider.NewStreamingResponses(context.Background(), in) },
-		} {
-			t.Run(name+"/"+mode, func(t *testing.T) {
-				var first string
-				for i := range 50 {
-					body = nil
-					send(toolCallHistory())
-					require.Contains(t, string(body), "channel")
-					if i == 0 {
-						first = string(body)
-					}
-					require.Equal(t, first, string(body), "request %d differs", i)
-				}
-			})
-		}
+		check(name+"/responses", func() { _, _ = provider.NewResponses(ctx, toolCallHistory()) })
+		check(name+"/responses-streaming", func() { _, _ = provider.NewStreamingResponses(ctx, toolCallHistory()) })
+	}
+
+	for name, provider := range map[string]chatCompletionProvider{
+		"openai":       openaiClient,
+		"openaicompat": openaicompatClient,
+	} {
+		check(name+"/chat", func() { _, _ = provider.NewChatCompletion(ctx, chatCompletionHistory()) })
+		check(name+"/chat-streaming", func() { _, _ = provider.NewStreamingChatCompletion(ctx, chatCompletionHistory()) })
 	}
 }

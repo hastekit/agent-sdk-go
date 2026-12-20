@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/bytedance/sonic"
+	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
 type Response struct {
@@ -42,11 +43,11 @@ func (u *EmbeddingDataUnion) UnmarshalJSON(data []byte) error {
 
 func (u *EmbeddingDataUnion) MarshalJSON() ([]byte, error) {
 	if u.OfFloat != nil {
-		return sonic.Marshal(u.OfFloat)
+		return utils.MarshalJSON(u.OfFloat)
 	}
 
 	if u.OfBase64 != nil {
-		return sonic.Marshal(u.OfBase64)
+		return utils.MarshalJSON(u.OfBase64)
 	}
 
 	return nil, errors.New("invalid embedding data union")

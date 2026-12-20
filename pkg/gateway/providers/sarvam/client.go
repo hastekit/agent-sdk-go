@@ -10,7 +10,6 @@ import (
 	"mime/multipart"
 	"net/http"
 
-	"github.com/bytedance/sonic"
 	chat_completion2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
 	responses2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	speech2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/speech"
@@ -92,7 +91,7 @@ func (c *Client) NewStreamingChatCompletion(ctx context.Context, in *chat_comple
 func (c *Client) NewSpeech(ctx context.Context, in *speech2.Request) (*speech2.Response, error) {
 	sarvamRequest := sarvam_speech.NativeRequestToRequest(in)
 
-	payload, err := sonic.Marshal(sarvamRequest)
+	payload, err := utils.MarshalJSON(sarvamRequest)
 	if err != nil {
 		return nil, err
 	}
