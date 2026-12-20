@@ -5,6 +5,7 @@ import (
 
 	"github.com/bytedance/sonic"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
+	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
 type Request struct {
@@ -152,27 +153,27 @@ func (u *ChatCompletionMessageUnion) UnmarshalJSON(data []byte) error {
 
 func (u *ChatCompletionMessageUnion) MarshalJSON() ([]byte, error) {
 	if u.OfDeveloper != nil {
-		return sonic.Marshal(u.OfDeveloper)
+		return utils.MarshalJSON(u.OfDeveloper)
 	}
 
 	if u.OfSystem != nil {
-		return sonic.Marshal(u.OfSystem)
+		return utils.MarshalJSON(u.OfSystem)
 	}
 
 	if u.OfUser != nil {
-		return sonic.Marshal(u.OfUser)
+		return utils.MarshalJSON(u.OfUser)
 	}
 
 	if u.OfAssistant != nil {
-		return sonic.Marshal(u.OfAssistant)
+		return utils.MarshalJSON(u.OfAssistant)
 	}
 
 	if u.OfTool != nil {
-		return sonic.Marshal(u.OfTool)
+		return utils.MarshalJSON(u.OfTool)
 	}
 
 	if u.OfFunction != nil {
-		return sonic.Marshal(u.OfFunction)
+		return utils.MarshalJSON(u.OfFunction)
 	}
 
 	return nil, nil
@@ -239,11 +240,11 @@ func (u *DeveloperMessageContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *DeveloperMessageContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfList != nil {
-		return sonic.Marshal(u.OfList)
+		return utils.MarshalJSON(u.OfList)
 	}
 
 	return nil, nil
@@ -272,11 +273,11 @@ func (u *SystemMessageContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *SystemMessageContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfList != nil {
-		return sonic.Marshal(u.OfList)
+		return utils.MarshalJSON(u.OfList)
 	}
 
 	return nil, nil
@@ -305,11 +306,11 @@ func (u *UserMessageContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *UserMessageContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfList != nil {
-		return sonic.Marshal(u.OfList)
+		return utils.MarshalJSON(u.OfList)
 	}
 
 	return nil, nil
@@ -342,11 +343,11 @@ func (u *AssistantMessageContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *AssistantMessageContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfList != nil {
-		return sonic.Marshal(u.OfList)
+		return utils.MarshalJSON(u.OfList)
 	}
 
 	return nil, nil
@@ -396,11 +397,11 @@ func (u *AssistantMessageToolCallUnion) UnmarshalJSON(data []byte) error {
 
 func (u *AssistantMessageToolCallUnion) MarshalJSON() ([]byte, error) {
 	if u.OfFunction.Type != "" {
-		return sonic.Marshal(u.OfFunction)
+		return utils.MarshalJSON(u.OfFunction)
 	}
 
 	if u.OfCustom.Type != "" {
-		return sonic.Marshal(u.OfCustom)
+		return utils.MarshalJSON(u.OfCustom)
 	}
 
 	return nil, nil
@@ -451,11 +452,11 @@ func (u *ToolMessageContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *ToolMessageContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfString != nil {
-		return sonic.Marshal(u.OfString)
+		return utils.MarshalJSON(u.OfString)
 	}
 
 	if u.OfList != nil {
-		return sonic.Marshal(u.OfList)
+		return utils.MarshalJSON(u.OfList)
 	}
 
 	return nil, nil
@@ -500,11 +501,11 @@ func (u *AssistantMessageContentPartUnion) UnmarshalJSON(data []byte) error {
 
 func (u *AssistantMessageContentPartUnion) MarshalJSON() ([]byte, error) {
 	if u.OfText != nil {
-		return sonic.Marshal(u.OfText)
+		return utils.MarshalJSON(u.OfText)
 	}
 
 	if u.OfRefusal != nil {
-		return sonic.Marshal(u.OfRefusal)
+		return utils.MarshalJSON(u.OfRefusal)
 	}
 
 	return nil, nil
@@ -565,19 +566,19 @@ func (u *UserMessageContentPartUnion) UnmarshalJSON(data []byte) error {
 
 func (u *UserMessageContentPartUnion) MarshalJSON() ([]byte, error) {
 	if u.OfText != nil {
-		return sonic.Marshal(u.OfText)
+		return utils.MarshalJSON(u.OfText)
 	}
 
 	if u.OfImageUrl != nil {
-		return sonic.Marshal(u.OfImageUrl)
+		return utils.MarshalJSON(u.OfImageUrl)
 	}
 
 	if u.OfInputAudio != nil {
-		return sonic.Marshal(u.OfInputAudio)
+		return utils.MarshalJSON(u.OfInputAudio)
 	}
 
 	if u.OfFile != nil {
-		return sonic.Marshal(u.OfFile)
+		return utils.MarshalJSON(u.OfFile)
 	}
 
 	return nil, nil

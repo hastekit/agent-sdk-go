@@ -112,6 +112,12 @@ func NativeRequestToRequest(in *responses2.Request) *Request {
 		}
 
 		out.ExtraFields = extraFields
+
+		// The request-level breakpoint follows the last message. A second one here
+		// lets other conversations reuse the tools and system prompt.
+		if len(out.System) > 0 {
+			out.System[len(out.System)-1].CacheControl = extraFields.CacheControl
+		}
 	}
 
 	return out

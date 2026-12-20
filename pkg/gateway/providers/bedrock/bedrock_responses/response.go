@@ -1,9 +1,9 @@
 package bedrock_responses
 
 import (
-	"github.com/bytedance/sonic"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
 // ConverseResponse is the response from the Bedrock Converse API.
@@ -83,7 +83,7 @@ func (r *ConverseResponse) ToNativeResponse(model string) *responses.Response {
 			}
 
 			if block.ToolUse != nil {
-				args, err := sonic.Marshal(block.ToolUse.Input)
+				args, err := utils.MarshalJSON(block.ToolUse.Input)
 				if err != nil {
 					args = []byte("{}")
 				}

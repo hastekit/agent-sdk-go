@@ -8,6 +8,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
+	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
 type Response struct {
@@ -122,27 +123,27 @@ func (u *OutputMessageUnion) UnmarshalJSON(data []byte) error {
 
 func (u *OutputMessageUnion) MarshalJSON() ([]byte, error) {
 	if u.OfOutputMessage != nil {
-		return sonic.Marshal(u.OfOutputMessage)
+		return utils.MarshalJSON(u.OfOutputMessage)
 	}
 
 	if u.OfFunctionCall != nil {
-		return sonic.Marshal(u.OfFunctionCall)
+		return utils.MarshalJSON(u.OfFunctionCall)
 	}
 
 	if u.OfReasoning != nil {
-		return sonic.Marshal(u.OfReasoning)
+		return utils.MarshalJSON(u.OfReasoning)
 	}
 
 	if u.OfImageGenerationCall != nil {
-		return sonic.Marshal(u.OfImageGenerationCall)
+		return utils.MarshalJSON(u.OfImageGenerationCall)
 	}
 
 	if u.OfWebSearchCall != nil {
-		return sonic.Marshal(u.OfWebSearchCall)
+		return utils.MarshalJSON(u.OfWebSearchCall)
 	}
 
 	if u.OfCodeInterpreterCall != nil {
-		return sonic.Marshal(u.OfCodeInterpreterCall)
+		return utils.MarshalJSON(u.OfCodeInterpreterCall)
 	}
 
 	return nil, nil
@@ -201,7 +202,7 @@ func (u *OutputContentUnion) UnmarshalJSON(data []byte) error {
 
 func (u *OutputContentUnion) MarshalJSON() ([]byte, error) {
 	if u.OfOutputText != nil {
-		return sonic.Marshal(u.OfOutputText)
+		return utils.MarshalJSON(u.OfOutputText)
 	}
 
 	return nil, nil

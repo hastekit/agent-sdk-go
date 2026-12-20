@@ -72,7 +72,7 @@ func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*re
 	}
 	endpoint := fmt.Sprintf("%s/models/%s:generateContent", c.opts.BaseURL, model)
 
-	payload, err := sonic.Marshal(in)
+	payload, err := utils.MarshalJSON(in)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Requ
 	}
 	endpoint := fmt.Sprintf("%s/models/%s:streamGenerateContent", c.opts.BaseURL, model)
 
-	payload, err := sonic.Marshal(in)
+	payload, err := utils.MarshalJSON(in)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +223,7 @@ func (c *Client) NewEmbedding(ctx context.Context, inp *embeddings2.Request) (*e
 
 	endpoint := fmt.Sprintf("%s/%s:%s", c.opts.BaseURL, model, action)
 
-	payload, err := sonic.Marshal(geminiRequest)
+	payload, err := utils.MarshalJSON(geminiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +270,7 @@ func (c *Client) NewSpeech(ctx context.Context, inp *speech2.Request) (*speech2.
 	action := "generateContent"
 	endpoint := fmt.Sprintf("%s/%s:%s", c.opts.BaseURL, "models/"+model, action)
 
-	payload, err := sonic.Marshal(geminiRequest)
+	payload, err := utils.MarshalJSON(geminiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +317,7 @@ func (c *Client) NewStreamingSpeech(ctx context.Context, inp *speech2.Request) (
 	action := "streamGenerateContent"
 	endpoint := fmt.Sprintf("%s/%s:%s", c.opts.BaseURL, "models/"+model, action)
 
-	payload, err := sonic.Marshal(geminiRequest)
+	payload, err := utils.MarshalJSON(geminiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -433,7 +433,7 @@ func (c *Client) NewTranscription(ctx context.Context, inp *transcription2.Reque
 
 	endpoint := fmt.Sprintf("%s/models/%s:generateContent", c.opts.BaseURL, model)
 
-	payload, err := sonic.Marshal(geminiRequest)
+	payload, err := utils.MarshalJSON(geminiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +479,7 @@ func (c *Client) NewImageGeneration(ctx context.Context, inp *image_generation2.
 
 	endpoint := fmt.Sprintf("%s/models/%s:generateContent", c.opts.BaseURL, model)
 
-	payload, err := sonic.Marshal(geminiRequest)
+	payload, err := utils.MarshalJSON(geminiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -529,7 +529,7 @@ func (c *Client) NewImageEdit(ctx context.Context, inp *image_edit2.Request) (*i
 
 	endpoint := fmt.Sprintf("%s/models/%s:generateContent", c.opts.BaseURL, model)
 
-	payload, err := sonic.Marshal(geminiRequest)
+	payload, err := utils.MarshalJSON(geminiRequest)
 	if err != nil {
 		return nil, err
 	}

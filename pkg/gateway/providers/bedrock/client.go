@@ -67,7 +67,7 @@ func buildConverseStreamURL(baseURL, model string) string {
 func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*responses2.Response, error) {
 	converseReq := bedrock_responses.NativeRequestToConverseRequest(inp)
 
-	payload, err := sonic.Marshal(converseReq)
+	payload, err := utils.MarshalJSON(converseReq)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*re
 func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Request) (chan *responses2.ResponseChunk, error) {
 	converseReq := bedrock_responses.NativeRequestToConverseRequest(inp)
 
-	payload, err := sonic.Marshal(converseReq)
+	payload, err := utils.MarshalJSON(converseReq)
 	if err != nil {
 		return nil, err
 	}

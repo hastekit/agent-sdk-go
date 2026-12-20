@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/bytedance/sonic"
 	speech2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/speech"
 	transcription2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/transcription"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/base"
@@ -55,7 +54,7 @@ func NewClient(opts *ClientOptions) *Client {
 func (c *Client) NewSpeech(ctx context.Context, in *speech2.Request) (*speech2.Response, error) {
 	elRequest := elevenlabs_speech.NativeRequestToRequest(in)
 
-	payload, err := sonic.Marshal(elRequest)
+	payload, err := utils.MarshalJSON(elRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +111,7 @@ func (c *Client) NewSpeech(ctx context.Context, in *speech2.Request) (*speech2.R
 func (c *Client) NewStreamingSpeech(ctx context.Context, in *speech2.Request) (chan *speech2.ResponseChunk, error) {
 	elRequest := elevenlabs_speech.NativeRequestToRequest(in)
 
-	payload, err := sonic.Marshal(elRequest)
+	payload, err := utils.MarshalJSON(elRequest)
 	if err != nil {
 		return nil, err
 	}

@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bytedance/sonic"
 	responses2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
@@ -283,7 +282,7 @@ func functionResponseText(response map[string]any) string {
 		}
 	}
 
-	buf, err := sonic.Marshal(response)
+	buf, err := utils.MarshalJSON(response)
 	if err != nil {
 		slog.Error("gemini: function response could not be rendered", slog.Any("error", err))
 		return ""

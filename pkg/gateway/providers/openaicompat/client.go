@@ -76,7 +76,7 @@ func (c *Client) NewResponses(ctx context.Context, in *responses2.Request) (*res
 	chatRequest.Stream = utils.Ptr(false)
 	chatRequest.StreamOptions = nil
 
-	payload, err := sonic.Marshal(chatRequest)
+	payload, err := utils.MarshalJSON(chatRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (c *Client) NewStreamingResponses(ctx context.Context, in *responses2.Reque
 		chatRequest.StreamOptions = &StreamOptions{IncludeUsage: true}
 	}
 
-	payload, err := sonic.Marshal(chatRequest)
+	payload, err := utils.MarshalJSON(chatRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +195,7 @@ func (c *Client) NewStreamingResponses(ctx context.Context, in *responses2.Reque
 // NewChatCompletion passes the native chat completion request through
 // unchanged - the native shape already is the OpenAI wire shape.
 func (c *Client) NewChatCompletion(ctx context.Context, in *chat_completion2.Request) (*chat_completion2.Response, error) {
-	payload, err := sonic.Marshal(in)
+	payload, err := utils.MarshalJSON(in)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +224,7 @@ func (c *Client) NewChatCompletion(ctx context.Context, in *chat_completion2.Req
 }
 
 func (c *Client) NewStreamingChatCompletion(ctx context.Context, in *chat_completion2.Request) (chan *chat_completion2.ResponseChunk, error) {
-	payload, err := sonic.Marshal(in)
+	payload, err := utils.MarshalJSON(in)
 	if err != nil {
 		return nil, err
 	}

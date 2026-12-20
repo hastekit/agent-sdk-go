@@ -73,7 +73,7 @@ func NewClient(opts *ClientOptions) *Client {
 func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*responses2.Response, error) {
 	openAiRequest := openai_responses2.NativeRequestToRequest(inp)
 
-	payload, err := sonic.Marshal(openAiRequest)
+	payload, err := utils.MarshalJSON(openAiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (c *Client) NewResponses(ctx context.Context, inp *responses2.Request) (*re
 func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Request) (chan *responses2.ResponseChunk, error) {
 	openAiRequest := openai_responses2.NativeRequestToRequest(inp)
 
-	payload, err := sonic.Marshal(openAiRequest)
+	payload, err := utils.MarshalJSON(openAiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (c *Client) NewStreamingResponses(ctx context.Context, inp *responses2.Requ
 func (c *Client) NewEmbedding(ctx context.Context, inp *embeddings2.Request) (*embeddings2.Response, error) {
 	openAiRequest := openai_embeddings.NativeRequestToRequest(inp)
 
-	payload, err := sonic.Marshal(openAiRequest)
+	payload, err := utils.MarshalJSON(openAiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +183,7 @@ func (c *Client) NewEmbedding(ctx context.Context, inp *embeddings2.Request) (*e
 func (c *Client) NewChatCompletion(ctx context.Context, inp *chat_completion2.Request) (*chat_completion2.Response, error) {
 	openAiRequest := openai_chat_completion2.NativeRequestToRequest(inp)
 
-	payload, err := sonic.Marshal(openAiRequest)
+	payload, err := utils.MarshalJSON(openAiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +218,7 @@ func (c *Client) NewChatCompletion(ctx context.Context, inp *chat_completion2.Re
 func (c *Client) NewStreamingChatCompletion(ctx context.Context, inp *chat_completion2.Request) (chan *chat_completion2.ResponseChunk, error) {
 	openAiRequest := openai_chat_completion2.NativeRequestToRequest(inp)
 
-	payload, err := sonic.Marshal(openAiRequest)
+	payload, err := utils.MarshalJSON(openAiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +282,7 @@ func (c *Client) NewStreamingChatCompletion(ctx context.Context, inp *chat_compl
 func (c *Client) NewSpeech(ctx context.Context, in *speech2.Request) (*speech2.Response, error) {
 	openAiRequest := openai_speech.NativeRequestToRequest(in)
 
-	payload, err := sonic.Marshal(openAiRequest)
+	payload, err := utils.MarshalJSON(openAiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +336,7 @@ func (c *Client) NewSpeech(ctx context.Context, in *speech2.Request) (*speech2.R
 func (c *Client) NewStreamingSpeech(ctx context.Context, in *speech2.Request) (chan *speech2.ResponseChunk, error) {
 	openAiRequest := openai_speech.NativeRequestToRequest(in)
 
-	payload, err := sonic.Marshal(openAiRequest)
+	payload, err := utils.MarshalJSON(openAiRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +487,7 @@ func (c *Client) NewTranscription(ctx context.Context, in *transcription2.Reques
 func (c *Client) NewImageGeneration(ctx context.Context, in *image_generation2.Request) (*image_generation2.Response, error) {
 	openAiRequest := openai_image_generation.NativeRequestToRequest(in)
 
-	payload, err := sonic.Marshal(openAiRequest)
+	payload, err := utils.MarshalJSON(openAiRequest)
 	if err != nil {
 		return nil, err
 	}
