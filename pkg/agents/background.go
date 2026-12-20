@@ -42,7 +42,6 @@ type BackgroundTaskRef struct {
 	// After a handoff that is not the agent whose loop called the tool.
 	AgentName string `json:"agent_name"`
 
-	Namespace      string `json:"namespace"`
 	ThreadID       string `json:"thread_id"`
 	ConversationID string `json:"conversation_id"`
 	// GroupID is the calling thread's group, which threads the task starts
@@ -396,7 +395,7 @@ func (s *backgroundSupervisor) deliver(ctx context.Context, agent *Agent, ref Ba
 	}
 
 	handle, err := agent.Execute(ctx, &AgentInput{
-		Namespace:      ref.Namespace,
+
 		ThreadID:       ref.ThreadID,
 		ConversationID: ref.ConversationID,
 		StreamID:       ref.ThreadStreamID,
@@ -503,15 +502,15 @@ func (e *Agent) startBackgroundTask(ctx context.Context, in *AgentInput, runID s
 	}
 
 	ref := BackgroundTaskRef{
-		TaskID:         taskID,
-		CallID:         pe.ToolCall.CallID,
-		ToolName:       pe.ToolName,
-		AgentName:      owner.Name,
-		Namespace:      in.Namespace,
+		TaskID:    taskID,
+		CallID:    pe.ToolCall.CallID,
+		ToolName:  pe.ToolName,
+		AgentName: owner.Name,
+
 		ThreadID:       in.ThreadID,
 		ConversationID: in.ConversationID,
 		GroupID:        pe.ToolCall.GroupID,
-		TaskStreamID:   StreamIDForTask(in.Namespace, in.ThreadID, taskID),
+		TaskStreamID:   StreamIDForTask(in.Principal.Namespace, in.ThreadID, taskID),
 		ThreadStreamID: in.StreamID,
 		RunID:          runID,
 		ForwardedProps: in.ForwardedProps,

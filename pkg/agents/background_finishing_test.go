@@ -63,7 +63,7 @@ func TestBackgroundTask_ResultArrivingAsARunEndsStartsTheNext(t *testing.T) {
 			}}
 			agent := agents.NewAgent(&agents.AgentOptions{Name: "main", Tools: []agents.Tool{tool}, StreamBroker: broker}).WithLLM(llm)
 
-			runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-ending", Message: userMessage("index the docs")})
+			runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-ending", Message: userMessage("index the docs")})
 			agent.WaitForBackgroundTasks()
 
 			require.Equal(t, 3, llm.callCount(), "the result started a run")

@@ -293,7 +293,7 @@ func (t *AgentTool) resume(ctx context.Context, params *ToolCall) (*ToolCallResp
 // attachments and sandbox (not its history).
 func (t *AgentTool) input(params *ToolCall, threadID, previousRunID string, message history.Message) *AgentInput {
 	return &AgentInput{
-		Namespace:      params.Namespace,
+
 		GroupID:        params.GroupID,
 		ParentThreadID: params.ThreadID,
 		Hidden:         true,
@@ -394,7 +394,7 @@ func (t *AsyncAgentTool) AwaitTask(ctx context.Context, task BackgroundTaskRef, 
 
 	// The sub-agent gets what a sync one would: the caller's principal, turn
 	// context, forwarded props and app state, as they were when it started.
-	input := t.input(&ToolCall{Namespace: task.Namespace, ThreadID: task.ThreadID, GroupID: task.GroupID, ConversationID: task.ConversationID,
+	input := t.input(&ToolCall{ThreadID: task.ThreadID, GroupID: task.GroupID, ConversationID: task.ConversationID,
 		Principal: task.Principal, Context: task.Context, ForwardedProps: task.ForwardedProps, AppState: task.AppState}, payload.ThreadID, "", history.Message{
 		ID:       payload.MessageID,
 		SenderID: payload.SenderID,
@@ -402,7 +402,7 @@ func (t *AsyncAgentTool) AwaitTask(ctx context.Context, task BackgroundTaskRef, 
 	})
 	// The thread's own channel, so a client can rejoin it and a second
 	// message cannot start a second run on it.
-	input.StreamID = StreamIDForThread(task.Namespace, payload.ThreadID)
+	input.StreamID = StreamIDForThread(task.Principal.Namespace, payload.ThreadID)
 
 	// Safe to retry: a wait retried after its worker died finds the turn the
 	// first attempt started instead of starting it again. A follow-up that
@@ -435,7 +435,7 @@ func (t *AgentTool) steer(ctx context.Context, params *ToolCall, threadID, messa
 	}
 
 	// Get the idempotent stream id for the thread
-	stream := StreamIDForThread(params.Namespace, threadID)
+	stream := StreamIDForThread(params.Principal.Namespace, threadID)
 
 	joined, err := broker.JoinRun(ctx, stream, history.Message{
 		ID:       callDerivedID(params),
@@ -560,5 +560,5 @@ func callDerivedID(call *ToolCall) string {
 	if callID == "" {
 		return uuid.NewString()
 	}
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(call.Namespace+"\x00"+call.ThreadID+"\x00"+callID)).String()
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(call.Principal.Namespace+"\x00"+call.ThreadID+"\x00"+callID)).String()
 }

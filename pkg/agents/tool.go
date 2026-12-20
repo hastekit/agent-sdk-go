@@ -12,7 +12,6 @@ type ToolCall struct {
 	*responses.FunctionCallMessage
 	AgentName      string `json:"agent_name"`
 	AgentVersion   string `json:"agent_version"`
-	Namespace      string `json:"namespace"`
 	ConversationID string `json:"conversation_id"`
 	ThreadID       string `json:"thread_id"`
 	GroupID        string `json:"group_id,omitempty"` // the calling thread's group (a routine's, say), which threads started from this call join

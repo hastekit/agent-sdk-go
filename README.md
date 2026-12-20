@@ -1579,9 +1579,13 @@ Migration: nothing about who a model call is for travels on a
   pass `WithHTTPPrincipalResolver`.
 - `WithNamespaceResolver` (AG-UI, `mcpclient`, `agentconfig`) and
   `NamespaceResolver` (`routines.HTTPConfig`, `workflow.HTTPConfig`) are gone:
-  the principal resolver returns the namespace as `Principal.Namespace`. A run
-  whose `AgentInput.Namespace` is empty takes its principal's; one that names
-  another is refused.
+  the principal resolver returns the namespace as `Principal.Namespace`.
+- The namespace lives only on the principal. `AgentInput`, `ToolCall`,
+  `ModelCall`, `BackgroundTaskRef`, `Scope` and Restate's `WorkflowInput` lose
+  their `Namespace` field (and its `"namespace"` JSON key); read
+  `Principal.Namespace` instead. The HTTP and AG-UI handlers give a principal
+  with no namespace `"default"`. Templates still read `{{Namespace}}`, the same
+  as `{{Principal.Namespace}}`.
 - `gateway.AddContext`/`GetContext` and `gateway.WithProviderConfigKey` are
   gone, with Temporal's `ProviderConfigKeyPropagator` and Restate's
   `ProviderConfigKey` inputs. Set `AgentInput.Principal` and resolve the
@@ -1664,7 +1668,7 @@ media type, excerpt, and guidance to request fewer results, paginate, filter, or
 use another tool to read smaller sections from the source. It explicitly says the
 full response was not saved and contains no file ID, filename, or mount path.
 
-Uploads use `ToolCall.Namespace` and `ToolCall.ConversationID`. IDs, state updates,
+Uploads use `ToolCall.Principal.Namespace` and `ToolCall.ConversationID`. IDs, state updates,
 interrupts, and background-task metadata are preserved and are not counted toward
 the output limit. Tool errors pass through unchanged. Upload or metadata failures
 from a configured store, and a limit too small to hold replacement metadata, abort the middleware
@@ -1696,7 +1700,7 @@ threadID := uuid.NewString()
 
 // First interaction
 handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-    Namespace: "user-123", // Bucket conversations by namespace
+    Principal: agents.Principal{Namespace: "user-123"}, // Bucket conversations by namespace
     ThreadID:  threadID,
     Message: history.Message{
         Messages: []responses.InputMessageUnion{
@@ -1708,7 +1712,7 @@ out, err := handle.Result()
 
 // Continue conversation — pass the same ThreadID to keep context.
 handle, err = agent.Execute(context.Background(), &agents.AgentInput{
-    Namespace: "user-123",
+    Principal: agents.Principal{Namespace: "user-123"},
     ThreadID:  threadID,
     Message: history.Message{
         Messages: []responses.InputMessageUnion{

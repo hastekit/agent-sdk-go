@@ -242,7 +242,7 @@ func TestAgentLoop_PauseOnApproval_DeclineSkipsTool(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, nil, []agents.Tool{danger}, nil)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-decline",
 		Message:   userMessage("please do something dangerous"),
 	})
@@ -258,7 +258,7 @@ func TestAgentLoop_PauseOnApproval_DeclineSkipsTool(t *testing.T) {
 
 	// Decline the tool call and resume the paused run.
 	out = runAgent(t, agent, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-decline",
 		PreviousRunID: out.RunID,
 		Message:       approvalMessage(nil, []string{"call_danger"}),
@@ -285,14 +285,14 @@ func TestAgentLoop_PauseOnApproval_ApproveExecutesTool(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, nil, []agents.Tool{danger}, nil)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-approve",
 		Message:   userMessage("please do something dangerous"),
 	})
 	requireStatus(t, out, agentstate.RunStatusPaused)
 
 	out = runAgent(t, agent, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-approve",
 		PreviousRunID: out.RunID,
 		Message:       approvalMessage([]string{"call_danger"}, nil),
@@ -329,7 +329,7 @@ func TestAgentLoop_StopSignalEndsRun(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, broker, []agents.Tool{stopper}, nil)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-stop",
 		StreamID:  streamID,
 		Message:   userMessage("start working"),
@@ -368,7 +368,7 @@ func TestAgentLoop_StopNoticeIsStreamed(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, broker, []agents.Tool{stopper}, nil)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-stop-notice",
 		StreamID:  streamID,
 		Message:   userMessage("start working"),
@@ -452,7 +452,7 @@ func TestAgentLoop_StopCancelsInFlightToolCall(t *testing.T) {
 	}()
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-stop-mid-tool",
 		StreamID:  streamID,
 		Message:   userMessage("start something slow"),
@@ -505,7 +505,7 @@ func TestAgentLoop_StopAbandonsToolThatIgnoresContext(t *testing.T) {
 	}()
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-ignores-ctx",
 		StreamID:  streamID,
 		Message:   userMessage("start something stubborn"),
@@ -578,7 +578,7 @@ func TestAgentLoop_StopLeavesUnrelatedToolFailureIntact(t *testing.T) {
 	}()
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-mixed-failure",
 		StreamID:  streamID,
 		Message:   userMessage("run both"),
@@ -631,7 +631,7 @@ func TestAgentLoop_SuppliedExecutorGetsBrokerInjected(t *testing.T) {
 	}()
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-supplied-executor",
 		StreamID:  streamID,
 		Message:   userMessage("start something slow"),
@@ -690,7 +690,7 @@ func TestAgentLoop_NonInterruptibleExecutorRunsToolsToCompletion(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-non-interruptible",
 		StreamID:  streamID,
 		Message:   userMessage("do some work"),
@@ -739,7 +739,7 @@ func TestAgentLoop_UnrecordedStopDoesNotCancelRun(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, broker, []agents.Tool{slow}, nil)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-unrecorded-stop",
 		StreamID:  streamID,
 		Message:   userMessage("start something slow"),
@@ -811,7 +811,7 @@ func TestAgentLoop_QueuedMessagesInjectedAtIterationBoundary(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, broker, []agents.Tool{gather}, nil)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-queue",
 		StreamID:  streamID,
 		Message:   userMessage("start working"),
@@ -855,7 +855,7 @@ func TestAgentLoop_SubAgentApprovalPausesParent(t *testing.T) {
 	}, nil)
 
 	out := runAgent(t, parent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-subagent",
 		Message:   userMessage("delegate this"),
 	})
@@ -869,7 +869,7 @@ func TestAgentLoop_SubAgentApprovalPausesParent(t *testing.T) {
 	}
 
 	out = runAgent(t, parent, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-subagent",
 		PreviousRunID: out.RunID,
 		Message:       approvalMessage([]string{"call_child_danger"}, nil),
@@ -919,7 +919,7 @@ func TestAgentLoop_SubSubAgentApprovalPausesParent(t *testing.T) {
 	}, nil)
 
 	out := runAgent(t, parent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-subsubagent",
 		Message:   userMessage("delegate this twice"),
 	})
@@ -933,7 +933,7 @@ func TestAgentLoop_SubSubAgentApprovalPausesParent(t *testing.T) {
 	}
 
 	out = runAgent(t, parent, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-subsubagent",
 		PreviousRunID: out.RunID,
 		Message:       approvalMessage([]string{"call_gc_danger"}, nil),
@@ -974,7 +974,7 @@ func TestAgentLoop_HandoffToolApprovalPausesRun(t *testing.T) {
 	})
 
 	out := runAgent(t, agentA, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-handoff",
 		Message:   userMessage("transfer me"),
 	})
@@ -999,7 +999,7 @@ func TestAgentLoop_HandoffToolApprovalPausesRun(t *testing.T) {
 
 	// Resume on the handoff target, as the host would.
 	out = runAgent(t, agentB, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-handoff",
 		PreviousRunID: out.RunID,
 		Message:       approvalMessage([]string{"call_b_danger"}, nil),
@@ -1048,7 +1048,7 @@ func TestAgentLoop_StickyHandoffRoutesNextTurnToSpecialist(t *testing.T) {
 
 	// Turn 1: root hands off to the specialist.
 	out := runAgent(t, agentA, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-sticky",
 		Message:   userMessage("transfer me"),
 	})
@@ -1060,7 +1060,7 @@ func TestAgentLoop_StickyHandoffRoutesNextTurnToSpecialist(t *testing.T) {
 	// Turn 2: same thread, entering through the ROOT again. Sticky routing
 	// must send it straight to the specialist without re-running the root.
 	out = runAgent(t, agentA, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-sticky",
 		PreviousRunID: out.RunID,
 		Message:       userMessage("and again"),
@@ -1100,14 +1100,14 @@ func TestAgentLoop_NonStickyHandoffReentersRootNextTurn(t *testing.T) {
 	})
 
 	out := runAgent(t, agentA, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-nonsticky",
 		Message:   userMessage("transfer me"),
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
 	out = runAgent(t, agentA, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-nonsticky",
 		PreviousRunID: out.RunID,
 		Message:       userMessage("and again"),
@@ -1161,14 +1161,14 @@ func TestAgentLoop_StickyBackHandoffUnsticksThread(t *testing.T) {
 
 	// Turn 1: root → specialist. Thread becomes sticky to the specialist.
 	out := runAgent(t, agentA, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-back",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-back",
 		Message: userMessage("transfer me"),
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
 	// Turn 2: sticky enters the specialist, which hands back to the root.
 	out = runAgent(t, agentA, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-back",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-back",
 		PreviousRunID: out.RunID,
 		Message:       userMessage("i'm done, go back"),
 	})
@@ -1180,7 +1180,7 @@ func TestAgentLoop_StickyBackHandoffUnsticksThread(t *testing.T) {
 	// Turn 3: the thread is un-stuck — it re-enters the root directly,
 	// without touching the specialist again.
 	out = runAgent(t, agentA, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-back",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-back",
 		PreviousRunID: out.RunID,
 		Message:       userMessage("hello again"),
 	})
@@ -1224,7 +1224,7 @@ func TestAgentLoop_NestedHandoffToolApprovalPausesRun(t *testing.T) {
 	})
 
 	out := runAgent(t, agentA, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-nested-handoff",
 		Message:   userMessage("transfer me twice"),
 	})
@@ -1247,7 +1247,7 @@ func TestAgentLoop_NestedHandoffToolApprovalPausesRun(t *testing.T) {
 	}
 
 	out = runAgent(t, agentC, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-nested-handoff",
 		PreviousRunID: out.RunID,
 		Message:       approvalMessage([]string{"call_c_danger"}, nil),
@@ -1286,7 +1286,7 @@ func TestAgentLoop_SingleTurn_ReturnsToolCallWithoutExecuting(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-single-turn-tool",
 		Message:   userMessage("what's the weather?"),
 	})
@@ -1320,7 +1320,7 @@ func TestAgentLoop_SingleTurn_ReturnsText(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-single-turn-text",
 		Message:   userMessage("what's the weather?"),
 	})
@@ -1456,7 +1456,7 @@ func TestAgentLoop_FormElicitationRoundTrip(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, nil, []agents.Tool{book}, nil)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-elicit",
 		Message:   userMessage("book me on TP1234"),
 	})
@@ -1478,7 +1478,7 @@ func TestAgentLoop_FormElicitationRoundTrip(t *testing.T) {
 
 	// Submit the form.
 	out = runAgent(t, agent, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-elicit",
 		PreviousRunID: out.RunID,
 		Message:       elicitationMessage("call_book", `{"passenger_name":"Ada Lovelace"}`),
@@ -1505,7 +1505,7 @@ func TestRepliesAndToolResultsKeepWhenTheyWereProduced(t *testing.T) {
 		[]agents.Tool{newFakeTool("lookup", false, "result")}, nil)
 
 	before := time.Now()
-	runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-stamped", Message: userMessage("look it up")})
+	runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-stamped", Message: userMessage("look it up")})
 
 	rows, err := history.LoadTranscript(context.Background(), store, "test", "thread-stamped")
 	require.NoError(t, err)
@@ -1549,12 +1549,12 @@ func TestAgentLoop_SubAgentRejectionResumesTheSharedThread(t *testing.T) {
 		agenttools.NewAgentTool("child_agent", "delegate to the child agent", child, agenttools.SubAgentContextModeNone),
 	}, nil)
 
-	out := runAgent(t, parent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-reject", Message: userMessage("delegate this")})
+	out := runAgent(t, parent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-reject", Message: userMessage("delegate this")})
 	requireStatus(t, out, agentstate.RunStatusPaused)
 	requireSinglePendingApproval(t, out, "child_danger", "call_child_danger")
 
 	out = runAgent(t, parent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-reject", PreviousRunID: out.RunID,
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-reject", PreviousRunID: out.RunID,
 		Message: approvalMessage(nil, []string{"call_child_danger"}),
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)

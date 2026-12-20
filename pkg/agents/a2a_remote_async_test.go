@@ -57,7 +57,7 @@ func waitFor(t *testing.T, call *agents.ToolCall, response *agents.ToolCallRespo
 		CallID:    call.CallID,
 		ToolName:  call.Name,
 		AgentName: call.AgentName,
-		Namespace: call.Namespace,
+		Principal: agents.Principal{Namespace: call.Principal.Namespace},
 		ThreadID:  call.ThreadID,
 		Payload:   response.TaskPayload,
 	}
@@ -506,7 +506,7 @@ func TestAsyncRemoteAgentTool_TaskTheRemoteAgentForgotIsReported(t *testing.T) {
 	tool := agents.NewAsyncRemoteAgentTool("ask_support", "d", fake.agent(t, nil), "")
 
 	call := asyncCall("call_1", "thread-1", nil, `{"message":"a job"}`)
-	ref := agents.BackgroundTaskRef{TaskID: "wait-1", CallID: call.CallID, ToolName: call.Name, Namespace: "acme", ThreadID: "thread-1",
+	ref := agents.BackgroundTaskRef{TaskID: "wait-1", CallID: call.CallID, ToolName: call.Name, Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-1",
 		Payload: []byte(`{"task_id":"no-such-task"}`)}
 	require.Contains(t, awaited(t, tool, ref), "support no longer has the task it was given")
 }
@@ -733,7 +733,7 @@ func TestAsyncRemoteAgentTool_InAnAgentLoop(t *testing.T) {
 		Tools: []agents.Tool{agents.NewAsyncRemoteAgentTool("ask_support", "Ask the support agent about the product.", fake.agent(t, nil), "")},
 	}).WithLLM(mainLLM)
 
-	out := runAgent(t, main, &agents.AgentInput{Namespace: "acme", ThreadID: "thread-async-remote", Message: userMessage("how do I reset my password?")})
+	out := runAgent(t, main, &agents.AgentInput{Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-async-remote", Message: userMessage("how do I reset my password?")})
 	require.Contains(t, messagesText(out.Output), "I have asked support")
 	require.Equal(t, 2, mainLLM.callCount(), "the run ended without the remote agent's answer")
 	require.Contains(t, messagesText(mainLLM.request(1).Input.OfInputMessageList), "Started support")
@@ -764,7 +764,7 @@ func TestAsyncRemoteAgentTool_QuestionAndAnswerInAnAgentLoop(t *testing.T) {
 		Tools: []agents.Tool{agents.NewAsyncRemoteAgentTool("ask_support", "Ask the support agent about the product.", fake.agent(t, nil), "")},
 	}).WithLLM(mainLLM)
 
-	runAgent(t, main, &agents.AgentInput{Namespace: "acme", ThreadID: "thread-async-question", Message: userMessage("reset my password please")})
+	runAgent(t, main, &agents.AgentInput{Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-async-question", Message: userMessage("reset my password please")})
 	require.Equal(t, 2, mainLLM.callCount())
 
 	close(release)

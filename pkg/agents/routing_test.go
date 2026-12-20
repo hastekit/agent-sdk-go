@@ -54,7 +54,7 @@ func TestRouterDecidesOncePerRun(t *testing.T) {
 	}).WithLLM(llm)
 
 	for _, text := range []string{"plan the week", "hi"} {
-		_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", Message: userMessage(text)})
+		_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", Message: userMessage(text)})
 		require.NoError(t, err)
 	}
 

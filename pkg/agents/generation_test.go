@@ -47,7 +47,7 @@ func TestRepliesRecordTheirGeneration(t *testing.T) {
 	a := newScriptedAgent("test", llm, manager, streambroker.NewMemoryStreamBroker(), nil, nil)
 
 	for _, text := range []string{"one", "two", "three"} {
-		_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", Message: userMessage(text)})
+		_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", Message: userMessage(text)})
 		require.NoError(t, err)
 	}
 
@@ -82,7 +82,7 @@ func TestReplyReasoningNamesItsProvider(t *testing.T) {
 	sig := "claude-signature"
 	resp.Output = append([]responses.OutputMessageUnion{{OfReasoning: &responses.ReasoningMessage{ID: "rs_1", EncryptedContent: &sig}}}, resp.Output...)
 	a := newScriptedAgent("test", &scriptedLLM{script: []*responses.Response{resp}}, manager, streambroker.NewMemoryStreamBroker(), nil, nil)
-	_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", Message: userMessage("hi")})
+	_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", Message: userMessage("hi")})
 	require.NoError(t, err)
 
 	rows, err := persistence.LoadTranscript(ctx, "ns", "thread")

@@ -121,7 +121,7 @@ func TestAgentBindsHistoryAndPromptMiddlewareWithoutMutatingSharedManager(t *tes
 	manager := history.NewConversationManager(store)
 	var log []string
 	a := agents.NewAgent(&agents.AgentOptions{Name: "agent", History: manager, Middlewares: []agents.Middleware{operationMiddleware{name: "audit", log: &log}}}).WithLLM(&scriptedLLM{script: []*responses.Response{textResponse("done")}})
-	runAgent(t, a, &agents.AgentInput{Namespace: "tenant", ThreadID: "thread", Message: userMessage("hi")})
+	runAgent(t, a, &agents.AgentInput{Principal: agents.Principal{Namespace: "tenant"}, ThreadID: "thread", Message: userMessage("hi")})
 	require.Contains(t, log, "audit before load")
 	require.Contains(t, log, "audit before save")
 	require.Contains(t, log, "audit before prompt")

@@ -43,7 +43,7 @@ func TestAgentExecutorDispatchesUserMessageAndTrustedContext(t *testing.T) {
 	if err := ex.Execute(context.Background(), r, run); err != nil {
 		t.Fatal(err)
 	}
-	if input.GroupID != "routine" || input.Namespace != "tenant" || input.RunID != "attempt" || input.ThreadID != "occurrence" || input.ConversationID != "occurrence" {
+	if input.GroupID != "routine" || input.Principal.Namespace != "tenant" || input.RunID != "attempt" || input.ThreadID != "occurrence" || input.ConversationID != "occurrence" {
 		t.Fatalf("%+v", input)
 	}
 	message := input.Message.Messages[0].OfInputMessage
@@ -124,7 +124,7 @@ func TestRoutineExecutionPersistsGroup(t *testing.T) {
 		t.Fatalf("missing routine conversation: %+v", grouped)
 	}
 	// A normal UI follow-up must retain the routine group.
-	if _, err := agent.Run(ctx, &agents.AgentInput{Namespace: "tenant", GroupID: history.DefaultGroupID, ThreadID: "occurrence-1", Message: history.Message{Messages: []responses.InputMessageUnion{responses.UserMessage("Follow up")}}}); err != nil {
+	if _, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "tenant"}, GroupID: history.DefaultGroupID, ThreadID: "occurrence-1", Message: history.Message{Messages: []responses.InputMessageUnion{responses.UserMessage("Follow up")}}}); err != nil {
 		t.Fatal(err)
 	}
 	// Both the initial routine run and its UI follow-up must notify the sidebar

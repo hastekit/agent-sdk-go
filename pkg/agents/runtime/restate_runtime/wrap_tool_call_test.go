@@ -39,11 +39,11 @@ func TestRestateRunBodiesReturnReferences(t *testing.T) {
 	middleware := agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{Store: store})
 	tool := &transformMediaTool{BaseTool: &agents.BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{Name: "media"}}}}
 	ctx := t.Context()
-	call := &agents.ToolCall{ThreadID: "thread", ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call", Name: "media"}, Namespace: "tenant"}
+	call := &agents.ToolCall{ThreadID: "thread", ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call", Name: "media"}, Principal: agents.Principal{Namespace: "tenant"}}
 	// A call with no namespace has nowhere to store, and the run ends rather
 	// than letting the bytes through.
 	homeless := *call
-	homeless.Namespace = ""
+	homeless.Principal.Namespace = ""
 	local := NewRestateTool(nil, tool, nil, middleware)
 	mcp := NewRestateMCPClient(nil, testutil.NewMCPClient(&transformMediaToolset{tool: tool}), nil, middleware)
 	executeMCP := func(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -80,7 +80,7 @@ func TestBackgroundRegistryBindsMiddlewareBeforeSerialization(t *testing.T) {
 		proxy := newRestateTool(nil, name, tool, nil).(*RestateBackgroundTool)
 		bound, err := service.backgroundTool(&BackgroundTaskInput{AgentName: "owner", ToolKey: proxy.key})
 		require.NoError(t, err)
-		result, err := bound.AwaitTask(t.Context(), agents.BackgroundTaskRef{ThreadID: "thread", ConversationID: "thread", AgentName: "owner", ToolName: "media", Namespace: "tenant"}, nil)
+		result, err := bound.AwaitTask(t.Context(), agents.BackgroundTaskRef{ThreadID: "thread", ConversationID: "thread", AgentName: "owner", ToolName: "media", Principal: agents.Principal{Namespace: "tenant"}}, nil)
 		require.NoError(t, err)
 		wire, err := json.Marshal(result)
 		require.NoError(t, err)

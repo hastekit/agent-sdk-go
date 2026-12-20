@@ -114,7 +114,7 @@ all connectors are disabled, there are no statuses and no connector section.
 
 Tool calls read the current configuration. Editing a definition affects
 subsequent calls, including calls listed before the edit. The server name comes from `BaseTool.MCPServerName`; the authoritative namespace
-comes from `ToolCall.Namespace`. Tool metadata remains separate from routing. Temporal activities and Restate steps resolve configuration and
+comes from `ToolCall.Principal.Namespace`. Tool metadata remains separate from routing. Temporal activities and Restate steps resolve configuration and
 credentials at execution time; workflow history contains only descriptors and
 statuses, not connection secrets. The client does not retain configuration revisions or cache constructed server
 objects. Connection pooling and namespace-scoped schema caching still apply;

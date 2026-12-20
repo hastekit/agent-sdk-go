@@ -25,7 +25,7 @@ func threadIDFrom(t *testing.T, output string) string {
 func awaitTask(t *testing.T, tool agents.BackgroundTool, resp *agents.ToolCallResponse, caller *agents.ToolCall) string {
 	t.Helper()
 	result, err := tool.AwaitTask(context.Background(), agents.BackgroundTaskRef{
-		TaskID: resp.TaskID, AgentName: caller.AgentName, Namespace: caller.Namespace,
+		TaskID: resp.TaskID, AgentName: caller.AgentName, Principal: agents.Principal{Namespace: caller.Principal.Namespace},
 		ThreadID: caller.ThreadID, ConversationID: caller.ConversationID, GroupID: caller.GroupID, Payload: resp.TaskPayload,
 	}, nil)
 	require.NoError(t, err)

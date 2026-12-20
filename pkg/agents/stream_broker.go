@@ -61,7 +61,7 @@ func ExecutionID(in *AgentInput) string {
 		return in.RunID
 	}
 	if in.Message.ID != "" {
-		return uuid.NewSHA1(uuid.NameSpaceOID, []byte(in.Namespace+"\x00"+in.ThreadID+"\x00"+in.Message.ID)).String()
+		return uuid.NewSHA1(uuid.NameSpaceOID, []byte(in.Principal.Namespace+"\x00"+in.ThreadID+"\x00"+in.Message.ID)).String()
 	}
 	return uuid.NewString()
 }
@@ -250,7 +250,7 @@ func (e *Agent) publishRunEvent(ctx context.Context, event string, in *AgentInpu
 
 	if err := feed.PublishRunEvent(ctx, RunEvent{
 		Event:     event,
-		Namespace: in.Namespace,
+		Namespace: in.Principal.Namespace,
 		GroupID:   groupID,
 		ThreadID:  in.ThreadID,
 		RunID:     runID,

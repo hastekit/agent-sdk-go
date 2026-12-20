@@ -214,7 +214,7 @@ func remoteCall(namespace, threadID string, state map[string]string, args string
 	return &agents.ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{ID: "fc_1", CallID: "call_1", Name: "ask_support", Arguments: args},
 		AgentName:           "main",
-		Namespace:           namespace,
+		Principal:           agents.Principal{Namespace: namespace},
 		ThreadID:            threadID,
 		RunState:            &agentstate.RunState{ToolState: state},
 	}
@@ -676,10 +676,10 @@ func TestRemoteAgentTool_HeadersAreAllTheCallerSends(t *testing.T) {
 	remote := fake.agent(t, func(o *agents.RemoteAgentOptions) {
 		o.Headers = func(_ context.Context, call *agents.ToolCall) (map[string]string, error) {
 			seen = append(seen, call)
-			if call.Namespace == "" {
+			if call.Principal.Namespace == "" {
 				return nil, errors.New("no namespace")
 			}
-			return map[string]string{"Authorization": "Bearer s3cret", "X-Account-Id": call.Namespace}, nil
+			return map[string]string{"Authorization": "Bearer s3cret", "X-Account-Id": call.Principal.Namespace}, nil
 		}
 	})
 	tool := agents.NewRemoteAgentTool("ask_support", "d", remote, "")
@@ -921,7 +921,7 @@ func TestRemoteAgentTool_InAnAgentLoopAgainstAnA2AAgent(t *testing.T) {
 	}).WithLLM(mainLLM)
 
 	ask := func(text string) *agents.AgentOutput {
-		return runAgent(t, main, &agents.AgentInput{Namespace: "acme", ThreadID: "thread-1", Message: userMessage(text)})
+		return runAgent(t, main, &agents.AgentInput{Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-1", Message: userMessage(text)})
 	}
 	first := ask("how do I reset my password?")
 	require.Contains(t, messagesText(first.Output), "Settings > Security > Reset password.")

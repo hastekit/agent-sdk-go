@@ -13,8 +13,8 @@ type Principal struct {
 	// as sent by it.
 	ID string `json:"id,omitempty"`
 	// Namespace partitions what their runs store and read: threads,
-	// attachments, connectors and their grants, skills, routines. A run with
-	// no namespace of its own takes this one.
+	// attachments, connectors and their grants, skills, routines. It is the
+	// only place a run's namespace is kept.
 	Namespace string `json:"namespace,omitempty"`
 	// Attributes are the application's own facts about the caller, such as
 	// the account it belongs to. The SDK reads none of them.

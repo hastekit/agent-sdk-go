@@ -95,10 +95,17 @@ func (e *AgentExecutor) Execute(ctx context.Context, r Routine, run Run) error {
 			return err
 		}
 	}
+	// The run is the routine's namespace's, whoever it acts for.
+	switch {
+	case who.Namespace == "":
+		who.Namespace = r.Namespace
+	case who.Namespace != r.Namespace:
+		return fmt.Errorf("routine %q in namespace %q cannot act for a principal in namespace %q", r.ID, r.Namespace, who.Namespace)
+	}
 	// The thread's own stream, so StopRun can reach the occurrence.
 	stream := agents.StreamIDForThread(r.Namespace, run.ID)
 	result, err := agent.Run(ctx, &agents.AgentInput{
-		GroupID: r.ID, Namespace: r.Namespace, ThreadID: run.ID, ConversationID: run.ID, RunID: run.AgentRunID,
+		GroupID: r.ID, ThreadID: run.ID, ConversationID: run.ID, RunID: run.AgentRunID,
 		Message:        history.Message{ID: run.ID, SenderID: "routine:" + r.ID, Messages: []responses.InputMessageUnion{responses.UserMessage(r.Instruction)}},
 		ForwardedProps: props,
 		Principal:      who,

@@ -25,7 +25,7 @@ func TestDeclinedTurnIsAnsweredWithItsReply(t *testing.T) {
 	model := &decliningLLM{}
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "main"}).WithLLM(model)
 
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-declined", Message: userMessage("hi")})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-declined", Message: userMessage("hi")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Equal(t, 1, model.calls, "a declined request is not retried")
 	require.Contains(t, requestText(t, &responses.Request{Input: responses.InputUnion{OfInputMessageList: out.Output}}), "run out of AI credits")

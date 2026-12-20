@@ -24,7 +24,7 @@ func TestOAuthSettingsComeFromServerConfig(t *testing.T) {
 	provider := authorizationProvider(t)
 	require.NoError(t, provider.store.Save(t.Context(), "alice", oauthTestKey("mail", "https://accounts.example/token"), &oauth2.Token{AccessToken: "alice-token"}))
 	connector := ServerConfig{Name: "mail", Endpoint: "https://mail.example/mcp", Authorization: oauthTestConfig("https://accounts.example/token")}
-	credential, err := provider.Resolve(t.Context(), agents.Scope{Namespace: "alice"}, connector)
+	credential, err := provider.Resolve(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}}, connector)
 	require.NoError(t, err)
 	token, err := credential.TokenSource.Token()
 	require.NoError(t, err)
@@ -33,10 +33,10 @@ func TestOAuthSettingsComeFromServerConfig(t *testing.T) {
 
 	// OAuth still requires complete settings and a secure resource endpoint.
 	connector.Authorization = nil
-	_, err = provider.Resolve(t.Context(), agents.Scope{Namespace: "alice"}, connector)
+	_, err = provider.Resolve(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}}, connector)
 	require.ErrorContains(t, err, "authorization config")
 	connector.Authorization = oauthTestConfig("https://accounts.example/token")
 	connector.Endpoint = "http://remote.example/mcp"
-	_, err = provider.Resolve(t.Context(), agents.Scope{Namespace: "alice"}, connector)
+	_, err = provider.Resolve(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}}, connector)
 	require.ErrorContains(t, err, "HTTPS")
 }

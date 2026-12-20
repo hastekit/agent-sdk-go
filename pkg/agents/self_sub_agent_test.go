@@ -40,7 +40,7 @@ func TestAgentSpawnsACopyOfItself(t *testing.T) {
 		SelfSpawn: &agents.SelfSpawnOptions{},
 	}).WithLLM(llm)
 
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "main", Message: userMessage("work on it")})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "main", Message: userMessage("work on it")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	assert.Contains(t, messagesText(out.Output), "done: X is 7")
 
@@ -69,9 +69,9 @@ func TestTopLevelOnlyToolsStayHiddenOnARestoredSubAgentThread(t *testing.T) {
 		SelfSpawn: &agents.SelfSpawnOptions{},
 	}).WithLLM(llm)
 
-	runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "child", ParentThreadID: "main", Hidden: true, Message: userMessage("first")})
-	runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "child", Message: userMessage("second")})
-	runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "main", Message: userMessage("third")})
+	runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "child", ParentThreadID: "main", Hidden: true, Message: userMessage("first")})
+	runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "child", Message: userMessage("second")})
+	runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "main", Message: userMessage("third")})
 
 	assert.NotContains(t, offeredTools(llm.request(0)), agents.DefaultSelfSpawnToolName)
 	assert.NotContains(t, offeredTools(llm.request(1)), agents.DefaultSelfSpawnToolName, "the stored parent counts")

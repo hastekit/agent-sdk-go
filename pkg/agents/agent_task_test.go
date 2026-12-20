@@ -43,7 +43,7 @@ func newTaskAgent(store history.ConversationPersistenceAdapter, llm *answeringLL
 
 func taskInput(threadID, messageID, text string) *AgentInput {
 	return &AgentInput{
-		Namespace: "tenant",
+		Principal: Principal{Namespace: "tenant"},
 		ThreadID:  threadID,
 		StreamID:  StreamIDForThread("tenant", threadID),
 		Message:   messages.NewWithID(messageID, "caller", []responses.InputMessageUnion{responses.UserMessage(text)}),

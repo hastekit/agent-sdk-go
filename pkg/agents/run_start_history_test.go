@@ -58,7 +58,7 @@ func TestOpeningMessageIsStoredBeforeRunStart(t *testing.T) {
 			}
 			a := newScriptedAgent("test", llm, history.NewConversationManager(store), broker, nil, nil)
 			for i, prompt := range []string{"Plan my trip", "Add a museum"} {
-				out, err := a.ExecuteLocal(ctx, &agents.AgentInput{Namespace: "tenant", ThreadID: "thread", Message: userMessage(prompt)})
+				out, err := a.ExecuteLocal(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "tenant"}, ThreadID: "thread", Message: userMessage(prompt)})
 				require.NoError(t, err)
 				require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 				rows, err := store.LoadMessages(ctx, "tenant", "thread", "")
@@ -109,7 +109,7 @@ func TestFailedRunErrorIsExcludedFromFollowUpModelInput(t *testing.T) {
 			// Exhaust the model once so the real failure path persists a diagnostic.
 			model := &scriptedLLM{}
 			agent := newScriptedAgent("test", model, history.NewConversationManager(store), streambroker.NewMemoryStreamBroker(), nil, nil)
-			failed, failure := agent.ExecuteLocal(t.Context(), &agents.AgentInput{Namespace: "default", ThreadID: "thread", Message: userMessage("original question")})
+			failed, failure := agent.ExecuteLocal(t.Context(), &agents.AgentInput{Principal: agents.Principal{Namespace: "default"}, ThreadID: "thread", Message: userMessage("original question")})
 			require.Error(t, failure)
 			rows, err := store.LoadMessages(t.Context(), "default", "thread", "")
 			require.NoError(t, err)
@@ -118,7 +118,7 @@ func TestFailedRunErrorIsExcludedFromFollowUpModelInput(t *testing.T) {
 			// Recreate the agent to exercise reloading persisted history rather than in-memory state.
 			nextModel := &scriptedLLM{script: []*responses.Response{textResponse("recovered")}}
 			nextAgent := newScriptedAgent("test", nextModel, history.NewConversationManager(store), streambroker.NewMemoryStreamBroker(), nil, nil)
-			next, err := nextAgent.ExecuteLocal(t.Context(), &agents.AgentInput{Namespace: "default", ThreadID: "thread", Message: userMessage("please try again")})
+			next, err := nextAgent.ExecuteLocal(t.Context(), &agents.AgentInput{Principal: agents.Principal{Namespace: "default"}, ThreadID: "thread", Message: userMessage("please try again")})
 			require.NoError(t, err)
 			require.NotEqual(t, failed.RunID, next.RunID)
 

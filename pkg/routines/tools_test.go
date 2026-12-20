@@ -19,7 +19,7 @@ func TestSelectedRoutineTools(t *testing.T) {
 	factory := Tools(svc)
 	selected := []agents.Tool{factory.CreateRoutineTool(), factory.GetRoutineTool(), factory.DeleteRoutineTool()}
 	d, _ := json.Marshal(definition())
-	call := &agents.ToolCall{Namespace: "tenant", FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call-1", Arguments: fmt.Sprintf(`{"routine":%s}`, d)}}
+	call := &agents.ToolCall{Principal: agents.Principal{Namespace: "tenant"}, FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call-1", Arguments: fmt.Sprintf(`{"routine":%s}`, d)}}
 	result, err := selected[0].Execute(ctx, call)
 	if err != nil {
 		t.Fatal(err)
@@ -40,11 +40,11 @@ func TestSelectedRoutineTools(t *testing.T) {
 	if _, err := svc.Get(ctx, "tenant", r.ID); err != nil {
 		t.Fatal("read tool mutated the routine", err)
 	}
-	call.Namespace = "other"
+	call.Principal.Namespace = "other"
 	if _, err := selected[2].Execute(ctx, call); !errors.Is(err, ErrNotFound) {
 		t.Fatal("cross-namespace delete", err)
 	}
-	call.Namespace = "tenant"
+	call.Principal.Namespace = "tenant"
 	if _, err := selected[2].Execute(ctx, call); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func lenOrZero(value any) int {
 func TestRoutineStatusToolRequiresScheduler(t *testing.T) {
 	svc := NewService(testStore(t), &fakeExecutor{})
 	for _, factory := range []*RoutineTools{Tools(svc), Tools(svc, nil)} {
-		_, err := factory.GetRoutineStatusTool().Execute(context.Background(), &agents.ToolCall{Namespace: "tenant", FunctionCallMessage: &responses.FunctionCallMessage{Arguments: `{"id":"routine"}`}})
+		_, err := factory.GetRoutineStatusTool().Execute(context.Background(), &agents.ToolCall{Principal: agents.Principal{Namespace: "tenant"}, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: `{"id":"routine"}`}})
 		if err == nil || !strings.Contains(err.Error(), "requires a scheduler") {
 			t.Fatal(err)
 		}
@@ -149,7 +149,7 @@ func TestRoutineToolsDecodeOnlyTheirOwnArguments(t *testing.T) {
 			if _, err := tc.tool.Execute(context.Background(), nil); err == nil {
 				t.Fatal("missing call accepted")
 			}
-			call := &agents.ToolCall{Namespace: "tenant", FunctionCallMessage: &responses.FunctionCallMessage{Arguments: tc.foreign}}
+			call := &agents.ToolCall{Principal: agents.Principal{Namespace: "tenant"}, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: tc.foreign}}
 			if _, err := tc.tool.Execute(context.Background(), call); err == nil || !strings.Contains(err.Error(), "unknown field") {
 				t.Fatal("accepted arguments from another tool", err)
 			}
@@ -174,7 +174,7 @@ func TestIndividualRoutineManagementTools(t *testing.T) {
 	d := definition()
 	d.Name = "Updated routine"
 	body, _ := json.Marshal(d)
-	call := &agents.ToolCall{Namespace: "tenant", FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q,"routine":%s}`, r.ID, body)}}
+	call := &agents.ToolCall{Principal: agents.Principal{Namespace: "tenant"}, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q,"routine":%s}`, r.ID, body)}}
 	if _, err := factory.UpdateRoutineTool().Execute(ctx, call); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestIndividualRoutineManagementTools(t *testing.T) {
 	if err := json.Unmarshal([]byte(*result.Output.OfString), &rows); err != nil || len(rows) != 1 || rows[0].Name != d.Name {
 		t.Fatal(rows, err)
 	}
-	call.Namespace = "other"
+	call.Principal.Namespace = "other"
 	result, err = factory.ListRoutinesTool().Execute(ctx, call)
 	if err != nil || *result.Output.OfString != "[]" {
 		t.Fatal(result, err)

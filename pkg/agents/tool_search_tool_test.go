@@ -147,7 +147,7 @@ func TestAgentLoop_ToolSearchActivationsAccumulateAcrossSearches(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, nil, tools, nil)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-tool-search",
 		Message:   userMessage("look up the user, then email them"),
 	})
@@ -317,9 +317,9 @@ func TestDeferredActivationsLastForTheThread(t *testing.T) {
 	tools := []agents.Tool{deferredTool("get_user_name_by_id", "Look up a user's name"), deferredTool("send_email", "Send an email"), probe}
 	agent := newScriptedAgent("main", llm, nil, nil, tools, nil)
 
-	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-activation", Message: userMessage("email them")}), agentstate.RunStatusCompleted)
+	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-activation", Message: userMessage("email them")}), agentstate.RunStatusCompleted)
 	require.Equal(t, []string{"send_email"}, seen)
 
-	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-activation", Message: userMessage("and again")}), agentstate.RunStatusCompleted)
+	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-activation", Message: userMessage("and again")}), agentstate.RunStatusCompleted)
 	require.Equal(t, []string{"send_email"}, deferredToolNames(llm.request(3).Tools), "the next turn still offers it")
 }

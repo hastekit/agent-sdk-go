@@ -18,13 +18,14 @@ const helloRun = `{"threadId":"thread","messages":[{"id":"m","role":"user","cont
 // The run a request starts acts for whoever the resolver names; without a
 // resolver, for nobody.
 func TestPrincipalResolverNamesWhoTheRunActsFor(t *testing.T) {
-	who := agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}
+	// A principal that names no namespace acts in "default".
+	who := agents.Principal{ID: "ada@acme.io", Namespace: "default", Attributes: map[string]string{"tenant": "acme"}}
 	for _, tc := range []struct {
 		name    string
 		options []Option
 		want    agents.Principal
 	}{
-		{name: "none"},
+		{name: "none", want: agents.Principal{Namespace: "default"}},
 		{name: "resolved", want: who, options: []Option{WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 			return agents.Principal{ID: r.Header.Get("X-User"), Attributes: map[string]string{"tenant": r.Header.Get("X-Tenant")}}, nil
 		})}},
@@ -80,7 +81,7 @@ func TestConnectorRoutesSeeTheRequestsPrincipal(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/mcp/", nil))
 	require.Equal(t, 200, w.Code, w.Body.String())
-	require.Equal(t, agents.Scope{Principal: agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme"}}, Namespace: "acme-ada"}, <-store.scopes)
+	require.Equal(t, agents.Scope{Principal: agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme"}}}, <-store.scopes)
 }
 
 // A feature the host did not configure answers 501 with why.

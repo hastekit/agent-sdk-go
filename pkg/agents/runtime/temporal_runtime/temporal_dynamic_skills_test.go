@@ -29,7 +29,7 @@ func TestSkillStoreUsesActivities(t *testing.T) {
 	env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
 		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 		proxy := &temporalSkillClientProxy{ctx: ctx, prefix: "helper_Skills", client: opts.SkillClient}
-		scope := agents.Scope{Principal: agents.Principal{ID: "alice"}, Namespace: "tenant"}
+		scope := agents.Scope{Principal: agents.Principal{ID: "alice", Namespace: "tenant"}}
 		skills, err := proxy.ListSkills(context.Background(), scope)
 		if err != nil {
 			return "", err
@@ -62,7 +62,7 @@ type activitySkillStore struct {
 
 func (s *activitySkillStore) ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error) {
 	require.True(s.t, activity.IsActivity(ctx))
-	require.Equal(s.t, "tenant", scope.Namespace)
+	require.Equal(s.t, "tenant", scope.Principal.Namespace)
 	s.listed++
 	require.Equal(s.t, "alice", scope.Principal.ID)
 	return []agents.Skill{{Name: "review", AlwaysOn: true}}, nil
@@ -71,7 +71,7 @@ func (s *activitySkillStore) ListSkills(ctx context.Context, scope agents.Scope)
 // ReadSkill runs inside the activity, only for a skill the run enabled.
 func (s *activitySkillStore) ReadSkill(ctx context.Context, scope agents.Scope, name, file string) (string, error) {
 	require.True(s.t, activity.IsActivity(ctx))
-	require.Equal(s.t, "tenant", scope.Namespace)
+	require.Equal(s.t, "tenant", scope.Principal.Namespace)
 	require.Equal(s.t, "alice", scope.Principal.ID)
 	s.read++
 	require.Equal(s.t, "review", name)

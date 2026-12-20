@@ -25,7 +25,7 @@ func filterFixture(t *testing.T) *memoryStore {
 }
 
 func filterCall(namespace, name string) *agents.ToolCall {
-	return &agents.ToolCall{Namespace: namespace, FunctionCallMessage: &responses.FunctionCallMessage{Name: name, Arguments: "{}"}}
+	return &agents.ToolCall{Principal: agents.Principal{Namespace: namespace}, FunctionCallMessage: &responses.FunctionCallMessage{Name: name, Arguments: "{}"}}
 }
 
 func toolsByName(tools []agents.Tool) map[string]agents.Tool {
@@ -40,7 +40,7 @@ func toolsByName(tools []agents.Tool) map[string]agents.Tool {
 // namespace's own, by "namespace/name".
 func listedFilters(t *testing.T, client *Client, namespace string) map[string]ToolFilter {
 	t.Helper()
-	resolved, err := client.listServerConfigs(t.Context(), agents.Scope{Namespace: namespace})
+	resolved, err := client.listServerConfigs(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: namespace}})
 	require.NoError(t, err)
 	require.Empty(t, resolved.invalid)
 	listed := map[string]ToolFilter{}
@@ -70,7 +70,7 @@ func TestOnlyListsOnlyNamedServersAndTools(t *testing.T) {
 		"alice/notes": {Include: []string{"read"}},
 	}, listedFilters(t, client, "alice"))
 
-	statuses, tools, err := client.ListTools(ctx, agents.Scope{Namespace: "alice"})
+	statuses, tools, err := client.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 	require.NoError(t, err)
 	require.Equal(t, []agents.ConnectorStatus{
 		agents.ConnectedConnectorStatus("docs", 3),
@@ -90,7 +90,7 @@ func TestOnlyListsOnlyNamedServersAndTools(t *testing.T) {
 	// Execution re-lists through the picks, so tools and servers left out are
 	// not callable; the client Only came from is not narrowed.
 	unfiltered := map[string]*agents.BaseTool{}
-	_, tools, err = whole.ListTools(ctx, agents.Scope{Namespace: "alice"})
+	_, tools, err = whole.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 	require.NoError(t, err)
 	for name, tool := range toolsByName(tools) {
 		unfiltered[name] = tool.GetToolDescriptor()
@@ -104,14 +104,14 @@ func TestOnlyListsOnlyNamedServersAndTools(t *testing.T) {
 
 	// No tools in common leaves the server connected with none, never all of them.
 	hidden := whole.Only(map[string]ToolFilter{"ops": {Include: []string{"hidden"}}})
-	statuses, tools, err = hidden.ListTools(ctx, agents.Scope{Namespace: "bob"})
+	statuses, tools, err = hidden.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "bob"}})
 	require.NoError(t, err)
 	require.Equal(t, []agents.ConnectorStatus{agents.ConnectedConnectorStatus("ops", 0)}, statuses)
 	require.Empty(t, tools)
 
 	// An empty map lists nothing, and so does a missing store.
 	require.Empty(t, listedFilters(t, whole.Only(nil), "alice"))
-	statuses, _, err = NewClient(nil).Only(map[string]ToolFilter{"docs": {}}).ListTools(ctx, agents.Scope{Namespace: "alice"})
+	statuses, _, err = NewClient(nil).Only(map[string]ToolFilter{"docs": {}}).ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 	require.NoError(t, err)
 	require.Empty(t, statuses)
 }
@@ -124,7 +124,7 @@ func TestOnlyNamesGlobalAndNamespaceServersAlike(t *testing.T) {
 	// One map picks globals, inline or stored, and alice's own; a name left
 	// out drops the global and alice's server of that name alike.
 	client := whole.Only(map[string]ToolFilter{"docs": {}, "wiki": {Include: []string{"read"}}, "notes": {Include: []string{"read"}}})
-	statuses, tools, err := client.ListTools(ctx, agents.Scope{Namespace: "alice"})
+	statuses, tools, err := client.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 	require.NoError(t, err)
 	require.Equal(t, []agents.ConnectorStatus{
 		agents.ConnectedConnectorStatus("docs", 3),
@@ -136,7 +136,7 @@ func TestOnlyNamesGlobalAndNamespaceServersAlike(t *testing.T) {
 	require.Contains(t, *output.Output.OfString, "inline wiki")
 
 	// A kept global still shadows the user's server with the same name.
-	_, tools, err = whole.Only(map[string]ToolFilter{"search": {}}).ListTools(ctx, agents.Scope{Namespace: "alice"})
+	_, tools, err = whole.Only(map[string]ToolFilter{"search": {}}).ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 	require.NoError(t, err)
 	output, err = toolsByName(tools)["search__read"].Execute(ctx, filterCall("alice", "search__read"))
 	require.NoError(t, err)

@@ -40,7 +40,7 @@ func TestNamespaceResolverDefaultsAndSingleAgent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			received := make(chan string, 1)
 			a := agents.NewAgent(&agents.AgentOptions{Name: "Helper", Runtime: namespaceRuntime(func(_ context.Context, in *agents.AgentInput) (*agents.AgentOutput, error) {
-				received <- in.Namespace
+				received <- in.Principal.Namespace
 				return &agents.AgentOutput{}, nil
 			})})
 			h := AgentHandler(a, WithPrincipalResolver(tc.resolve))
@@ -158,7 +158,7 @@ func TestNamespaceResolverAttachmentUploadDownloadAndRun(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	a := agents.NewAgent(&agents.AgentOptions{Name: "Helper", Runtime: namespaceRuntime(func(_ context.Context, in *agents.AgentInput) (*agents.AgentOutput, error) {
-		require.Equal(t, "alice", in.Namespace)
+		require.Equal(t, "alice", in.Principal.Namespace)
 		return &agents.AgentOutput{}, nil
 	})})
 	calls := 0

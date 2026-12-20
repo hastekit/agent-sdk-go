@@ -28,7 +28,7 @@ func (t *sandboxHelper) getClient(ctx context.Context, params *agents.ToolCall) 
 	if params.RunState != nil {
 		toolState = params.RunState.ToolState
 	}
-	return sandbox.Acquire(ctx, t.provider, toolState, sandbox.CreateRequest{Profile: t.profile, Env: env, AgentName: params.AgentName, Session: sandbox.SessionKey{Namespace: params.Namespace, SessionID: params.ConversationID}})
+	return sandbox.Acquire(ctx, t.provider, toolState, sandbox.CreateRequest{Profile: t.profile, Env: env, AgentName: params.AgentName, Session: sandbox.SessionKey{Namespace: params.Principal.Namespace, SessionID: params.ConversationID}})
 }
 
 type BashTool struct {

@@ -59,7 +59,7 @@ func TestListMCPToolsActivity_CarriesAnnotations(t *testing.T) {
 	env := suite.NewTestActivityEnvironment()
 	env.RegisterActivity(server.ListTools)
 
-	val, err := env.ExecuteActivity(server.ListTools, &agents.AgentInput{Namespace: "default"})
+	val, err := env.ExecuteActivity(server.ListTools, &agents.AgentInput{Principal: agents.Principal{Namespace: "default"}})
 	require.NoError(t, err)
 
 	var listing agents.MCPListing

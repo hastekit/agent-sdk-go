@@ -11,19 +11,19 @@ import (
 // A run's input and each of its tool calls name the same scope.
 func TestInputAndToolCallShareAScope(t *testing.T) {
 	want := agents.Scope{
-		Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}},
-		Namespace: "acme-ada", ThreadID: "thread", ConversationID: "session",
+		Principal: agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme"}},
+		ThreadID:  "thread", ConversationID: "session",
 	}
-	in := &agents.AgentInput{Principal: want.Principal, Namespace: "acme-ada", ThreadID: "thread", ConversationID: "session"}
-	call := &agents.ToolCall{Principal: want.Principal, Namespace: "acme-ada", ThreadID: "thread", ConversationID: "session"}
+	in := &agents.AgentInput{Principal: want.Principal, ThreadID: "thread", ConversationID: "session"}
+	call := &agents.ToolCall{Principal: want.Principal, ThreadID: "thread", ConversationID: "session"}
 	require.Equal(t, want, in.Scope())
 	require.Equal(t, want, call.Scope())
 }
 
 func TestScopeTemplateData(t *testing.T) {
 	scope := agents.Scope{
-		Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme", "region": "eu"}},
-		Namespace: "acme-ada", ThreadID: "thread", ConversationID: "session",
+		Principal: agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme", "region": "eu"}},
+		ThreadID:  "thread", ConversationID: "session",
 	}
 	for template, want := range map[string]string{
 		"{{Principal.Attributes.tenant}}": "acme",

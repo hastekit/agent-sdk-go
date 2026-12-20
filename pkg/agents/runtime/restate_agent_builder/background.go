@@ -71,7 +71,6 @@ func (b *Background) Await(ctx restate.Context, in *BackgroundInput) (restate.Vo
 		Snapshot: in.Snapshot,
 		WorkflowInput: restate_runtime.WorkflowInput{
 			AgentName:      in.Snapshot.Root,
-			Namespace:      in.Ref.Namespace,
 			ThreadID:       in.Ref.ThreadID,
 			ConversationID: in.Ref.ConversationID,
 			Message:        decision.Message,

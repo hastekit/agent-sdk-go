@@ -30,7 +30,7 @@ func TestRestateStepsShowMiddlewareTheSameToolAsLocally(t *testing.T) {
 	tool := &transformMediaTool{BaseTool: &agents.BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{Name: "media"}}}}
 	require.Empty(t, tool.GetToolDescriptor().Name, "the tool itself carries no name of its own")
 	recorder := &toolRecorder{}
-	call := &agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call", Name: "media"}, Namespace: "tenant"}
+	call := &agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call", Name: "media"}, Principal: agents.Principal{Namespace: "tenant"}}
 	locally := agents.SerializeTool(tool.GetToolDescriptor(), call)
 
 	local := NewRestateTool(nil, tool, nil, recorder)

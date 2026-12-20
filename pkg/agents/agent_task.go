@@ -94,7 +94,7 @@ func findAgentTaskMessage(ctx context.Context, agent *Agent, input *AgentInput) 
 	if manager == nil || manager.ConversationPersistenceAdapter == nil || input.Message.ID == "" {
 		return nil, false, nil
 	}
-	rows, err := history.LoadTranscript(ctx, manager.ConversationPersistenceAdapter, input.Namespace, input.ThreadID)
+	rows, err := history.LoadTranscript(ctx, manager.ConversationPersistenceAdapter, input.Principal.Namespace, input.ThreadID)
 	if err != nil {
 		return nil, false, fmt.Errorf("look for the task's message on thread %s: %w", input.ThreadID, err)
 	}

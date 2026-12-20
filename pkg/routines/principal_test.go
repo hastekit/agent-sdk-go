@@ -34,7 +34,7 @@ func TestRoutineToolsRecordWhoDefinedIt(t *testing.T) {
 	factory := Tools(svc)
 
 	body, _ := json.Marshal(definition())
-	call := &agents.ToolCall{Namespace: "tenant", Principal: ada, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"routine":%s}`, body)}}
+	call := &agents.ToolCall{Principal: ada, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"routine":%s}`, body)}}
 	created, err := factory.CreateRoutineTool().Execute(ctx, call)
 	require.NoError(t, err)
 	require.NotContains(t, *created.FunctionCallOutputMessage.Output.OfString, "ada@acme.io", "the model is not shown the principal")

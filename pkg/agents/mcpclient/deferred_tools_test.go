@@ -92,7 +92,7 @@ func TestDeferredToolsWithAndWithoutCache(t *testing.T) {
 			direct := cachingClient(t, url, cache, withDeferredTools(ToolFilter{Exclude: []string{"echo"}}))
 			for range 2 {
 				for _, client := range []*server{deferred, direct} {
-					tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "default"})
+					tools, err := client.ListTools(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "default"}})
 					require.NoError(t, err)
 					require.Len(t, tools, 1)
 					assert.Equal(t, "echo", tools[0].GetToolDescriptor().Name)

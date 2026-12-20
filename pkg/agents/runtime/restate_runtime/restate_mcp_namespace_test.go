@@ -40,7 +40,7 @@ func TestRestateMCPJournalPreservesDiscoveryAndRouting(t *testing.T) {
 	// The listing body receives the run's scope.
 	client := &namespaceMCPClient{}
 	wrapper := NewRestateMCPClient(nil, client, nil)
-	scope := agents.Scope{Principal: agents.Principal{Attributes: map[string]string{"tenant": "acme"}}, Namespace: "authenticated-user", ThreadID: "thread"}
+	scope := agents.Scope{Principal: agents.Principal{Attributes: map[string]string{"tenant": "acme"}, Namespace: "authenticated-user"}, ThreadID: "thread"}
 	selection := agents.MCPSelection{Disable: []string{"disabled"}}
 	listing, err := wrapper.listTools(t.Context(), scope, selection)
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestRestateMCPJournalPreservesDiscoveryAndRouting(t *testing.T) {
 
 	// Execution delegates directly to the catalog client using the serialized routing field.
 	result, err := wrapper.executeTool(t.Context(), &restored.Tools[0], &agents.ToolCall{
-		Principal: scope.Principal, Namespace: scope.Namespace, ThreadID: scope.ThreadID,
+		Principal: scope.Principal, ThreadID: scope.ThreadID,
 		FunctionCallMessage: &responses.FunctionCallMessage{Name: "docs__read", CallID: "call", Arguments: "{}"},
 	})
 	require.NoError(t, err)

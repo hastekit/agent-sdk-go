@@ -90,7 +90,7 @@ func TestA2ADiscoverySendAndTaskIsolation(t *testing.T) {
 	require.Equal(t, "hello world", task.Artifacts[0].Parts[0].Text())
 	require.Equal(t, "conversation", task.ContextID)
 	input := <-inputs
-	require.Equal(t, "alice", input.Namespace)
+	require.Equal(t, "alice", input.Principal.Namespace)
 	require.Empty(t, input.Skills.Disable)
 	fetched, err := client.GetTask(t.Context(), &a2a.GetTaskRequest{ID: task.ID})
 	require.NoError(t, err)
@@ -326,7 +326,7 @@ func TestA2ARunsActForTheRequestsPrincipal(t *testing.T) {
 	require.NoError(t, err)
 	in := <-inputs
 	require.Equal(t, agents.Principal{ID: "alice@acme.io", Namespace: "alice", Attributes: map[string]string{"tenant": "alice"}}, in.Principal)
-	require.Equal(t, "alice", in.Namespace)
+	require.Equal(t, "alice", in.Principal.Namespace)
 
 	_, err = a2aClient(t, endpoint, "mallory").SendMessage(t.Context(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hi"))})
 	require.Error(t, err)

@@ -21,7 +21,7 @@ func TestDynamicSkillRunAdvertisesAndReadsOneSnapshot(t *testing.T) {
 		textResponse("ready"),
 	}}
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "reviewer", SkillClient: set, Instruction: prompts.New("Use skills.", prompts.WithResolver(prompts.DefaultResolvers()...))}).WithLLM(llm)
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "dynamic-skills", Message: userMessage("review the release"), Skills: agents.SkillSelection{Disable: []string{"secret"}}})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "dynamic-skills", Message: userMessage("review the release"), Skills: agents.SkillSelection{Disable: []string{"secret"}}})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Equal(t, 1, set.lists)
 	require.Equal(t, 2, set.reads)
@@ -48,7 +48,7 @@ func (s *runSkillClient) GetSkillTools(scope agents.Scope, enabled []agents.Skil
 	// The run's selection disabled "secret", so the reader is never given it.
 	require.Len(s.t, enabled, 1)
 	require.Equal(s.t, "review", enabled[0].Name)
-	return skills.NewClient(s).GetSkillTools(agents.Scope{Namespace: "test"}, enabled)
+	return skills.NewClient(s).GetSkillTools(agents.Scope{Principal: agents.Principal{Namespace: "test"}}, enabled)
 }
 
 func (s *runSkillClient) GetSkillHint() string { return skills.NewClient(s).GetSkillHint() }

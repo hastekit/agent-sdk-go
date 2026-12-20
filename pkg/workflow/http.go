@@ -97,11 +97,10 @@ func (h *HTTPHandler) principal(w http.ResponseWriter, r *http.Request) (agents.
 			return agents.Principal{}, "", false
 		}
 	}
-	ns := who.Namespace
-	if ns == "" {
-		ns = "default"
+	if who.Namespace == "" {
+		who.Namespace = "default"
 	}
-	return who, ns, true
+	return who, who.Namespace, true
 }
 func (h *HTTPHandler) decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, h.config.MaxBodyBytes)
@@ -189,7 +188,7 @@ func (h *HTTPHandler) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := uuid.NewString()
-	run := &httpRun{namespace: ns, name: r.PathValue("name"), id: id, status: "running", updated: time.Now(), tool: tool, call: agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: id, CallID: id, Name: r.PathValue("name"), Arguments: string(args)}, Namespace: ns, Principal: who, ForwardedProps: runContext}}
+	run := &httpRun{namespace: ns, name: r.PathValue("name"), id: id, status: "running", updated: time.Now(), tool: tool, call: agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: id, CallID: id, Name: r.PathValue("name"), Arguments: string(args)}, Principal: who, ForwardedProps: runContext}}
 	h.mu.Lock()
 	h.pruneLocked()
 	if len(h.runs) >= h.config.MaxRuns {

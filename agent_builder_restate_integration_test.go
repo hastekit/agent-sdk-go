@@ -94,7 +94,7 @@ func TestRestateRunsAConfigAddedAfterServeStarts(t *testing.T) {
 	runCtx, stop := context.WithTimeout(ctx, 60*time.Second)
 	defer stop()
 	result, err := agent.Run(runCtx, &agents.AgentInput{
-		Namespace: testutil.FixtureNamespace,
+		Principal: agents.Principal{Namespace: testutil.FixtureNamespace},
 		ThreadID:  "thread-1",
 		Message:   history.Message{Messages: []responses.InputMessageUnion{responses.UserMessage("go")}},
 	})
@@ -114,7 +114,7 @@ func TestRestateRunsAConfigAddedAfterServeStarts(t *testing.T) {
 	require.ErrorIs(t, err, agentconfig.ErrNotFound)
 	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
 	require.NoError(t, err)
-	_, err = runtime.Bind(snapshot).Run(runCtx, nil, &agents.AgentInput{Namespace: "tenant-b", ThreadID: "thread-2"})
+	_, err = runtime.Bind(snapshot).Run(runCtx, nil, &agents.AgentInput{Principal: agents.Principal{Namespace: "tenant-b"}, ThreadID: "thread-2"})
 	require.Error(t, err)
 	require.Len(t, f.Provider.Seen(), 4, "the refused run never reached the model")
 }
@@ -135,7 +135,7 @@ func TestRestateDeliversAConfigBuiltAgentsBackgroundTask(t *testing.T) {
 	runCtx, stop := context.WithTimeout(ctx, 60*time.Second)
 	defer stop()
 	result, err := agent.Run(runCtx, &agents.AgentInput{
-		Namespace: testutil.FixtureNamespace,
+		Principal: agents.Principal{Namespace: testutil.FixtureNamespace},
 		ThreadID:  "thread-bg",
 		StreamID:  agents.StreamIDForThread(testutil.FixtureNamespace, "thread-bg"),
 		Message:   history.Message{Messages: []responses.InputMessageUnion{responses.UserMessage("index the docs")}},
@@ -173,7 +173,7 @@ func TestRestateRunsAConfigBuiltSubAgent(t *testing.T) {
 	runCtx, stop := context.WithTimeout(ctx, 90*time.Second)
 	defer stop()
 	result, err := agent.Run(runCtx, &agents.AgentInput{
-		Namespace: testutil.FixtureNamespace,
+		Principal: agents.Principal{Namespace: testutil.FixtureNamespace},
 		ThreadID:  "thread-sub",
 		Message:   history.Message{Messages: []responses.InputMessageUnion{responses.UserMessage("what is it?")}},
 	})

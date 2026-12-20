@@ -59,7 +59,7 @@ func TestSkillSelectionCannotDisableGlobals(t *testing.T) {
 	require.Equal(t, []string{"pdf:", "notes:", "help:", "help:refs/help.md", "help:private.txt"}, reads)
 
 	// The picker catalog shows everything, with globals locked on.
-	catalog, err := agent.ListSkills(ctx, Scope{Namespace: "tenant"}, in.Skills)
+	catalog, err := agent.ListSkills(ctx, Scope{Principal: Principal{Namespace: "tenant"}}, in.Skills)
 	require.NoError(t, err)
 	enabled := map[string]bool{}
 	for _, listed := range catalog {
@@ -123,7 +123,7 @@ func TestSkillListingValidationAndRefresh(t *testing.T) {
 func TestSkillStoreGetsTheRunsScope(t *testing.T) {
 	for _, ns := range []string{"tenant-a", ""} {
 		t.Run(ns, func(t *testing.T) {
-			want := Scope{Principal: Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}}, Namespace: ns, ThreadID: "thread", ConversationID: "session"}
+			want := Scope{Principal: Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}, Namespace: ns}, ThreadID: "thread", ConversationID: "session"}
 			client := stubSkillStore{
 				List: func(_ context.Context, scope Scope) ([]Skill, error) {
 					require.Equal(t, want, scope)
@@ -131,11 +131,11 @@ func TestSkillStoreGetsTheRunsScope(t *testing.T) {
 				},
 				Read: func(_ context.Context, scope Scope, name, file string) (string, error) {
 					require.Equal(t, want, scope)
-					return scope.Namespace + ":" + name, nil
+					return scope.Principal.Namespace + ":" + name, nil
 				},
 			}
 			agent := NewAgent(&AgentOptions{Name: "helper", SkillClient: newTestSkillClient(client)})
-			in := &AgentInput{Principal: want.Principal, Namespace: ns, ThreadID: "thread", ConversationID: "session", ForwardedProps: map[string]any{"Namespace": "untrusted"}}
+			in := &AgentInput{Principal: want.Principal, ThreadID: "thread", ConversationID: "session", ForwardedProps: map[string]any{"Namespace": "untrusted"}}
 			tools, _, _, err := agent.prepareSkills(context.Background(), in, nil)
 			require.NoError(t, err)
 			result, err := tools[0].Execute(context.Background(), skillCall(`{"name":"review"}`))
@@ -156,7 +156,7 @@ func TestSkillToolsKeepTheirRunCatalog(t *testing.T) {
 	tools, _, _, err := agent.prepareSkills(context.Background(), &AgentInput{}, nil)
 	require.NoError(t, err)
 	name = "second"
-	current, err := agent.ListSkills(context.Background(), Scope{Namespace: "tenant"}, SkillSelection{})
+	current, err := agent.ListSkills(context.Background(), Scope{Principal: Principal{Namespace: "tenant"}}, SkillSelection{})
 	require.NoError(t, err)
 	require.Equal(t, "second", current[0].Name)
 	_, err = tools[0].Execute(context.Background(), skillCall(`{"name":"second"}`))

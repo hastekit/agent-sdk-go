@@ -110,7 +110,6 @@ func (s *BackgroundTaskService) Await(ctx restate.Context, in *BackgroundTaskInp
 	// key Restate draws for this invocation, so a replay sends the same one.
 	restate.WorkflowSend(ctx, "AgentWorkflow", restate.UUID(ctx).String(), "Run").Send(&WorkflowInput{
 		AgentName:      in.AgentName,
-		Namespace:      in.Ref.Namespace,
 		ThreadID:       in.Ref.ThreadID,
 		ConversationID: in.Ref.ConversationID,
 		Message:        decision.Message,

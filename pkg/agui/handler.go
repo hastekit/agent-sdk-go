@@ -850,7 +850,6 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		Skills:         selection,
 		MCP:            mcpSelection,
 		ClientTools:    input.ClientTools(),
-		Namespace:      requestNamespace(r),
 		RunID:          runID,
 		ThreadID:       input.ThreadID,
 		ConversationID: conversationID,

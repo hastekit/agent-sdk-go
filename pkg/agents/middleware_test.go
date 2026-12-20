@@ -99,7 +99,7 @@ func TestMiddlewares_OneMiddlewareCanWrapBoth(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-both", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-both", Message: userMessage("go"),
 	})
 
 	requireStatus(t, out, agentstate.RunStatusCompleted)

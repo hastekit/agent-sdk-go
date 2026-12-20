@@ -436,17 +436,17 @@ func TestHTTPAndToolsShareServiceAndNamespace(t *testing.T) {
 	for _, tool := range []agents.Tool{factory.PauseRoutineTool(), factory.CreateRoutineTool()} {
 		name := tool.GetToolDescriptor().ToolUnion.OfFunction.Name
 		if name == "routines_pause" {
-			call := &agents.ToolCall{Namespace: "other", FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q}`, r.ID)}}
+			call := &agents.ToolCall{Principal: agents.Principal{Namespace: "other"}, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q}`, r.ID)}}
 			if _, err := tool.Execute(context.Background(), call); !errors.Is(err, ErrNotFound) {
 				t.Fatal(err)
 			}
-			call.Namespace = "tenant"
+			call.Principal.Namespace = "tenant"
 			if _, err := tool.Execute(context.Background(), call); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if name == "routines_create" {
-			call := &agents.ToolCall{Namespace: "tenant", FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"routine":%s}`, b)}}
+			call := &agents.ToolCall{Principal: agents.Principal{Namespace: "tenant"}, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"routine":%s}`, b)}}
 			if _, err := tool.Execute(context.Background(), call); err != nil {
 				t.Fatal(err)
 			}
@@ -498,12 +498,12 @@ func TestSchedulerStatusAPIAndToolIsolation(t *testing.T) {
 		}
 	}
 	tool := Tools(svc, scheduler).GetRoutineStatusTool()
-	call := &agents.ToolCall{Namespace: "tenant", FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q}`, r.ID)}}
+	call := &agents.ToolCall{Principal: agents.Principal{Namespace: "tenant"}, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q}`, r.ID)}}
 	result, err := tool.Execute(context.Background(), call)
 	if err != nil || !strings.Contains(*result.Output.OfString, "succeeded") {
 		t.Fatal(result, err)
 	}
-	call.Namespace = "other"
+	call.Principal.Namespace = "other"
 	if _, err = tool.Execute(context.Background(), call); !errors.Is(err, ErrNotFound) {
 		t.Fatal("cross-namespace tool exposed status", err)
 	}

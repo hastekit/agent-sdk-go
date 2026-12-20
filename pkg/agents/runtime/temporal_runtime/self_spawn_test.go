@@ -57,7 +57,7 @@ func TestASubAgentsWorkflowRunIsNotOfferedTheSelfSpawnTool(t *testing.T) {
 			env.RegisterWorkflowWithOptions(fn, workflow.RegisterOptions{Name: name})
 		}
 		env.ExecuteWorkflow("Root_AgentWorkflow", &agents.AgentInput{
-			Namespace: "tenant", ThreadID: fmt.Sprintf("thread-%d", i), ParentThreadID: parent, Hidden: parent != "",
+			Principal: agents.Principal{Namespace: "tenant"}, ThreadID: fmt.Sprintf("thread-%d", i), ParentThreadID: parent, Hidden: parent != "",
 			Message: messages.New("user", []responses.InputMessageUnion{responses.UserMessage("hi")}),
 		})
 		require.NoError(t, env.GetWorkflowError())

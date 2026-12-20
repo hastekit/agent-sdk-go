@@ -105,7 +105,7 @@ func (h *oauthHandler) resolveServer(w http.ResponseWriter, r *http.Request) (st
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return "", oauthServer{}, false
 	}
-	namespace := scope.Namespace
+	namespace := scope.Principal.Namespace
 
 	resolved, err := h.client.listServerConfigs(r.Context(), scope)
 	if err != nil {

@@ -35,7 +35,7 @@ func TestSubAgentApprovalPausesTheCaller(t *testing.T) {
 	agent, err := f.Agent(ctx, testutil.FixtureNamespace, "orchestrator")
 	require.NoError(t, err)
 
-	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, ThreadID: "main-thread", Message: userTurn("publish them")})
+	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "main-thread", Message: userTurn("publish them")})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusPaused, out.Status, "the sub-agent's pause is the caller's")
 	require.Len(t, out.Interrupts, 1)
@@ -44,7 +44,7 @@ func TestSubAgentApprovalPausesTheCaller(t *testing.T) {
 	assert.Zero(t, f.Calls.Of(testutil.FixtureGatedTool), "nothing runs before it is approved")
 
 	out, err = agent.Run(ctx, &agents.AgentInput{
-		Namespace: testutil.FixtureNamespace, ThreadID: "main-thread",
+		Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "main-thread",
 		PreviousRunID: out.RunID, Message: testutil.ApprovalTurn("call_1"),
 	})
 	require.NoError(t, err)
@@ -83,7 +83,7 @@ func TestAnAgentCanSpawnCopiesOfItself(t *testing.T) {
 
 	agent, err := f.Builder.Build(snapshot)
 	require.NoError(t, err)
-	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, ThreadID: "main-thread", Message: userTurn("work on it")})
+	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "main-thread", Message: userTurn("work on it")})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 

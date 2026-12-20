@@ -23,7 +23,6 @@ type WorkflowInput struct {
 	RunID          string
 	AgentName      string `json:"agent_name"`
 
-	Namespace      string
 	ThreadID       string
 	ConversationID string
 	PreviousRunID  string
@@ -73,7 +72,6 @@ func (r *RestateRuntime) Run(ctx context.Context, agent *agents.Agent, in *agent
 	input := &WorkflowInput{
 		AgentName:      agent.Name,
 		RunID:          in.RunID,
-		Namespace:      in.Namespace,
 		GroupID:        in.GroupID,
 		ParentThreadID: in.ParentThreadID,
 		Hidden:         in.Hidden,

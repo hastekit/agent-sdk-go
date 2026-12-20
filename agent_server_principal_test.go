@@ -49,8 +49,7 @@ func TestHTTPHandlerResolvesThePrincipalAndIgnoresTheBodys(t *testing.T) {
 	// Without a resolver the run acts for nobody, whatever the body says.
 	require.Equal(t, http.StatusOK, serve(NewHTTPHandler(registry), ""))
 	in := <-runtime.received
-	require.True(t, in.Principal.IsZero())
-	require.Equal(t, "default", in.Namespace, "the body cannot pick the namespace either")
+	require.Equal(t, agents.Principal{Namespace: "default"}, in.Principal, "the body cannot pick the namespace either")
 
 	resolved := NewHTTPHandler(registry, WithHTTPPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		if r.Header.Get("X-User") == "" {
@@ -61,7 +60,7 @@ func TestHTTPHandlerResolvesThePrincipalAndIgnoresTheBodys(t *testing.T) {
 	require.Equal(t, http.StatusOK, serve(resolved, "ada@acme.io"))
 	in = <-runtime.received
 	require.Equal(t, agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme"}}, in.Principal)
-	require.Equal(t, "acme-ada", in.Namespace)
+	require.Equal(t, "acme-ada", in.Principal.Namespace)
 
 	require.Equal(t, http.StatusForbidden, serve(resolved, ""))
 	require.Empty(t, runtime.received, "a refused request starts nothing")

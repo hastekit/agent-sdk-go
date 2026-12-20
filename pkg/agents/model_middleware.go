@@ -42,7 +42,6 @@ type ModelCallFunc func(ctx context.Context, call *ModelCall, request *responses
 // it belongs to, the model, and what the run has used so far.
 type ModelCall struct {
 	AgentName      string         `json:"agent_name"`
-	Namespace      string         `json:"namespace"`
 	ThreadID       string         `json:"thread_id"`
 	ConversationID string         `json:"conversation_id,omitempty"`
 	StreamID       string         `json:"stream_id,omitempty"`

@@ -51,7 +51,7 @@ type Descriptor struct {
 }
 
 // Store is supplied by the host application and partitioned by namespace and
-// session ID, from AgentInput.Namespace and AgentInput.SessionID. Lookup must
+// session ID, from the run principal's Namespace and AgentInput.SessionID. Lookup must
 // authorize the namespace/session on EVERY call, including cache hits. Open must return
 // exactly the immutable object described by Lookup and honor context
 // cancellation. Credentials belong in trusted server context, never in Ref.

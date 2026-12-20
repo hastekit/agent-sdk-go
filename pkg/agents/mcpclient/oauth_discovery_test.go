@@ -140,7 +140,7 @@ func TestOAuthHandlerDiscoversAndRegisters(t *testing.T) {
 	require.Equal(t, as.URL+"/token", client.TokenURL)
 
 	// Runs use it.
-	credential, err := provider.Resolve(t.Context(), agents.Scope{Namespace: "ada"}, config)
+	credential, err := provider.Resolve(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "ada"}}, config)
 	require.NoError(t, err)
 	current, err := credential.TokenSource.Token()
 	require.NoError(t, err)

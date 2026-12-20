@@ -193,7 +193,9 @@ func TestOAuthHandlerRejectsExpiredState(t *testing.T) {
 	}))
 	defer tokens.Close()
 	provider, store := oauthTestProvider(t, "https://accounts.example/token")
-	handler := &oauthHandler{provider: provider, client: oauthTestClient("https://accounts.example/token"), scope: func(*http.Request) (agents.Scope, error) { return agents.Scope{Namespace: "ada"}, nil }}
+	handler := &oauthHandler{provider: provider, client: oauthTestClient("https://accounts.example/token"), scope: func(*http.Request) (agents.Scope, error) {
+		return agents.Scope{Principal: agents.Principal{Namespace: "ada"}}, nil
+	}}
 	state, err := provider.states.seal("ada", "gmail", authorizationAttempt{
 		GrantKey: oauthTestKey("gmail", "https://accounts.example/token"), StartedByBrowser: true, Expires: time.Now().Add(-time.Second).Unix(),
 		Client: &OAuthClient{ClientID: "client", TokenURL: tokens.URL},
@@ -221,11 +223,11 @@ func TestCallToolDirectResolvesCredentialsForTheCallsScope(t *testing.T) {
 		})))
 	call := echoCall("echo")
 	call.Principal = agents.Principal{ID: "ada", Attributes: map[string]string{"tenant": "acme"}}
-	call.Namespace, call.ThreadID, call.ConversationID = "authenticated-user", "thread", "session"
+	call.Principal.Namespace, call.ThreadID, call.ConversationID = "authenticated-user", "thread", "session"
 	call.ForwardedProps = map[string]any{"namespace": "spoofed", "Principal": map[string]any{"tenant": "spoofed"}}
 	_, err := client.CallToolDirect(t.Context(), &agents.BaseTool{Name: "echo"}, call)
 	require.ErrorIs(t, err, ErrCredentialNotFound)
-	require.Equal(t, agents.Scope{Principal: call.Principal, Namespace: "authenticated-user", ThreadID: "thread", ConversationID: "session"}, received)
+	require.Equal(t, agents.Scope{Principal: call.Principal, ThreadID: "thread", ConversationID: "session"}, received)
 }
 
 func TestListingAndInvalidationPassScopeToProvider(t *testing.T) {
@@ -237,7 +239,7 @@ func TestListingAndInvalidationPassScopeToProvider(t *testing.T) {
 					received = scope
 					return nil, ErrCredentialNotFound
 				})))
-			scope := agents.Scope{Principal: agents.Principal{ID: "ada"}, Namespace: "authenticated-user"}
+			scope := agents.Scope{Principal: agents.Principal{ID: "ada", Namespace: "authenticated-user"}}
 
 			// Stop at credential resolution so this test never contacts an MCP server.
 			var err error

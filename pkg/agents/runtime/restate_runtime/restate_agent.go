@@ -45,7 +45,6 @@ func (w *AgentWorkflow) Run(restateCtx restate.WorkflowContext, input *WorkflowI
 	// chunks itself using StreamID. ExecuteLocal owns both stream closure
 	// and heartbeat setup through the broker proxy.
 	return agent.ExecuteWithoutTrace(restateCtx, &agents.AgentInput{
-		Namespace:      input.Namespace,
 		GroupID:        input.GroupID,
 		ParentThreadID: input.ParentThreadID,
 		Hidden:         input.Hidden,

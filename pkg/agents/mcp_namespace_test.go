@@ -42,12 +42,12 @@ func TestMCPListingIsMadeForTheRunsScope(t *testing.T) {
 	model := &scriptedLLM{script: []*responses.Response{textResponse("done")}}
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "agent", MCPClient: testutil.NewMCPClient([]agents.MCPToolset{server}...)}).WithLLM(model)
 	out := runAgent(t, agent, &agents.AgentInput{
-		Principal: ada, Namespace: "authenticated-user", ThreadID: "thread", ConversationID: "session",
+		Principal: ada, ThreadID: "thread", ConversationID: "session",
 		ForwardedProps: map[string]any{"namespace": "spoofed"}, Message: userMessage("hello"),
 	})
 
 	requireStatus(t, out, agentstate.RunStatusCompleted)
-	require.Equal(t, []agents.Scope{{Principal: ada, Namespace: "authenticated-user", ThreadID: "thread", ConversationID: "session"}}, server.seen())
+	require.Equal(t, []agents.Scope{{Principal: ada, ThreadID: "thread", ConversationID: "session"}}, server.seen())
 }
 
 // A sub-agent reaches its MCP servers as its caller's principal, in its own
@@ -64,13 +64,13 @@ func TestMCPListing_SubAgentConnectsAsItsCallersPrincipal(t *testing.T) {
 		agenttools.NewAgentTool("child_agent", "delegate to the child agent", child, agenttools.SubAgentContextModeIsolated),
 	}, nil)
 
-	out := runAgent(t, parent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-scope-sub", Message: userMessage("delegate"), Principal: ada})
+	out := runAgent(t, parent, &agents.AgentInput{ThreadID: "thread-scope-sub", Message: userMessage("delegate"), Principal: ada})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
 	scopes := server.seen()
 	require.Len(t, scopes, 1)
 	require.Equal(t, ada, scopes[0].Principal)
-	require.Equal(t, "test", scopes[0].Namespace)
+	require.Equal(t, "test", scopes[0].Principal.Namespace)
 	require.NotEmpty(t, scopes[0].ThreadID)
 }
 
@@ -87,7 +87,7 @@ func TestMCPListing_BackgroundWakeConnectsForTheSameScope(t *testing.T) {
 		textResponse("the index is ready"),
 	}})
 
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-scope-bg", Message: userMessage("index"), Principal: ada})
+	out := runAgent(t, agent, &agents.AgentInput{ThreadID: "thread-scope-bg", Message: userMessage("index"), Principal: ada})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	close(tool.release)
 	agent.WaitForBackgroundTasks()

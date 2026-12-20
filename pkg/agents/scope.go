@@ -8,10 +8,8 @@ import "maps"
 // RunContext is not part of it, so a principal and a thread are enough to
 // start or resume a run that reaches all of them.
 type Scope struct {
-	// Principal is who the run acts for.
+	// Principal is who the run acts for. Its Namespace is the run's.
 	Principal Principal `json:"principal,omitzero"`
-	// Namespace is the run's storage partition, as the host resolved it.
-	Namespace string `json:"namespace,omitempty"`
 	// ThreadID names the thread, and ConversationID the conversation it
 	// belongs to. They are empty outside a run, as when a UI lists the servers
 	// on offer.
@@ -21,12 +19,12 @@ type Scope struct {
 
 // Scope is the scope of the run in is for.
 func (in *AgentInput) Scope() Scope {
-	return Scope{Principal: in.Principal, Namespace: in.Namespace, ThreadID: in.ThreadID, ConversationID: in.ConversationID}
+	return Scope{Principal: in.Principal, ThreadID: in.ThreadID, ConversationID: in.ConversationID}
 }
 
 // Scope is the scope of the run the call belongs to.
 func (c *ToolCall) Scope() Scope {
-	return Scope{Principal: c.Principal, Namespace: c.Namespace, ThreadID: c.ThreadID, ConversationID: c.ConversationID}
+	return Scope{Principal: c.Principal, ThreadID: c.ThreadID, ConversationID: c.ConversationID}
 }
 
 // scopePrincipal and scopeThread are what a template sees of a scope.
@@ -39,8 +37,8 @@ type scopeThread struct{ ID, ConversationID string }
 
 // TemplateData is what a {{...}} template in a server's headers or env reads:
 // {{Principal.ID}}, {{Principal.Namespace}}, {{Principal.Attributes.<key>}}, {{Thread.ID}},
-// {{Thread.ConversationID}} and {{Namespace}}. An absent value resolves to the
-// empty string.
+// {{Thread.ConversationID}} and {{Namespace}}, which is {{Principal.Namespace}}
+// by a shorter name. An absent value resolves to the empty string.
 func (s Scope) TemplateData() map[string]any {
 	return s.overlay(nil)
 }
@@ -67,6 +65,6 @@ func (s Scope) overlay(base map[string]any) map[string]any {
 	}
 	data["Principal"] = scopePrincipal{ID: s.Principal.ID, Namespace: s.Principal.Namespace, Attributes: attributes}
 	data["Thread"] = scopeThread{ID: s.ThreadID, ConversationID: s.ConversationID}
-	data["Namespace"] = s.Namespace
+	data["Namespace"] = s.Principal.Namespace
 	return data
 }

@@ -115,7 +115,7 @@ func TestBackgroundTask_RunDoesNotWaitForTheTask(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-1", Message: userMessage("index the docs"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-1", Message: userMessage("index the docs"),
 	})
 
 	// The run finished while the task is still going — nothing has released it.
@@ -140,7 +140,7 @@ func TestBackgroundTask_IsRecordedOnTheRunState(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-state", Message: userMessage("index the docs"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-state", Message: userMessage("index the docs"),
 	})
 
 	// The wait runs on its own goroutine, which may not have reached the tool
@@ -177,7 +177,7 @@ func TestBackgroundTask_WakesAnIdleAgent(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-idle", Message: userMessage("index the docs"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-idle", Message: userMessage("index the docs"),
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
@@ -210,7 +210,7 @@ func TestBackgroundTask_WokenRunOffersTheClientsTools(t *testing.T) {
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "main", Tools: []agents.Tool{tool}}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-client-tools", Message: userMessage("index the docs"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-client-tools", Message: userMessage("index the docs"),
 		ClientTools: selectionTool,
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
@@ -281,7 +281,7 @@ func TestBackgroundTask_JoinsARunStillInFlight(t *testing.T) {
 	close(tool.release)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-live", Message: userMessage("index the docs"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-live", Message: userMessage("index the docs"),
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
@@ -320,7 +320,7 @@ func TestBackgroundTask_ProgressSurvivesTheThreadMovingOn(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-progress", Message: userMessage("index the docs"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-progress", Message: userMessage("index the docs"),
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
@@ -364,7 +364,7 @@ func TestBackgroundTask_ClosesItsOwnStream(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-close", Message: userMessage("index the docs"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-close", Message: userMessage("index the docs"),
 	})
 
 	taskStream := agents.StreamIDForTask("test", "thread-bg-close", "task-1")
@@ -406,7 +406,7 @@ func TestBackgroundTask_ReportsAWaitThatFailed(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-fail", Message: userMessage("index the docs"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-fail", Message: userMessage("index the docs"),
 	})
 
 	close(tool.release)
@@ -432,7 +432,7 @@ func TestBackgroundTask_ToolThatCannotBeWaitedOnFailsTheRun(t *testing.T) {
 	}).WithLLM(llm)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-orphan", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-orphan", Message: userMessage("go"),
 	})
 	require.NoError(t, err)
 
@@ -456,7 +456,7 @@ func TestBackgroundTask_UnsupportedUnderADurableRuntime(t *testing.T) {
 	}).WithLLM(llm)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-durable", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-durable", Message: userMessage("go"),
 	})
 	require.NoError(t, err)
 
@@ -484,7 +484,7 @@ func TestBackgroundTask_SupportedUnderTheLocalRuntime(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-local", Message: userMessage("index the docs"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-local", Message: userMessage("index the docs"),
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
@@ -511,7 +511,7 @@ func TestBackgroundTask_UnsupportedUnderAnOpaqueRuntime(t *testing.T) {
 	}).WithLLM(llm)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-opaque", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-opaque", Message: userMessage("go"),
 	})
 	require.NoError(t, err)
 	_, err = handle.Result()
@@ -591,7 +591,7 @@ func TestBackgroundTask_DeliversNonTextResults(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-image", Message: userMessage("render the chart"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-image", Message: userMessage("render the chart"),
 	})
 
 	close(tool.release)
@@ -671,7 +671,7 @@ func TestBackgroundTask_AfterHandoffWakesTheRunsOwner(t *testing.T) {
 	root, rootLLM, specialistLLM, tool := handoffSetup(t, "thread-handoff")
 
 	out := runAgent(t, root, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-handoff",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-handoff",
 		StreamID: agents.StreamIDForThread("test", "thread-handoff"),
 		Message:  userMessage("index the docs"),
 	})
@@ -693,7 +693,7 @@ func TestBackgroundTask_AfterHandoffKeepsTheConversation(t *testing.T) {
 	root, rootLLM, _, tool := handoffSetup(t, "thread-handoff-history")
 
 	runAgent(t, root, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-handoff-history",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-handoff-history",
 		StreamID: agents.StreamIDForThread("test", "thread-handoff-history"),
 		Message:  userMessage("index the docs"),
 	})
@@ -714,7 +714,7 @@ func TestBackgroundTask_AfterHandoffStreamsOnTheThreadsChannels(t *testing.T) {
 	tool.progress = []agents.ToolProgress{{Progress: 1, Total: 1, Message: "working"}}
 
 	runAgent(t, root, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-handoff-stream",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-handoff-stream",
 		StreamID: agents.StreamIDForThread("test", "thread-handoff-stream"),
 		Message:  userMessage("index the docs"),
 	})
@@ -770,7 +770,7 @@ func TestBackgroundTask_AnnouncesTheStartOnTheRunsStream(t *testing.T) {
 	}).WithLLM(llm)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-event",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-event",
 		StreamID: agents.StreamIDForThread("test", "thread-bg-event"),
 		Message:  userMessage("index the docs"),
 	})
@@ -814,7 +814,7 @@ func TestBackgroundTask_AnnouncesTheCompletionOnTheWokenRun(t *testing.T) {
 
 	streamID := agents.StreamIDForThread("test", "thread-bg-done")
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-done", StreamID: streamID,
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-done", StreamID: streamID,
 		Message: userMessage("index the docs"),
 	})
 	require.NoError(t, err)
@@ -877,7 +877,7 @@ func TestBackgroundTask_AnnouncesTheCompletionOnALiveRun(t *testing.T) {
 	close(tool.release)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-live-event",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-live-event",
 		StreamID: agents.StreamIDForThread("test", "thread-bg-live-event"),
 		Message:  userMessage("index the docs"),
 	})
@@ -929,7 +929,7 @@ func TestBackgroundTask_CarriesAcrossAnUnrelatedTurn(t *testing.T) {
 
 	in := func(text string) *agents.AgentInput {
 		return &agents.AgentInput{
-			Namespace: "test", ThreadID: "thread-carry",
+			Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-carry",
 			StreamID: agents.StreamIDForThread("test", "thread-carry"),
 			Message:  userMessage(text),
 		}
@@ -969,7 +969,7 @@ func TestBackgroundTask_ClearedWhenTheResultArrives(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-clear",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-clear",
 		StreamID: agents.StreamIDForThread("test", "thread-clear"),
 		Message:  userMessage("index the docs"),
 	})
@@ -1016,7 +1016,7 @@ func TestBackgroundTask_ClearedWhenItFoldsIntoALiveRun(t *testing.T) {
 	close(tool.release)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-clear-live",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-clear-live",
 		StreamID: agents.StreamIDForThread("test", "thread-clear-live"),
 		Message:  userMessage("index the docs"),
 	})

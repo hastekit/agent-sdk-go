@@ -75,7 +75,7 @@ func TestAgentLoop_MCPElicitationPausesRun(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-mcp-elicit",
 		Message:   userMessage("book me a seat on TP1234"),
 	})
@@ -91,7 +91,7 @@ func TestAgentLoop_MCPElicitationPausesRun(t *testing.T) {
 
 	// Submit the form; the run resumes and the tool completes.
 	out = runAgent(t, agent, &agents.AgentInput{
-		Namespace:     "test",
+		Principal:     agents.Principal{Namespace: "test"},
 		ThreadID:      "thread-mcp-elicit",
 		PreviousRunID: out.RunID,
 		Message:       elicitationMessage("call_book", `{"full_name":"Ada Lovelace"}`),

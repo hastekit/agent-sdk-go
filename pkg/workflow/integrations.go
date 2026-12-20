@@ -18,12 +18,15 @@ func nodeCall(in *Input, id, name, args string) responses.FunctionCallMessage {
 	return responses.FunctionCallMessage{ID: callID, CallID: callID, Name: name, Arguments: args}
 }
 func metadataString(in *Input, key string) string { v, _ := in.Metadata[key].(string); return v }
-func namespace(in *Input) string {
-	v := metadataString(in, "namespace")
-	if v == "" {
-		return "default"
+
+// principalOf is who the run's nodes act for: the run's principal, in the
+// "default" namespace when it names none.
+func principalOf(in *Input) agents.Principal {
+	who := in.Principal.Clone()
+	if who.Namespace == "" {
+		who.Namespace = "default"
 	}
-	return v
+	return who
 }
 func decodeValue(v any, out any) error {
 	b, err := json.Marshal(v)
@@ -94,7 +97,7 @@ func NewMCPNode(id string, cfg MCPNodeConfig) (Node, error) {
 				return nil, "", err
 			}
 			message := nodeCall(in, id, cfg.Tool, string(encoded))
-			call = agents.ToolCall{FunctionCallMessage: &message, Namespace: namespace(in), Principal: in.Principal.Clone(), ThreadID: metadataString(in, "thread_id"), ConversationID: metadataString(in, "session_id"), ForwardedProps: in.ForwardedProps, AppState: in.AppState}
+			call = agents.ToolCall{FunctionCallMessage: &message, Principal: principalOf(in), ThreadID: metadataString(in, "thread_id"), ConversationID: metadataString(in, "session_id"), ForwardedProps: in.ForwardedProps, AppState: in.AppState}
 		}
 		if call.FunctionCallMessage == nil {
 			return nil, "", fmt.Errorf("missing MCP continuation call")
@@ -190,7 +193,7 @@ func NewAgentNode(id string, cfg AgentNodeConfig) (Node, error) {
 			if !ok {
 				return nil, "", fmt.Errorf("agent message must be a string")
 			}
-			request = agents.AgentInput{Namespace: namespace(in), Principal: in.Principal.Clone(), ThreadID: nodeCall(in, id, "", "").CallID, ConversationID: metadataString(in, "session_id"), ForwardedProps: in.ForwardedProps, AppState: in.AppState, Message: history.Message{Messages: []responses.InputMessageUnion{{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: &text}}}}}}
+			request = agents.AgentInput{Principal: principalOf(in), ThreadID: nodeCall(in, id, "", "").CallID, ConversationID: metadataString(in, "session_id"), ForwardedProps: in.ForwardedProps, AppState: in.AppState, Message: history.Message{Messages: []responses.InputMessageUnion{{OfEasyInput: &responses.EasyMessage{Role: constants.RoleUser, Content: responses.EasyInputContentUnion{OfString: &text}}}}}}
 		}
 		result, err := agent.Run(ctx, &request)
 		if err != nil {

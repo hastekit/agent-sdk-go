@@ -59,7 +59,6 @@ func (s *snapshotRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 		WorkflowInput: restate_runtime.WorkflowInput{
 			AgentName:      s.snapshot.Root,
 			RunID:          in.RunID,
-			Namespace:      in.Namespace,
 			GroupID:        in.GroupID,
 			ParentThreadID: in.ParentThreadID,
 			Hidden:         in.Hidden,

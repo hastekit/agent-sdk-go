@@ -84,7 +84,7 @@ func (p *hostTokens) signIn(namespace, token string) {
 }
 
 func (p *hostTokens) Resolve(_ context.Context, scope agents.Scope, _ ServerConfig) (*Credential, error) {
-	namespace := scope.Namespace
+	namespace := scope.Principal.Namespace
 	p.asked.Add(1)
 	p.mu.Lock()
 	token, ok := p.tokens[namespace]
@@ -126,7 +126,7 @@ func TestCredentialsProviderIsCodeOnly(t *testing.T) {
 	provider := &hostTokens{}
 	config := ServerConfig{Name: "planner", Endpoint: "https://mcp.example/planner/mcp", CredentialsProvider: provider}
 
-	resolved, err := NewClient(NewInlineStore(config)).listServerConfigs(t.Context(), agents.Scope{Namespace: "alice"})
+	resolved, err := NewClient(NewInlineStore(config)).listServerConfigs(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 	require.NoError(t, err)
 	require.NotNil(t, resolved.configs["planner"].CredentialsProvider, "a definition in code keeps its provider")
 
@@ -142,7 +142,7 @@ func TestCredentialsProviderIsCodeOnly(t *testing.T) {
 	require.Error(t, ValidateServerConfig(user), "a namespace's server never has a provider of its own")
 
 	users := &recordStore{records: []ServerConfig{{Name: "mine", Namespace: "alice", Endpoint: "https://mcp.example/mine", CredentialsProvider: provider}}}
-	resolved, err = NewClient(users).listServerConfigs(t.Context(), agents.Scope{Namespace: "alice"})
+	resolved, err = NewClient(users).listServerConfigs(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 	require.NoError(t, err)
 	assert.Error(t, resolved.invalid["mine"], "a user's server never has a provider of its own")
 	assert.NotContains(t, resolved.configs, "mine")
@@ -156,13 +156,13 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 	shared := providerTestResource(t, "list_reports", "shared-token", &bearers)
 	var ownAsked, sharedAsked atomic.Int32
 	ownProvider := CredentialProviderFn(func(_ context.Context, scope agents.Scope, connector ServerConfig) (*Credential, error) {
-		namespace := scope.Namespace
+		namespace := scope.Principal.Namespace
 		ownAsked.Add(1)
 		assert.Equal(t, "planner", connector.Name)
 		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "own-token"}), Principal: namespace}, nil
 	})
 	sharedProvider := CredentialProviderFn(func(_ context.Context, scope agents.Scope, connector ServerConfig) (*Credential, error) {
-		namespace := scope.Namespace
+		namespace := scope.Principal.Namespace
 		sharedAsked.Add(1)
 		assert.Equal(t, "reports", connector.Name)
 		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "shared-token"}), Principal: namespace}, nil
@@ -172,7 +172,7 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 		ServerConfig{Name: "reports", Endpoint: shared.URL + "/mcp", Transport: TransportStreamableHTTP, UseCredentials: true},
 	), WithCredentials(sharedProvider))
 
-	statuses, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "alice"})
+	statuses, tools, err := client.ListTools(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 	require.NoError(t, err)
 	require.Len(t, statuses, 2)
 	for _, status := range statuses {
@@ -186,7 +186,7 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 
 	// A server with a provider of its own needs no client provider.
 	alone := NewClient(NewInlineStore(ServerConfig{Name: "planner", Endpoint: own.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: ownProvider}))
-	statuses, _, err = alone.ListTools(t.Context(), agents.Scope{Namespace: "alice"})
+	statuses, _, err = alone.ListTools(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 	require.NoError(t, err)
 	assert.True(t, statuses[0].Connected, statuses[0].Detail)
 }
@@ -223,7 +223,7 @@ func TestClientMixesCredentialStrategies(t *testing.T) {
 	ctx := context.Background()
 	statuses := func() map[string]agents.ConnectorStatus {
 		t.Helper()
-		listed, _, err := client.ListTools(ctx, agents.Scope{Namespace: "alice"})
+		listed, _, err := client.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
 		require.NoError(t, err)
 		byName := map[string]agents.ConnectorStatus{}
 		for _, status := range listed {
@@ -304,7 +304,7 @@ func TestOAuthRefreshesThroughCredentialUpdater(t *testing.T) {
 	key := OAuthCredentialKey(connector)
 	require.NoError(t, store.Save(ctx, "alice", key, &oauth2.Token{AccessToken: "old", RefreshToken: "old-refresh", Expiry: time.Now().Add(-time.Minute)}))
 
-	cred, err := provider.Resolve(ctx, agents.Scope{Namespace: "alice"}, connector)
+	cred, err := provider.Resolve(ctx, agents.Scope{Principal: agents.Principal{Namespace: "alice"}}, connector)
 	require.NoError(t, err)
 	token, err := cred.TokenSource.Token()
 	require.NoError(t, err)

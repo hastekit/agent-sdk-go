@@ -70,7 +70,7 @@ type catalog struct {
 // failure is an error; an invalid or duplicate definition fails only its own
 // connector.
 func (c *Client) listServerConfigs(ctx context.Context, scope agents.Scope) (catalog, error) {
-	namespace := scope.Namespace
+	namespace := scope.Principal.Namespace
 	if err := ctx.Err(); err != nil {
 		return catalog{}, err
 	}
@@ -183,7 +183,7 @@ func (c *Client) build(ctx context.Context, config ServerConfig) (*server, error
 // ListTools returns statuses and tools only for connectors enabled for this run.
 // A store failure aborts listing; an individual connector failure does not.
 func (c *Client) ListTools(ctx context.Context, scope agents.Scope, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
-	namespace := scope.Namespace
+	namespace := scope.Principal.Namespace
 	// Selection is optional for direct callers and explicit for agent runs.
 	var selected agents.MCPSelection
 	if len(selection) > 1 {

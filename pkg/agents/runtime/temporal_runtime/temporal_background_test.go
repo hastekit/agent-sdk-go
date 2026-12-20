@@ -160,7 +160,7 @@ func bgInput() *temporal_runtime.BackgroundTaskInput {
 		ToolName:  bgAgent + "_index",
 		Ref: agents.BackgroundTaskRef{
 			TaskID: "task-1", CallID: "call_1", ToolName: "index",
-			Namespace: "test", ThreadID: "thread-1",
+			Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-1",
 			TaskStreamID: "task-stream", ThreadStreamID: "thread-stream",
 		},
 	}

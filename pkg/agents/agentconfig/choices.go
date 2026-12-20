@@ -78,7 +78,7 @@ func (b *Builder) Choices(ctx context.Context, namespace string) (Choices, error
 		choices.Tools = append(choices.Tools, choice)
 	}
 	if b.deps.Skills != nil {
-		listed, err := b.deps.Skills.ListSkills(ctx, agents.Scope{Namespace: namespace})
+		listed, err := b.deps.Skills.ListSkills(ctx, agents.Scope{Principal: agents.Principal{Namespace: namespace}})
 		if err != nil {
 			return Choices{}, err
 		}
@@ -87,7 +87,7 @@ func (b *Builder) Choices(ctx context.Context, namespace string) (Choices, error
 		}
 	}
 	if b.deps.MCP != nil {
-		servers, err := b.deps.MCP.ListServers(ctx, agents.Scope{Namespace: namespace})
+		servers, err := b.deps.MCP.ListServers(ctx, agents.Scope{Principal: agents.Principal{Namespace: namespace}})
 		if err != nil {
 			return Choices{}, err
 		}

@@ -113,7 +113,7 @@ func (p *OAuthCredentialProvider) Resolve(ctx context.Context, scope agents.Scop
 	if p == nil {
 		return nil, errors.New("MCP OAuth credential provider is nil")
 	}
-	namespace := scope.Namespace
+	namespace := scope.Principal.Namespace
 	server, err := newOAuthServer(config)
 	if err != nil {
 		return nil, err

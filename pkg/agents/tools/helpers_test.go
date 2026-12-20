@@ -34,7 +34,7 @@ func toolCall(name, args, threadID string) *agents.ToolCall {
 	return &agents.ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{ID: "fc_" + name, CallID: "call_" + name, Name: name, Arguments: args},
 		AgentName:           "assistant",
-		Namespace:           "tenant",
+		Principal:           agents.Principal{Namespace: "tenant"},
 		ThreadID:            threadID,
 	}
 }

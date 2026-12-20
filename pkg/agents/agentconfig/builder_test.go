@@ -49,7 +49,7 @@ func TestBuilderRunsAConfigAddedAtRunTime(t *testing.T) {
 	f.AddConfig(t)
 	agent, err := f.Agent(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
 	require.NoError(t, err)
-	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, Message: userTurn("go")})
+	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, Message: userTurn("go")})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 	assertOnlyPicks(t, f)
@@ -100,7 +100,7 @@ func TestRegistryBuildsTheConfigAsStoredNow(t *testing.T) {
 	require.NoError(t, err)
 	agent, err := f.Agent(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
 	require.NoError(t, err)
-	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, Message: userTurn("go")})
+	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, Message: userTurn("go")})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 	require.NotEmpty(t, f.Provider.Seen())
@@ -127,7 +127,7 @@ func TestBuilderWiresHandoffsWithinTheSnapshot(t *testing.T) {
 
 	agent, err := f.Builder.Build(snapshot)
 	require.NoError(t, err)
-	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, Message: userTurn("help")})
+	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, Message: userTurn("help")})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 	require.Len(t, f.Provider.Seen(), 2, "the specialist answered inside the same run")
@@ -192,7 +192,7 @@ func TestBuilderRunsBackgroundToolsLocally(t *testing.T) {
 	agent, err := f.Agent(ctx, testutil.FixtureNamespace, "indexer")
 	require.NoError(t, err)
 
-	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, ThreadID: "thread-bg", Message: userTurn("index the docs")})
+	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "thread-bg", Message: userTurn("index the docs")})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 	agent.WaitForBackgroundTasks()
@@ -233,7 +233,7 @@ func TestSubAgentsAreToolsThatRunInTheCallersNamespace(t *testing.T) {
 	agent, err := f.Builder.Build(snapshot)
 	require.NoError(t, err)
 	for _, turn := range []string{"what is it?", "check again"} {
-		out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, ThreadID: "main-thread", Message: userTurn(turn)})
+		out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "main-thread", Message: userTurn(turn)})
 		require.NoError(t, err)
 		require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 	}
@@ -291,7 +291,7 @@ func TestAsyncSubAgentsAnswerLater(t *testing.T) {
 	agent, err := f.Agent(ctx, testutil.FixtureNamespace, "orchestrator")
 	require.NoError(t, err)
 
-	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, ThreadID: "main-thread", Message: userTurn("what is it?")})
+	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "main-thread", Message: userTurn("what is it?")})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 	agent.WaitForBackgroundTasks()

@@ -52,9 +52,9 @@ func TestAppStateToolStateAndForwardedPropsAcrossTurns(t *testing.T) {
 	}}
 	agent := newScriptedAgent("main", llm, history.NewConversationManager(store), nil, []agents.Tool{tool}, nil)
 
-	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread", Message: userMessage("first"),
+	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread", Message: userMessage("first"),
 		ForwardedProps: map[string]any{"request": "first"}, AppState: map[string]any{"channel": "ch-1"}}), agentstate.RunStatusCompleted)
-	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread", Message: userMessage("second"),
+	requireStatus(t, runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread", Message: userMessage("second"),
 		AppState: map[string]any{"page": "/schedule"}}), agentstate.RunStatusCompleted)
 
 	require.Len(t, seen, 2)
@@ -99,7 +99,7 @@ func TestHandoffKeepsTheRunsState(t *testing.T) {
 		toolCallResponse("call_transfer", "transfer_to_agent", `{"agent_name":"agent-b"}`),
 	}}, hist, nil, []agents.Tool{aTool}, []*agents.Handoff{agents.NewHandoff("agent-b", "handles part b", agentB)})
 
-	requireStatus(t, runAgent(t, agentA, &agents.AgentInput{Namespace: "test", ThreadID: "thread-handoff-state", Message: userMessage("go"),
+	requireStatus(t, runAgent(t, agentA, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-handoff-state", Message: userMessage("go"),
 		ForwardedProps: map[string]any{"request": "r1"}, AppState: map[string]any{"channel": "ch-1"}}), agentstate.RunStatusCompleted)
 
 	require.Equal(t, map[string]any{"request": "r1"}, bSaw.props)
@@ -140,7 +140,7 @@ func TestSubAgentGetsPropsAndAppStateButItsOwnRunState(t *testing.T) {
 	}}, nil, nil, []agents.Tool{parentTool, probe,
 		agenttools.NewAgentTool("child_agent", "delegate", child, agenttools.SubAgentContextModeIsolated)}, nil)
 
-	requireStatus(t, runAgent(t, parent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-sub-state", Message: userMessage("go"),
+	requireStatus(t, runAgent(t, parent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-sub-state", Message: userMessage("go"),
 		ForwardedProps: map[string]any{"request": "r1"}, AppState: map[string]any{"channel": "ch-1"}}), agentstate.RunStatusCompleted)
 
 	require.Equal(t, map[string]any{"request": "r1"}, childSaw.props)

@@ -23,8 +23,8 @@ func TestConnectionIsTemplatedFromTheScope(t *testing.T) {
 		withEnv(map[string]string{"TENANT": "{{Principal.Attributes.tenant}}", "NS": "{{Namespace}}"}),
 	)
 	scope := agents.Scope{
-		Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "amg1"}},
-		Namespace: "amg1-ada", ThreadID: "thread", ConversationID: "session",
+		Principal: agents.Principal{ID: "ada@acme.io", Namespace: "amg1-ada", Attributes: map[string]string{"tenant": "amg1"}},
+		ThreadID:  "thread", ConversationID: "session",
 	}
 	conn, err := client.connFor(t.Context(), scope)
 	require.NoError(t, err)

@@ -62,16 +62,16 @@ func TestWorkflowStepsActForTheCaller(t *testing.T) {
 	steps, err := workflow.NewTool("steps", "", nil, compiled)
 	require.NoError(t, err)
 
-	ada := agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}
+	ada := agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada", Attributes: map[string]string{"tenant": "acme"}}
 	_, err = steps.Execute(t.Context(), &agents.ToolCall{
-		Namespace: "acme-ada", Principal: ada, ThreadID: "thread",
+		Principal: ada, ThreadID: "thread",
 		FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call", Name: "steps", Arguments: `{}`},
 	})
 	require.NoError(t, err)
 
 	in := <-agent.inputs
 	require.Equal(t, ada, in.Principal)
-	require.Equal(t, "acme-ada", in.Namespace)
+	require.Equal(t, "acme-ada", in.Principal.Namespace)
 	require.Equal(t, ada, (<-server.scopes).Principal)
 	require.Equal(t, ada, (<-tool.calls).Principal)
 }

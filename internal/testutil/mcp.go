@@ -36,7 +36,7 @@ func (c *MCPClient) ListTools(ctx context.Context, scope agents.Scope, _ ...agen
 
 func (c *MCPClient) CallTool(ctx context.Context, descriptor *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 	// Route test calls to their fixture tool without creating a network connection.
-	_, tools, err := c.ListTools(ctx, agents.Scope{Namespace: call.Namespace})
+	_, tools, err := c.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: call.Principal.Namespace}})
 	if err != nil {
 		return nil, err
 	}

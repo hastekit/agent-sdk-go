@@ -105,7 +105,7 @@ func (h *configHandler) scope(r *http.Request) (agents.Scope, error) {
 	if strings.TrimSpace(who.Namespace) == "" {
 		return agents.Scope{}, errors.New("MCP handler resolved an empty namespace")
 	}
-	return agents.Scope{Principal: who, Namespace: who.Namespace}, nil
+	return agents.Scope{Principal: who}, nil
 }
 
 func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +115,7 @@ func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return
 	}
-	namespace := scope.Namespace
+	namespace := scope.Principal.Namespace
 	resolved, err := h.client.listServerConfigs(r.Context(), scope)
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)

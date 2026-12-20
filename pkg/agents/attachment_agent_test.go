@@ -73,7 +73,7 @@ func TestAttachmentMiddlewareAgentHistoryKeepsReferences(t *testing.T) {
 	model := &scriptedLLM{script: []*responses.Response{toolCallResponse("call", "media", "{}"), textResponse("done")}}
 	tool := &mediaResultTool{BaseTool: &agents.BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{Name: "media"}}}}
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "media-agent", Tools: []agents.Tool{tool}, History: manager, Middlewares: []agents.Middleware{agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{Store: store})}}).WithLLM(model)
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", ConversationID: "thread", Message: userMessage("make files")})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", ConversationID: "thread", Message: userMessage("make files")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	rows, err := manager.LoadTranscript(t.Context(), "ns", "thread")
 	require.NoError(t, err)
@@ -113,7 +113,7 @@ func TestAttachmentMiddlewareAgentGeneratedImageKeepsOnlyReference(t *testing.T)
 		Middlewares: []agents.Middleware{agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{InlineAttachments: true, Store: store})},
 	}).WithLLM(model)
 
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "generated", Message: userMessage("draw")})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "generated", Message: userMessage("draw")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.GreaterOrEqual(t, len(out.Output), 1)
 	result := out.Output[0].OfImageGenerationCall.Result
@@ -146,7 +146,7 @@ func TestAttachmentMiddlewareExternalizesBackgroundResultsBeforeLocalDelivery(t 
 	model := &scriptedLLM{script: []*responses.Response{toolCallResponse("call", "media", "{}"), textResponse("started"), textResponse("finished")}}
 	manager := history.NewConversationManager(history.NewInMemoryConversationPersistence())
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "background-media", Tools: []agents.Tool{tool}, History: manager, Middlewares: []agents.Middleware{agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{Store: store})}}).WithLLM(model)
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "background-media", Message: userMessage("make files")})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "background-media", Message: userMessage("make files")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	close(tool.release)
 	agent.WaitForBackgroundTasks()
@@ -180,7 +180,7 @@ func TestAttachmentMiddleware_AgentSendsBytesAndKeepsReferences(t *testing.T) {
 		{OfInputText: &responses.InputTextContent{Text: "describe this, then make files"}},
 		{OfInputImage: &responses.InputImageContent{FileID: utils.Ptr(attachments.FileID(image))}},
 	}}}})
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", ConversationID: "thread", Message: turn})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", ConversationID: "thread", Message: turn})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Equal(t, 2, model.callCount())
 
@@ -236,7 +236,7 @@ func TestAttachmentMiddlewareAppliesToAHandoffTargetsBackgroundTask(t *testing.T
 	}).WithLLM(rootLLM)
 
 	out := runAgent(t, root, &agents.AgentInput{
-		Namespace: "ns", ThreadID: "thread-handoff-media",
+		Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread-handoff-media",
 		StreamID: agents.StreamIDForThread("ns", "thread-handoff-media"),
 		Message:  userMessage("make files"),
 	})

@@ -331,7 +331,15 @@ func (s *subAgentRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 		return nil, err
 	}
 	run := *in
-	run.Namespace = s.snapshot.Namespace
+	// A sub-agent runs in the namespace its snapshot was resolved for, which
+	// is its caller's.
+	run.Principal = in.Principal.Clone()
+	if run.Principal.Namespace == "" {
+		run.Principal.Namespace = s.snapshot.Namespace
+	}
+	if err := s.snapshot.Check(run.Principal.Namespace); err != nil {
+		return nil, err
+	}
 	return agent.ExecuteWithoutTrace(ctx, &run)
 }
 

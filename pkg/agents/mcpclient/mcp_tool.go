@@ -299,7 +299,7 @@ const maxLoggedToolError = 500
 func (c *LazyMcpTool) logCall(ctx context.Context, params *agents.ToolCall, call *toolCallLog, err error) {
 	attrs := append(c.conn.logAttrs(),
 		slog.String("tool", c.Name),
-		slog.String("namespace", params.Namespace),
+		slog.String("namespace", params.Principal.Namespace),
 		slog.String("call_id", params.CallID),
 		slog.Bool("retried", call.retried),
 		slog.Duration("duration", time.Since(call.start)),

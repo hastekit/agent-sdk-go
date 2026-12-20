@@ -38,7 +38,7 @@ func TestEveryBundleIsIdentifiedByAUUID(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-ids",
 		Message:   userMessage("look it up"),
 	})
@@ -65,7 +65,7 @@ func TestABareTurnIsIdentified(t *testing.T) {
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "atlas"}).WithLLM(llm)
 
 	in := &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-bare",
 		Message: history.Message{Messages: []responses.InputMessageUnion{
 			responses.UserMessage("hi"),
@@ -89,7 +89,7 @@ func TestASuppliedTurnIDIsKept(t *testing.T) {
 	msg := userMessage("hi")
 	msg.ID = "msg_from_the_queue"
 
-	in := &agents.AgentInput{Namespace: "test", ThreadID: "thread-kept", Message: msg}
+	in := &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-kept", Message: msg}
 	requireStatus(t, runAgent(t, agent, in), agentstate.RunStatusCompleted)
 
 	assert.Equal(t, "msg_from_the_queue", in.Message.ID)
@@ -102,7 +102,7 @@ func TestTheRunRecordsTheTurnsSpan(t *testing.T) {
 
 	before := time.Now().Add(-time.Second)
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-span",
 		Message:   userMessage("hi"),
 	})
@@ -140,7 +140,7 @@ func TestTheTurnsSpanComesFromTheAdaptersClock(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-frozen",
 		Message:   userMessage("hi"),
 	})
