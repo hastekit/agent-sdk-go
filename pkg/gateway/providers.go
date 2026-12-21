@@ -13,6 +13,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/moonshot"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/openai"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/sarvam"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/typesafe"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/xai"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/zai"
 )
@@ -21,7 +22,7 @@ func (g *LLMGateway) getProvider(ctx context.Context, providerName llm.ProviderN
 	var baseUrl string
 	var customHeaders map[string]string
 
-	providerConfig, err := g.ConfigStore.GetProviderConfig(ctx, providerName, key)
+	providerConfig, err := g.ConfigStore.GetProviderConfig(ctx, req.Principal, providerName, key)
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +107,13 @@ func (g *LLMGateway) getProvider(ctx context.Context, providerName llm.ProviderN
 
 	case llm.ProviderNameMoonshot:
 		return moonshot.NewClient(&moonshot.ClientOptions{
+			BaseURL: baseUrl,
+			ApiKey:  key,
+			Headers: customHeaders,
+		}), nil
+
+	case llm.ProviderNameTypeSafe:
+		return typesafe.NewClient(&typesafe.ClientOptions{
 			BaseURL: baseUrl,
 			ApiKey:  key,
 			Headers: customHeaders,

@@ -75,7 +75,7 @@ func attachmentSourceRef(value string) (attachments.Ref, error) {
 	return attachments.RefFromURL(value)
 }
 
-func validateMessageAttachments(ctx context.Context, namespace, sessionID string, msgs []Message, store attachments.Store) error {
+func validateMessageAttachments(ctx context.Context, who agents.Principal, sessionID string, msgs []Message, store attachments.Store) error {
 	for _, m := range msgs {
 		if m.ContentParts != nil && m.Role != RoleUser {
 			return fmt.Errorf("multipart content requires user role")
@@ -98,7 +98,7 @@ func validateMessageAttachments(ctx context.Context, namespace, sessionID string
 			if err != nil {
 				return err
 			}
-			d, err := store.Lookup(ctx, namespace, sessionID, ref)
+			d, err := store.Lookup(ctx, who, sessionID, ref)
 			if err != nil {
 				return err
 			}
@@ -198,14 +198,14 @@ func hasAttachments(msgs []Message) bool {
 // Only a turn with attachments asks: the run settles its own session from the
 // history it loads anyway (see agents.Agent.ExecuteLocal), so a text turn passes
 // the thread ID as the new-thread default and reads nothing here.
-func attachmentSessionID(ctx context.Context, agent *agents.Agent, namespace, threadID string) (string, error) {
+func attachmentSessionID(ctx context.Context, agent *agents.Agent, who agents.Principal, threadID string) (string, error) {
 	manager := agent.History()
 	if manager == nil || manager.ConversationPersistenceAdapter == nil {
 		return threadID, nil
 	}
 	// The latest turn carries the thread's conversation. Adapters with native
 	// paging read just that row.
-	page, err := history.LoadTranscriptPage(ctx, manager.ConversationPersistenceAdapter, namespace, threadID, history.TranscriptPageOptions{Limit: 1})
+	page, err := history.LoadTranscriptPage(ctx, manager.ConversationPersistenceAdapter, who, threadID, history.TranscriptPageOptions{Limit: 1})
 	if err != nil {
 		return "", err
 	}
@@ -219,7 +219,7 @@ func attachmentSessionID(ctx context.Context, agent *agents.Agent, namespace, th
 		return threadID, nil // a new thread
 	}
 	// A latest row stored without one (older history): look further back.
-	rows, err := manager.ConversationPersistenceAdapter.LoadMessages(ctx, namespace, threadID, "")
+	rows, err := manager.ConversationPersistenceAdapter.LoadMessages(ctx, who, threadID, "")
 	if err != nil {
 		return "", err
 	}

@@ -46,7 +46,7 @@ func main() {
 	threadID := uuid.New().String()
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "default",
+		Principal: agents.Principal{Namespace: "default"},
 		ThreadID:  threadID,
 		Message: history.Message{
 			Messages: []responses.InputMessageUnion{
@@ -74,7 +74,7 @@ func main() {
 	})
 
 	handle, err = agent2.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "default",
+		Principal: agents.Principal{Namespace: "default"},
 		ThreadID:  threadID,
 		Message: history.Message{
 			Messages: []responses.InputMessageUnion{

@@ -42,7 +42,7 @@ func TestTemporalActivitiesShowMiddlewareTheSameToolAsLocally(t *testing.T) {
 
 	for name, args := range map[string][]interface{}{
 		"A_search_ExecuteToolActivity": {middlewareCall()},
-		"A_MCP_ExecuteMCPToolActivity": {&mcpDescriptor, middlewareCall(), map[string]any{}},
+		"A_MCP_ExecuteMCPToolActivity": {&mcpDescriptor, middlewareCall()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var suite testsuite.WorkflowTestSuite

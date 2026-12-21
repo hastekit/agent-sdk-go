@@ -8,6 +8,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // recordingSummarizer captures the contextTokens the run manager hands the
@@ -16,7 +17,7 @@ type recordingSummarizer struct {
 	seen []int
 }
 
-func (r *recordingSummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []Message, contextTokens int) (*SummaryResult, error) {
+func (r *recordingSummarizer) Summarize(ctx context.Context, _ principal.Principal, msgIdToRunId map[string]string, msgs []Message, contextTokens int) (*SummaryResult, error) {
 	r.seen = append(r.seen, contextTokens)
 	return nil, nil
 }
@@ -39,7 +40,7 @@ func TestNewRun_CarriesContextTokensAcrossTurns(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run1, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run1, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 1): %v", err)
 	}
@@ -50,7 +51,7 @@ func TestNewRun_CarriesContextTokensAcrossTurns(t *testing.T) {
 		t.Fatalf("SaveMessages (turn 1): %v", err)
 	}
 
-	run2, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run2, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 2): %v", err)
 	}
@@ -83,11 +84,11 @@ func TestGetMessages_FirstCallOfTurnSeesContextTokens(t *testing.T) {
 	rec := &recordingSummarizer{}
 	cm := NewConversationManager(p, WithSummarizer(rec))
 
-	run1, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run1, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 1): %v", err)
 	}
-	if _, err := run1.GetMessages(ctx, "agent", nil); err != nil {
+	if _, err := run1.GetMessages(ctx, "agent", principal.Principal{}, nil); err != nil {
 		t.Fatalf("GetMessages (turn 1): %v", err)
 	}
 	run1.AddMessages(ctx, userTurn("hello"))
@@ -97,11 +98,11 @@ func TestGetMessages_FirstCallOfTurnSeesContextTokens(t *testing.T) {
 		t.Fatalf("SaveMessages (turn 1): %v", err)
 	}
 
-	run2, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run2, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 2): %v", err)
 	}
-	if _, err := run2.GetMessages(ctx, "agent", nil); err != nil {
+	if _, err := run2.GetMessages(ctx, "agent", principal.Principal{}, nil); err != nil {
 		t.Fatalf("GetMessages (turn 2): %v", err)
 	}
 

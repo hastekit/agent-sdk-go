@@ -18,6 +18,7 @@ import (
 	agentmiddleware "github.com/hastekit/agent-sdk-go/pkg/agents/middleware"
 	"github.com/hastekit/agent-sdk-go/pkg/agui"
 	"github.com/hastekit/agent-sdk-go/pkg/agui/web"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -138,7 +139,7 @@ func TestChatAttachmentHTTPToProviderAndHistory(t *testing.T) {
 	require.Contains(t, string(listed), `"thread_id":"attachments"`)
 	// Actual durable transcript holds owned refs, not transport representations.
 	agent, _ := registry.Agent("attachment-http-test")
-	rows, err := agent.History().LoadTranscript(context.Background(), "default", "attachments")
+	rows, err := agent.History().LoadTranscript(context.Background(), principal.Principal{Namespace: "default"}, "attachments")
 	require.NoError(t, err)
 	raw, err := json.Marshal(rows)
 	require.NoError(t, err)

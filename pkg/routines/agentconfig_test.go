@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/internal/testutil"
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/routines"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,15 +33,15 @@ func TestRoutinesTargetANamespacesOwnAgents(t *testing.T) {
 		Name: "daily summary", Agent: testutil.FixtureAgent, Instruction: "summarise yesterday",
 		Schedule: routines.Schedule{Cron: "0 9 * * *", Timezone: "UTC"},
 	}
-	routine, err := service.Create(ctx, testutil.FixtureNamespace, definition)
+	routine, err := service.Create(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, definition)
 	require.NoError(t, err)
-	_, err = service.Create(ctx, "tenant-b", definition)
+	_, err = service.Create(ctx, principal.Principal{Namespace: "tenant-b"}, definition)
 	require.ErrorIs(t, err, routines.ErrInvalid, "another namespace cannot target the agent")
 
-	names, err := executor.AgentNames(ctx, testutil.FixtureNamespace)
+	names, err := executor.AgentNames(ctx, principal.Principal{Namespace: testutil.FixtureNamespace})
 	require.NoError(t, err)
 	assert.Contains(t, names, testutil.FixtureAgent)
-	names, err = executor.AgentNames(ctx, "tenant-b")
+	names, err = executor.AgentNames(ctx, principal.Principal{Namespace: "tenant-b"})
 	require.NoError(t, err)
 	assert.NotContains(t, names, testutil.FixtureAgent)
 
@@ -50,7 +52,7 @@ func TestRoutinesTargetANamespacesOwnAgents(t *testing.T) {
 
 	// Deleting the config leaves the routine pointing at nothing, which fails
 	// the occurrence rather than running something else.
-	require.NoError(t, f.Store.Delete(ctx, testutil.FixtureNamespace, testutil.FixtureAgent))
+	require.NoError(t, f.Store.Delete(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent))
 	require.ErrorContains(t, executor.Execute(ctx, routine, routines.Run{ID: "occurrence-2"}), "no longer available")
 }
 
@@ -63,7 +65,9 @@ func TestRoutineAgentsRouteListsTheNamespacesAgents(t *testing.T) {
 	defer store.Close()
 	service := routines.NewService(store, &routines.AgentExecutor{Registry: f.Registry})
 	server := httptest.NewServer(routines.NewHTTPHandler(service, routines.HTTPConfig{
-		NamespaceResolver: func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil },
+		PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
+			return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+		},
 	}))
 	defer server.Close()
 

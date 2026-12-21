@@ -3,6 +3,8 @@ package agentconfig
 import (
 	"context"
 	"sort"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // Choice is one thing a config may pick, for a UI building one.
@@ -63,7 +65,7 @@ func (m *allowedModels) ModelIDs() []string {
 // dependencies. Agents is left for Registry.Choices, which knows the code
 // agents too. Nothing is built or connected: connectors are listed from their
 // stores, without their tools.
-func (b *Builder) Choices(ctx context.Context, namespace string) (Choices, error) {
+func (b *Builder) Choices(ctx context.Context, who principal.Principal) (Choices, error) {
 	choices := emptyChoices()
 	if lister, ok := b.deps.Models.(ModelLister); ok {
 		choices.Models = append(choices.Models, lister.ModelIDs()...)
@@ -76,7 +78,7 @@ func (b *Builder) Choices(ctx context.Context, namespace string) (Choices, error
 		choices.Tools = append(choices.Tools, choice)
 	}
 	if b.deps.Skills != nil {
-		listed, err := b.deps.Skills.ListSkills(ctx, namespace, nil)
+		listed, err := b.deps.Skills.ListSkills(ctx, who)
 		if err != nil {
 			return Choices{}, err
 		}
@@ -85,7 +87,7 @@ func (b *Builder) Choices(ctx context.Context, namespace string) (Choices, error
 		}
 	}
 	if b.deps.MCP != nil {
-		servers, err := b.deps.MCP.ListServers(ctx, namespace, nil)
+		servers, err := b.deps.MCP.ListServers(ctx, who)
 		if err != nil {
 			return Choices{}, err
 		}
@@ -100,12 +102,12 @@ func (b *Builder) Choices(ctx context.Context, namespace string) (Choices, error
 // Choices is the Builder's choices plus every agent namespace can hand off to:
 // built-ins and the namespace's own. Code agents are not among them, since a
 // durable run carries its graph as configs.
-func (r *Registry) Choices(ctx context.Context, namespace string) (Choices, error) {
-	choices, err := r.builder.Choices(ctx, namespace)
+func (r *Registry) Choices(ctx context.Context, who principal.Principal) (Choices, error) {
+	choices, err := r.builder.Choices(ctx, who)
 	if err != nil {
 		return Choices{}, err
 	}
-	listed, err := r.list(ctx, namespace)
+	listed, err := r.list(ctx, who)
 	if err != nil {
 		return Choices{}, err
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agui"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/routines"
 	"github.com/stretchr/testify/require"
 )
@@ -25,13 +26,13 @@ func TestRoutineAPIsThroughWebHandler(t *testing.T) {
 	service := routines.NewService(store, &routines.AgentExecutor{Registry: reg})
 	calls := 0
 	var routeID string
-	handler := Handler(reg, agui.WithRoutines(service), agui.WithNamespaceResolver(func(r *http.Request) (string, error) {
+	handler := Handler(reg, agui.WithRoutines(service), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
 		calls++
 		routeID = r.PathValue("id")
 		if r.Header.Get("X-Tenant") == "denied" {
-			return "", errors.New("denied")
+			return agents.Principal{}, errors.New("denied")
 		}
-		return r.Header.Get("X-Tenant"), nil
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
 	}))
 	request := func(method, path, tenant, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -50,7 +51,7 @@ func TestRoutineAPIsThroughWebHandler(t *testing.T) {
 	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
 	var routine routines.Routine
 	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &routine))
-	require.Equal(t, "tenant-a", routine.Namespace)
+	require.Equal(t, "tenant-a", routine.Principal.Namespace)
 	path := "/routines/" + routine.ID
 	require.Equal(t, http.StatusOK, request("GET", path, "tenant-a", "").Code)
 	require.Equal(t, routine.ID, routeID, "resolver must see the matched routine ID")
@@ -87,14 +88,14 @@ func TestRoutineConversationHistoryAcrossAgents(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	service := routines.NewService(store, &routines.AgentExecutor{Registry: reg})
-	routine, err := service.Create(ctx, "tenant", routines.Definition{Name: "Report", Agent: "NewAgent", Instruction: "Summarize", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
+	routine, err := service.Create(ctx, principal.Principal{Namespace: "tenant"}, routines.Definition{Name: "Report", Agent: "NewAgent", Instruction: "Summarize", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
 	require.NoError(t, err)
 	save := func(ns, run, previous, thread, routineID, agent string) {
 		t.Helper()
-		require.NoError(t, persistence.SaveMessages(ctx, ns,
+		require.NoError(t, persistence.SaveMessages(ctx, principal.Principal{Namespace: ns},
 
 			routineID, "", false, run, previous, thread, "", nil, map[string]any{
-				history.RunContextMetaKey: map[string]any{history.RoutineIDContextKey: routineID, history.RoutineAgentContextKey: agent},
+				history.AgentMetaKey: agent,
 			}))
 	}
 	save("tenant", "old", "", "old-thread", routine.ID, "OldAgent")
@@ -104,7 +105,9 @@ func TestRoutineConversationHistoryAcrossAgents(t *testing.T) {
 	save("tenant", "normal", "", "normal-thread", "", "")
 	save("tenant", "unrelated", "", "unrelated-thread", "other-routine", "NewAgent")
 	save("other", "private", "", "private-thread", routine.ID, "NewAgent")
-	handler := Handler(reg, agui.WithRoutines(service), agui.WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }))
+	handler := Handler(reg, agui.WithRoutines(service), agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+	}))
 	request := func(path, ns string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", APIPrefix+path, nil)
 		r.Header.Set("X-Tenant", ns)

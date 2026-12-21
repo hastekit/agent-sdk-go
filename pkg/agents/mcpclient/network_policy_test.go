@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
@@ -204,8 +206,8 @@ func TestUserOAuthExchangesAndRefreshesUsePublicTransport(t *testing.T) {
 	require.ErrorIs(t, err, errPrivateEndpoint)
 
 	// The persisted source uses the same protected path when renewing an expired token.
-	require.NoError(t, provider.store.Save(t.Context(), "alice", OAuthCredentialKey(connector), &oauth2.Token{AccessToken: "expired", RefreshToken: "refresh-secret", Expiry: time.Now().Add(-time.Hour)}))
-	credential, err := provider.Resolve(t.Context(), "alice", connector, nil)
+	require.NoError(t, provider.store.Save(t.Context(), principal.Principal{Namespace: "alice"}, OAuthCredentialKey(connector), &oauth2.Token{AccessToken: "expired", RefreshToken: "refresh-secret", Expiry: time.Now().Add(-time.Hour)}))
+	credential, err := provider.Resolve(t.Context(), agents.Principal{Namespace: "alice"}, connector)
 	require.NoError(t, err)
 	_, err = credential.TokenSource.Token()
 	require.ErrorContains(t, err, "refresh failed")
@@ -235,7 +237,7 @@ func TestUserOAuthCallbackBlocksPrivateDNS(t *testing.T) {
 	config := ServerConfig{Name: "mail", Endpoint: "https://mcp.example", Authorization: oauthTestConfig("https://tokens.example/token")}
 	config.Authorization.RedirectURL = "https://app.example/mail/callback"
 	require.NoError(t, store.Put(t.Context(), "alice", config))
-	handler := NewHandler(NewClient(store), WithOAuth(provider), WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil }))
+	handler := NewHandler(NewClient(store), WithOAuth(provider), WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "alice"}, nil }))
 	connect := httptest.NewRecorder()
 	handler.ServeHTTP(connect, httptest.NewRequest("GET", "/mail/connect", nil))
 	require.Equal(t, http.StatusFound, connect.Code)
@@ -252,6 +254,6 @@ func TestUserOAuthCallbackBlocksPrivateDNS(t *testing.T) {
 	require.Equal(t, http.StatusBadGateway, response.Code)
 	require.Zero(t, sockets.Load())
 	config.Namespace = "alice"
-	_, err = provider.store.Load(t.Context(), "alice", OAuthCredentialKey(ServerConfig{Name: config.Name, Namespace: config.Namespace, Authorization: config.Authorization}))
+	_, err = provider.store.Load(t.Context(), principal.Principal{Namespace: "alice"}, OAuthCredentialKey(ServerConfig{Name: config.Name, Namespace: config.Namespace, Authorization: config.Authorization}))
 	require.ErrorIs(t, err, ErrCredentialNotFound)
 }

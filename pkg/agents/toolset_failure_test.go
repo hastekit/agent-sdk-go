@@ -32,7 +32,7 @@ func (p capturingPrompt) GetPrompt(_ context.Context, deps *agents.Dependencies)
 	return "You are a helpful assistant.", nil
 }
 
-func (s *stubToolset) ListTools(context.Context, string, map[string]any) ([]agents.Tool, error) {
+func (s *stubToolset) ListTools(context.Context, agents.Principal) ([]agents.Tool, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -48,7 +48,7 @@ func TestMCPClientKeepsGoingWhenAServerFails(t *testing.T) {
 		MCPClient: testutil.NewMCPClient([]agents.MCPToolset{broken, healthy}...),
 	})
 
-	connectors, tools, err := agent.PrepareMCPTools(context.Background(), &agents.AgentInput{Namespace: "default"})
+	connectors, tools, err := agent.PrepareMCPTools(context.Background(), &agents.AgentInput{Principal: agents.Principal{Namespace: "default"}})
 	require.NoError(t, err)
 
 	require.Len(t, tools, 1, "the healthy server's tools must survive its neighbour failing")
@@ -82,7 +82,7 @@ func TestMCPClientCountsToolsPerConnector(t *testing.T) {
 		}...),
 	})
 
-	connectors, _, err := agent.PrepareMCPTools(context.Background(), &agents.AgentInput{Namespace: "default"})
+	connectors, _, err := agent.PrepareMCPTools(context.Background(), &agents.AgentInput{Principal: agents.Principal{Namespace: "default"}})
 	require.NoError(t, err)
 
 	require.Len(t, connectors, 2)
@@ -125,7 +125,7 @@ func TestMCPClientClassifiesAuthFailures(t *testing.T) {
 				MCPClient: testutil.NewMCPClient([]agents.MCPToolset{&stubToolset{name: "calendar", err: tc.err}}...),
 			})
 
-			connectors, _, err := agent.PrepareMCPTools(context.Background(), &agents.AgentInput{Namespace: "default"})
+			connectors, _, err := agent.PrepareMCPTools(context.Background(), &agents.AgentInput{Principal: agents.Principal{Namespace: "default"}})
 			require.NoError(t, err)
 
 			require.Len(t, connectors, 1)
@@ -153,7 +153,7 @@ func TestConnectorStatusesReachThePromptProvider(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-mcp-connectors",
 		Message:   userMessage("what's on my calendar?"),
 	})

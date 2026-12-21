@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -93,7 +94,8 @@ func (p *InMemoryConversationPersistence) Now(ctx context.Context) time.Time {
 }
 
 // LoadMessages retrieves all messages up to and including the previousRunID
-func (p *InMemoryConversationPersistence) LoadMessages(ctx context.Context, namespace string, threadID string, previousRunId string) ([]ConversationMessage, error) {
+func (p *InMemoryConversationPersistence) LoadMessages(ctx context.Context, who principal.Principal, threadID string, previousRunId string) ([]ConversationMessage, error) {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "InMemoryConversationPersistence.LoadMessages")
 	defer span.End()
 
@@ -200,7 +202,8 @@ func (p *InMemoryConversationPersistence) LoadMessages(ctx context.Context, name
 }
 
 // SaveMessages saves messages with support for conversations and threads
-func (p *InMemoryConversationPersistence) SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []Message, meta map[string]any) error {
+func (p *InMemoryConversationPersistence) SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []Message, meta map[string]any) error {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "InMemoryConversationPersistence.SaveMessages")
 	defer span.End()
 
@@ -392,7 +395,8 @@ func (p *InMemoryConversationPersistence) SaveMessages(ctx context.Context, name
 }
 
 // SaveSummary saves a conversation summary for a thread
-func (p *InMemoryConversationPersistence) SaveSummary(ctx context.Context, namespace string, summary Summary) error {
+func (p *InMemoryConversationPersistence) SaveSummary(ctx context.Context, who principal.Principal, summary Summary) error {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "InMemoryConversationPersistence.SaveSummary")
 	defer span.End()
 

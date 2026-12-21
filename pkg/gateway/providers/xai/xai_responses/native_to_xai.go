@@ -8,7 +8,7 @@ import (
 func NativeRequestToRequest(in *responses2.Request) *Request {
 	r := &Request{
 		Request: &openai_responses.Request{
-			Request: *in,
+			Request: *responses2.UnsignedReasoningAsText(responses2.WithoutSDKFields(in)),
 		},
 	}
 

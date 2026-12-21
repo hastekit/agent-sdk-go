@@ -53,6 +53,17 @@ func splitToolOutputs(msgs []messages.Message) (outputs []toolOutput, rest []mes
 	return outputs, rest
 }
 
+// taskResults are the messages that carry a background task's result.
+func taskResults(msgs []messages.Message) []messages.Message {
+	var results []messages.Message
+	for _, m := range msgs {
+		if m.BackgroundTaskID != "" {
+			results = append(results, m)
+		}
+	}
+	return results
+}
+
 // toolOutputContent is an output as the tool returns it: text as text,
 // multipart output as its JSON.
 func toolOutputContent(out *responses.FunctionCallOutputMessage) string {

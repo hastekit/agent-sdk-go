@@ -11,6 +11,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/runtime/temporal_agent_builder"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,10 +32,10 @@ func TestSubAgentApprovalCrossesTheActivity(t *testing.T) {
 		{Name: "publisher", Model: testutil.FixtureModel, Tools: []string{testutil.FixtureGatedTool}},
 		{Name: "orchestrator", Model: testutil.FixtureModel, SubAgents: []agentconfig.SubAgent{{Name: "publisher"}}},
 	} {
-		_, err := f.Store.Put(ctx, testutil.FixtureNamespace, cfg)
+		_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, cfg)
 		require.NoError(t, err)
 	}
-	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, "orchestrator")
+	snapshot, err := f.Registry.Snapshot(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, "orchestrator")
 	require.NoError(t, err)
 
 	run := func(in *agents.AgentInput) *agents.AgentOutput {
@@ -75,11 +76,11 @@ func TestAnAgentSpawnsACopyOfItselfThroughTheActivity(t *testing.T) {
 		testutil.Step{Text: "done: X is 7"},
 	)
 	ctx := context.Background()
-	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{
+	_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{
 		Name: "worker", Model: testutil.FixtureModel, SubAgents: []agentconfig.SubAgent{{Name: "worker"}},
 	})
 	require.NoError(t, err)
-	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, "worker")
+	snapshot, err := f.Registry.Snapshot(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, "worker")
 	require.NoError(t, err)
 
 	env := builderEnv(t, f, broker)

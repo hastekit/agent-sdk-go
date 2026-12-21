@@ -87,7 +87,7 @@ func (a *A2A) followUp(input *AgentInput, task a2a.TaskID, pending []history.Mes
 	}
 	next := *input
 	next.Message = messages.NewWithID(pending[0].ID, "a2a", turn)
-	next.StreamID = StreamIDForTask(a.namespace, input.ThreadID, string(task)+"\x00"+next.Message.ID)
+	next.StreamID = StreamIDForTask(input.Principal.Namespace, input.ThreadID, string(task)+"\x00"+next.Message.ID)
 	return &next
 }
 

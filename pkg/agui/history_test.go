@@ -379,3 +379,21 @@ func TestHistoryToMessagesHidesSummaries(t *testing.T) {
 		t.Fatalf("HistoryToMessages = %+v, want only the user's question", got)
 	}
 }
+
+// A model reply carries the model that wrote it; the user's turn does not.
+func TestHistoryToMessagesNamesTheModel(t *testing.T) {
+	reply := messages.New("agent", []responses.InputMessageUnion{{OfOutputMessage: &responses.OutputMessage{
+		ID: "msg_1", Role: constants.RoleAssistant,
+		Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "done"}}},
+	}}})
+	reply.Generation = &messages.Generation{Provider: "Anthropic", Model: "claude-sonnet-4-5"}
+	out := HistoryToMessages([]history.ConversationMessage{{Messages: []history.Message{
+		messages.New("user", []responses.InputMessageUnion{responses.UserMessage("hi")}),
+		reply,
+	}}})
+
+	require.Len(t, out, 2)
+	require.NotContains(t, out[0].Metadata, "model")
+	require.Equal(t, "Anthropic", out[1].Metadata["provider"])
+	require.Equal(t, "claude-sonnet-4-5", out[1].Metadata["model"])
+}

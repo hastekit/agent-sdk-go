@@ -13,6 +13,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/attachments"
 	agentmiddleware "github.com/hastekit/agent-sdk-go/pkg/agents/middleware"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -46,7 +47,7 @@ func readResponseFile(t *testing.T, store attachments.Store, result *agents.Tool
 	require.NoError(t, json.Unmarshal([]byte(*result.Output.OfString), &info))
 	ref, err := attachments.RefFromFileID(info.FileID)
 	require.NoError(t, err)
-	descriptor, err := store.Lookup(t.Context(), "test", "thread", ref)
+	descriptor, err := store.Lookup(t.Context(), principal.Principal{Namespace: "test"}, "thread", ref)
 	require.NoError(t, err)
 	reader, err := store.Open(t.Context(), descriptor)
 	require.NoError(t, err)
@@ -72,8 +73,8 @@ func TestToolResponseOffloadRoundTrip(t *testing.T) {
 				FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
 					ID: "result", CallID: "call", Output: responses.FunctionCallOutputContentUnion{OfString: &content},
 				},
-				StateUpdates: map[string]string{"status": "ready"},
-				Interrupts:   []responses.Interrupt{{}}, TaskID: "task", TaskPayload: json.RawMessage(`{"cursor":"next"}`),
+				ToolStateUpdates: map[string]string{"status": "ready"},
+				Interrupts:       []responses.Interrupt{{}}, TaskID: "task", TaskPayload: json.RawMessage(`{"cursor":"next"}`),
 			}
 
 			// The replacement fits the budget and points at the original, immutable bytes.
@@ -94,7 +95,7 @@ func TestToolResponseOffloadRoundTrip(t *testing.T) {
 			require.NotSame(t, original.FunctionCallOutputMessage, result.FunctionCallOutputMessage)
 			require.Equal(t, original.ID, result.ID)
 			require.Equal(t, original.CallID, result.CallID)
-			require.Equal(t, original.StateUpdates, result.StateUpdates)
+			require.Equal(t, original.ToolStateUpdates, result.ToolStateUpdates)
 			require.Equal(t, original.Interrupts, result.Interrupts)
 			require.Equal(t, original.TaskID, result.TaskID)
 			require.Equal(t, original.TaskPayload, result.TaskPayload)
@@ -103,7 +104,7 @@ func TestToolResponseOffloadRoundTrip(t *testing.T) {
 			// An unrelated session cannot read the saved response.
 			ref, err := attachments.RefFromFileID(info.FileID)
 			require.NoError(t, err)
-			_, err = store.Lookup(t.Context(), "test", "other-session", ref)
+			_, err = store.Lookup(t.Context(), principal.Principal{Namespace: "test"}, "other-session", ref)
 			require.ErrorIs(t, err, attachments.ErrDenied)
 		})
 	}
@@ -119,7 +120,7 @@ func TestToolResponseCallIDFilenames(t *testing.T) {
 			Output: responses.FunctionCallOutputContentUnion{OfString: &content},
 		}}
 		call := &agents.ToolCall{
-			Namespace: "test", SessionID: "thread",
+			Principal: agents.Principal{Namespace: "test"}, ConversationID: "thread",
 			FunctionCallMessage: &responses.FunctionCallMessage{ID: "item", CallID: callID},
 		}
 		result, err := limiter.WrapToolCall(func(context.Context, *agents.BaseTool, *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -145,7 +146,7 @@ func TestToolResponseWithoutStore(t *testing.T) {
 			FunctionCallOutputMessage: &responses.FunctionCallOutputMessage{
 				ID: "result", CallID: "call", Output: responses.FunctionCallOutputContentUnion{OfString: &content},
 			},
-			StateUpdates: map[string]string{"status": "ready"}, TaskID: "task",
+			ToolStateUpdates: map[string]string{"status": "ready"}, TaskID: "task",
 		}
 		result, err := limiter.WrapToolCall(func(context.Context, *agents.BaseTool, *agents.ToolCall) (*agents.ToolCallResponse, error) {
 			return original, nil
@@ -168,7 +169,7 @@ func TestToolResponseWithoutStore(t *testing.T) {
 		// Control fields and the original response survive the replacement unchanged.
 		require.Equal(t, original.ID, result.ID)
 		require.Equal(t, original.CallID, result.CallID)
-		require.Equal(t, original.StateUpdates, result.StateUpdates)
+		require.Equal(t, original.ToolStateUpdates, result.ToolStateUpdates)
 		require.Equal(t, original.TaskID, result.TaskID)
 		require.Equal(t, content, *original.Output.OfString)
 	}
@@ -258,14 +259,14 @@ func TestToolResponseReplacementBudget(t *testing.T) {
 // Failed metadata lookup cannot leave the model with a misleading file reference.
 type failedResponseLookup struct{ attachments.UploadStore }
 
-func (failedResponseLookup) Lookup(context.Context, string, string, attachments.Ref) (attachments.Descriptor, error) {
+func (failedResponseLookup) Lookup(context.Context, principal.Principal, string, attachments.Ref) (attachments.Descriptor, error) {
 	return attachments.Descriptor{}, attachments.ErrDenied
 }
 
 // Storage and configuration failures abort the middleware instead of returning unbounded content.
 func TestToolResponseOffloadFailures(t *testing.T) {
 	store := responseStore(t)
-	call := &agents.ToolCall{Namespace: "test", SessionID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call"}}
+	call := &agents.ToolCall{Principal: agents.Principal{Namespace: "test"}, ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{CallID: "call"}}
 	tests := []struct {
 		name  string
 		store attachments.UploadStore
@@ -274,7 +275,7 @@ func TestToolResponseOffloadFailures(t *testing.T) {
 		want  error
 	}{
 		{"missing scope", store, &agents.ToolCall{}, 1024, attachments.ErrDenied},
-		{"missing call ID", store, &agents.ToolCall{Namespace: "test", SessionID: "thread"}, 1024, attachments.ErrInvalid},
+		{"missing call ID", store, &agents.ToolCall{Principal: agents.Principal{Namespace: "test"}, ConversationID: "thread"}, 1024, attachments.ErrInvalid},
 		{"upload denied", rejectedUpload{}, call, 1024, attachments.ErrDenied},
 		{"lookup denied", failedResponseLookup{store}, call, 1024, attachments.ErrDenied},
 		{"metadata cannot fit", store, call, 1, attachments.ErrTooLarge},
@@ -319,7 +320,7 @@ func TestToolResponseWithAttachmentMiddleware(t *testing.T) {
 	store := responseStore(t)
 	original := attachmentResult()
 	original.Output.OfList[0].OfInputText.Text = strings.Repeat("Analysis of attached files. ", 1000)
-	call := &agents.ToolCall{Namespace: "test", SessionID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "result", CallID: "call"}}
+	call := &agents.ToolCall{Principal: agents.Principal{Namespace: "test"}, ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "result", CallID: "call"}}
 	middlewares := []agents.ToolCallMiddleware{
 		agentmiddleware.NewToolResponseMiddleware(agentmiddleware.ToolResponseMiddlewareConfig{Store: store, MaxResponseBytes: 1024}),
 		agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{Store: store}),

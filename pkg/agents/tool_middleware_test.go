@@ -60,7 +60,7 @@ func TestAgentToolCallMiddlewares_WrapAPlainTool(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-agent-middlewares", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-agent-middlewares", Message: userMessage("go"),
 	})
 
 	requireStatus(t, out, agentstate.RunStatusCompleted)
@@ -94,7 +94,7 @@ func TestAgentToolCallMiddlewares_CanRefuseAnyTool(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-agent-refuse", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-agent-refuse", Message: userMessage("go"),
 	})
 
 	requireStatus(t, out, agentstate.RunStatusCompleted)

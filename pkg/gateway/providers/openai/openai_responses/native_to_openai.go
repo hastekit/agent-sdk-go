@@ -7,7 +7,7 @@ import (
 
 func NativeRequestToRequest(in *responses2.Request) *Request {
 	req := &Request{
-		*in,
+		*responses2.UnsignedReasoningAsText(responses2.WithoutSDKFields(in)),
 	}
 
 	req.ExtraFields = nil

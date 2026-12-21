@@ -89,7 +89,7 @@ func elicitationPause(params *agents.ToolCall, res *mcp.CallToolResult) (*agents
 			Mode:                mode,
 			Elicitations:        []mcp.ElicitParams{*elicit},
 		}},
-		StateUpdates: map[string]string{elicitationStateKey + params.CallID: record},
+		ToolStateUpdates: map[string]string{elicitationStateKey + params.CallID: record},
 	}, nil
 }
 
@@ -101,7 +101,7 @@ func resumeElicitation(callParams *mcp.CallToolParams, params *agents.ToolCall) 
 	if callParams == nil || params == nil || !params.ShouldResume {
 		return
 	}
-	record := params.State[elicitationStateKey+params.CallID]
+	record := params.ToolState(elicitationStateKey + params.CallID)
 	if record == "" {
 		return
 	}

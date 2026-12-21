@@ -13,14 +13,13 @@ import (
 
 // namespaceMCPClient captures the inputs crossing the catalog's durable step bodies.
 type namespaceMCPClient struct {
-	namespace  string
-	runContext map[string]any
-	selection  []agents.MCPSelection
-	server     string
+	scope     agents.Principal
+	selection []agents.MCPSelection
+	server    string
 }
 
-func (c *namespaceMCPClient) ListTools(_ context.Context, namespace string, rc map[string]any, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
-	c.namespace, c.runContext, c.selection = namespace, rc, selection
+func (c *namespaceMCPClient) ListTools(_ context.Context, who agents.Principal, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+	c.scope, c.selection = who, selection
 	return []agents.ConnectorStatus{
 			{Name: "mail", Kind: agents.ToolsetErrorAuth},
 			{Name: "down", Kind: agents.ToolsetErrorUnavailable, Detail: "connection refused"},
@@ -33,20 +32,19 @@ func (c *namespaceMCPClient) ListTools(_ context.Context, namespace string, rc m
 }
 
 func (c *namespaceMCPClient) CallTool(_ context.Context, tool *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
-	c.namespace, c.runContext, c.server = call.Namespace, call.RunContext, tool.MCPServerName
+	c.scope, c.server = call.Principal, tool.MCPServerName
 	return agents.ToolCallResult(call, "read complete"), nil
 }
 
 func TestRestateMCPJournalPreservesDiscoveryAndRouting(t *testing.T) {
-	// The listing body receives authoritative identity separately from free-form context.
+	// The listing body receives the run's scope.
 	client := &namespaceMCPClient{}
 	wrapper := NewRestateMCPClient(nil, client, nil)
-	rc := map[string]any{"namespace": "spoofed"}
+	scope := agents.Principal{Attributes: map[string]string{"tenant": "acme"}, Namespace: "authenticated-user"}
 	selection := agents.MCPSelection{Disable: []string{"disabled"}}
-	listing, err := wrapper.listTools(t.Context(), "authenticated-user", rc, selection)
+	listing, err := wrapper.listTools(t.Context(), scope, selection)
 	require.NoError(t, err)
-	require.Equal(t, "authenticated-user", client.namespace)
-	require.Equal(t, rc, client.runContext)
+	require.Equal(t, scope, client.scope)
 	require.Equal(t, []agents.MCPSelection{selection}, client.selection)
 
 	// Journal serialization preserves failure classifications and complete tool descriptors.
@@ -65,12 +63,11 @@ func TestRestateMCPJournalPreservesDiscoveryAndRouting(t *testing.T) {
 
 	// Execution delegates directly to the catalog client using the serialized routing field.
 	result, err := wrapper.executeTool(t.Context(), &restored.Tools[0], &agents.ToolCall{
-		Namespace: "authenticated-user", RunContext: rc,
+		Principal: scope, ThreadID: "thread",
 		FunctionCallMessage: &responses.FunctionCallMessage{Name: "docs__read", CallID: "call", Arguments: "{}"},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "read complete", *result.Output.OfString)
-	require.Equal(t, "authenticated-user", client.namespace)
-	require.Equal(t, "spoofed", client.runContext["namespace"])
+	require.Equal(t, scope, client.scope)
 	require.Equal(t, "docs", client.server)
 }

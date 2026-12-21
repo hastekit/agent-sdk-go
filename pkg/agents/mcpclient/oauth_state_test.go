@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,7 +33,7 @@ func process(t *testing.T, store CredentialStore, key []byte, client *Client) ht
 	t.Helper()
 	provider, err := NewOAuthCredentialProvider(OAuthCredentialProviderConfig{Store: store, AuthorizationKey: key})
 	require.NoError(t, err)
-	return NewHandler(client, WithOAuth(provider), WithNamespaceResolver(func(*http.Request) (string, error) { return "ada", nil }))
+	return NewHandler(client, WithOAuth(provider), WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "ada"}, nil }))
 }
 
 // connectGmail starts ada's browser attempt for gmail, returning its state
@@ -59,7 +61,7 @@ func TestOAuthCallbackReachesAnyProcessWithTheKey(t *testing.T) {
 
 	state, cookie := connectGmail(t, started)
 	require.Equal(t, http.StatusOK, returnToGmail(other, state, cookie))
-	token, err := store.Load(t.Context(), "ada", oauthTestKey("gmail", tokens.URL))
+	token, err := store.Load(t.Context(), principal.Principal{Namespace: "ada"}, oauthTestKey("gmail", tokens.URL))
 	require.NoError(t, err)
 	require.Equal(t, "refresh", token.RefreshToken)
 	require.EqualValues(t, 1, exchanges.Load())
@@ -132,12 +134,12 @@ func TestOAuthRegisteredClientIsKeptAtConnect(t *testing.T) {
 	handler := process(t, store, sharedKey, NewClient(NewInlineStore(config)))
 
 	location, cookie := connectTo(t, handler, "notes")
-	client, err := store.LoadOAuthClient(t.Context(), "ada", key)
+	client, err := store.LoadOAuthClient(t.Context(), principal.Principal{Namespace: "ada"}, key)
 	require.NoError(t, err)
 	require.Equal(t, "registered-1", client.ClientID)
 
 	// Another attempt's registration replaced it before the callback.
-	require.NoError(t, store.SaveOAuthClient(t.Context(), "ada", key, &OAuthClient{ClientID: "registered-2", TokenURL: as.URL + "/token"}))
+	require.NoError(t, store.SaveOAuthClient(t.Context(), principal.Principal{Namespace: "ada"}, key, &OAuthClient{ClientID: "registered-2", TokenURL: as.URL + "/token"}))
 	query := url.Values{"code": {"authorization-code"}, "state": {location.Query().Get("state")}}
 	require.Equal(t, http.StatusBadGateway, returnTo(handler, "notes", cookie, query))
 	require.Zero(t, as.exchanges.Load())

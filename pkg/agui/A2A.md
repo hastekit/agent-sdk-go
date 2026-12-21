@@ -67,16 +67,11 @@ tool arguments are not emitted as user-visible text artifacts.
 
 Skills are configured by the host. Message metadata and JSON data parts have no
 special skill-selection or interrupt-resolution semantics. Request metadata is
-available under `RunContext.A2A.metadata`; it cannot override namespace or
-execution IDs.
-The `Header` run-context field uses the same conventions as AG-UI: `X-*`
-headers are forwarded with dashes turned into underscores (`X_Tenant`).
-`Authorization`, cookies and `X-*` headers whose names look like credentials or
-identity assertions (containing `auth`, `token`, `secret`, `key`, `session`,
-`jwt`, `oidc` and similar) are never forwarded, because RunContext is persisted
-with the run. A `{{Header.Authorization}}` MCP header template therefore no
-longer receives the caller's token: supply per-user tokens through an
-`mcpclient.CredentialProvider` instead (see `pkg/agents/mcpclient/OAUTH.md`).
+available to prompts and tools as `ForwardedProps.A2A.metadata`; it cannot
+override namespace or execution IDs. Request headers are not passed to runs.
+Who the run acts for comes from `agui.WithPrincipalResolver`; supply per-user
+MCP tokens through an `mcpclient.CredentialProvider` (see
+`pkg/agents/mcpclient/OAUTH.md`).
 
 ## Tasks requiring input or authorization
 
@@ -147,8 +142,9 @@ task's is answered as the upstream SDK answers it.
 
 ## Namespace isolation and persistence
 
-`agui.WithNamespaceResolver` applies to the directory, cards, and all JSON-RPC
-operations. A resolver error returns HTTP 403. Without a resolver, the namespace
+`agui.WithPrincipalResolver` applies to the directory, cards, and all JSON-RPC
+operations: runs act for its principal, in its namespace. A resolver error
+returns HTTP 403. Without a resolver, or with an empty namespace, the namespace
 is `default`. Authentication and access to registered agents remain host-owned,
 just as for AG-UI. Client `tenant` fields and metadata cannot select a different
 namespace. Task ownership/listing follows the resolved namespace.
@@ -183,7 +179,7 @@ support, err := agents.NewRemoteAgent(agents.RemoteAgentOptions{
     Name: "support",
     URL:  "https://support.example.com", // serves /.well-known/agent-card.json
     Headers: func(ctx context.Context, call *agents.ToolCall) (map[string]string, error) {
-        return map[string]string{"Authorization": "Bearer " + supportKey, "X-Tenant": call.Namespace}, nil
+        return map[string]string{"Authorization": "Bearer " + supportKey, "X-Tenant": call.Principal.Namespace}, nil
     },
 })
 
@@ -202,8 +198,8 @@ A2A 1.0 JSON-RPC endpoint without a card. Make a `RemoteAgent` once and keep it.
 The same names are in `pkg/agents/tools`.
 
 - **What the remote agent is sent.** The model's message, and the headers
-  `Headers` returns. Nothing else of the run crosses: not the conversation, the
-  run context, or the caller's request headers. The tool's name and description
+  `Headers` returns. Nothing else of the run crosses: not the conversation, its
+  forwarded props or app state, or the caller's request headers. The tool's name and description
   are the host's; the card's text is never shown to the model.
 - **Where it is sent.** Only to the configured origin: redirects are not
   followed (unless an `HTTPClient` of the host's sets its own `CheckRedirect`),
@@ -282,7 +278,7 @@ agents.NewAsyncRemoteAgentTool("ask_support", "Hand the support agent a long inv
   the wait has reported it sends nothing either, and says the task's own
   message is about to arrive.
 - **What the run keeps.** A wait records how it left the task in the run's
-  state as its result is taken up (`BackgroundResult.StateUpdates`). That is
+  state as its result is taken up (`BackgroundResult.ToolStateUpdates`). That is
   how the next call tells a task still being waited for, which it steers, from
   one that has asked, answered, or been given up.
 - **Replies with nothing to wait for.** A remote agent that answers with a
@@ -325,7 +321,8 @@ size of an answer.
 - A message that reaches the run while the remote agent works is sent when it
   has answered. To steer a remote agent mid-task, call it with
   `NewAsyncRemoteAgentTool` instead.
-- Only the text of a turn is sent.
+- Only the text of a turn is sent, with the `<context>` block of a turn that has
+  one.
 
 The remote agent must speak A2A 1.0 and list a conversation's tasks to the
 proxy (`tasks/list`). That is how a turn finds the task waiting for its reply,

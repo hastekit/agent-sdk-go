@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
 )
 
 // HandlerOption configures trusted identity resolution and optional OAuth
@@ -12,14 +14,18 @@ import (
 type HandlerOption func(*handlerOptions)
 
 type handlerOptions struct {
-	namespace func(*http.Request) (string, error)
+	principal func(*http.Request) (agents.Principal, error)
 	oauth     *OAuthCredentialProvider
 }
 
-// WithNamespaceResolver supplies the authenticated subject used by agent runs.
-// Never derive this identity from an untrusted query parameter or request body.
-func WithNamespaceResolver(resolve func(*http.Request) (string, error)) HandlerOption {
-	return func(options *handlerOptions) { options.namespace = resolve }
+// WithPrincipalResolver names who a request acts for and their namespace, as
+// the agent runs that use these connectors name them, so a Store or
+// CredentialProvider sees the same principal when a user connects as when a run
+// connects. Grants are kept under the principal's namespace. Never derive it
+// from an untrusted query parameter or request body; an error, or an empty
+// namespace, refuses the request.
+func WithPrincipalResolver(resolve func(*http.Request) (agents.Principal, error)) HandlerOption {
+	return func(options *handlerOptions) { options.principal = resolve }
 }
 
 // WithOAuth enables authorization routes using the same provider as the MCP client.
@@ -56,7 +62,7 @@ type ConnectorInfo struct {
 // narrowed with Only. It never writes definitions: a host whose store keeps
 // each namespace's own servers serves routes to change them itself, checking
 // each with ValidateServerConfig and revoking a removed server's grant with
-// OAuthCredentialProvider.Disconnect. Without a namespace resolver requests
+// OAuthCredentialProvider.Disconnect. Without a principal resolver requests
 // fail closed. Authorizations in progress are sealed into their OAuth states,
 // so a callback may reach any process whose provider has the same
 // AuthorizationKey.
@@ -74,7 +80,7 @@ func NewHandler(client *Client, options ...HandlerOption) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.list)
 	if settings.oauth != nil {
-		oauth := &oauthHandler{provider: settings.oauth, client: h.client, namespace: h.namespace}
+		oauth := &oauthHandler{provider: settings.oauth, client: h.client, who: h.who}
 		mux.HandleFunc("GET /{server}/connect", oauth.connect)
 		mux.HandleFunc("GET /{server}/callback", oauth.callback)
 		mux.HandleFunc("POST /{server}/callback", oauth.complete)
@@ -87,21 +93,29 @@ type configHandler struct {
 	options handlerOptions
 }
 
-func (h *configHandler) namespace(r *http.Request) (string, error) {
-	if h.options.namespace == nil {
-		return "", errors.New("MCP handler requires an authenticated namespace resolver")
+// who is who the request acts for, whose namespace must not be empty.
+func (h *configHandler) who(r *http.Request) (agents.Principal, error) {
+	if h.options.principal == nil {
+		return agents.Principal{}, errors.New("MCP handler requires an authenticated principal resolver")
 	}
-	return h.options.namespace(r)
+	who, err := h.options.principal(r)
+	if err != nil {
+		return agents.Principal{}, err
+	}
+	if strings.TrimSpace(who.Namespace) == "" {
+		return agents.Principal{}, errors.New("MCP handler resolved an empty namespace")
+	}
+	return who, nil
 }
 
 func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	namespace, err := h.namespace(r)
-	if err != nil || strings.TrimSpace(namespace) == "" {
+	who, err := h.who(r)
+	if err != nil {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return
 	}
-	resolved, err := h.client.listServerConfigs(r.Context(), namespace, nil)
+	resolved, err := h.client.listServerConfigs(r.Context(), who)
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)
 		return
@@ -122,7 +136,7 @@ func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
 			ReadOnly: config.Namespace == "", AlwaysOn: config.AlwaysOn, OAuth: config.Authorization != nil,
 		}
 		if h.options.oauth != nil && config.Authorization != nil {
-			_, err := h.options.oauth.store.Load(r.Context(), namespace, OAuthCredentialKey(config))
+			_, err := h.options.oauth.store.Load(r.Context(), who, OAuthCredentialKey(config))
 			connected := err == nil
 			info.Connected = &connected
 		}

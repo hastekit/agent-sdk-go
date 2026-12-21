@@ -24,7 +24,7 @@ func TestTemporalMCPToolProxy_SendsTheToolWithTheCall(t *testing.T) {
 	env := suite.NewTestWorkflowEnvironment()
 
 	env.RegisterActivityWithOptions(
-		func(ctx context.Context, tool *agents.BaseTool, call *agents.ToolCall, runContext map[string]any) (*agents.ToolCallResponse, error) {
+		func(ctx context.Context, tool *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 			gotTool, gotCall = tool, call
 			return agents.ToolCallResult(call, "tool ran"), nil
 		}, activityNamed("server_ExecuteMCPToolActivity"))
@@ -49,7 +49,7 @@ func mcpProxyWorkflow(ctx workflow.Context) (string, error) {
 		StartToCloseTimeout: testActivityTimeout,
 	})
 
-	proxy := temporal_runtime.NewTemporalMCPToolProxy(ctx, "server", nil, agents.BaseTool{
+	proxy := temporal_runtime.NewTemporalMCPToolProxy(ctx, "server", agents.BaseTool{
 		Name: "echo",
 		Meta: map[string]any{"server_name": "search-server"},
 		ToolUnion: responses.ToolUnion{

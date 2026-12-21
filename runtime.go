@@ -55,9 +55,6 @@ func NewTemporalRuntime(temporalEndpoint string, broker agents.StreamBroker) (*T
 		Interceptors: []interceptor.ClientInterceptor{
 			otelInterceptor,
 		},
-		ContextPropagators: []workflow.ContextPropagator{
-			temporal_runtime.NewProviderConfigKeyPropagator(),
-		},
 	})
 	if err != nil {
 		return nil, err

@@ -8,6 +8,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,16 +21,16 @@ func TestListThreadsInMemory(t *testing.T) {
 	ctx := context.Background()
 	p := NewInMemoryConversationPersistence()
 
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "m1", "", "thread-a", "conv-a",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "m1", "", "thread-a", "conv-a",
 		[]Message{userBundle("user", "first question about Go")}, nil))
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "m2", "m1", "thread-a", "conv-a",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "m2", "m1", "thread-a", "conv-a",
 		[]Message{userBundle("user", "follow-up")}, nil))
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "m3", "", "thread-b", "conv-b",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "m3", "", "thread-b", "conv-b",
 		[]Message{userBundle("user", "another topic")}, nil))
-	require.NoError(t, p.SaveMessages(ctx, "other-ns", "default", "", false, "m4", "", "thread-c", "conv-c",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "other-ns"}, "default", "", false, "m4", "", "thread-c", "conv-c",
 		[]Message{userBundle("user", "hidden")}, nil))
 
-	threads, err := p.ListThreads(ctx, "ns", "default")
+	threads, err := p.ListThreads(ctx, principal.Principal{Namespace: "ns"}, "default")
 	require.NoError(t, err)
 	require.Len(t, threads, 2)
 
@@ -51,7 +52,7 @@ func TestListThreadsInMemory(t *testing.T) {
 	assert.False(t, hidden)
 
 	// Empty namespace lists everything.
-	all, err := p.ListThreads(ctx, "", "default")
+	all, err := p.ListThreads(ctx, principal.Principal{}, "default")
 	require.NoError(t, err)
 	assert.Len(t, all, 3)
 }
@@ -62,13 +63,13 @@ func TestListThreadsFilePersistenceSurvivesRestart(t *testing.T) {
 
 	p, err := NewFileConversationPersistence(dir)
 	require.NoError(t, err)
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "m1", "", "thread-a", "conv-a",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "m1", "", "thread-a", "conv-a",
 		[]Message{userBundle("user", "persisted question")}, nil))
 	require.NoError(t, p.Close())
 
 	reopened, err := NewFileConversationPersistence(dir)
 	require.NoError(t, err)
-	threads, err := reopened.ListThreads(ctx, "ns", "default")
+	threads, err := reopened.ListThreads(ctx, principal.Principal{Namespace: "ns"}, "default")
 	require.NoError(t, err)
 	require.Len(t, threads, 1)
 	assert.Equal(t, "thread-a", threads[0].ThreadID)
@@ -91,13 +92,13 @@ func TestListThreadsOrderedByUpdatedAtDesc(t *testing.T) {
 	ctx := context.Background()
 	p := NewInMemoryConversationPersistence()
 
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "m1", "", "thread-a", "conv-a",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "m1", "", "thread-a", "conv-a",
 		[]Message{userBundle("user", "older")}, nil))
 	time.Sleep(5 * time.Millisecond)
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "m2", "", "thread-b", "conv-b",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "m2", "", "thread-b", "conv-b",
 		[]Message{userBundle("user", "newer")}, nil))
 
-	threads, err := p.ListThreads(ctx, "ns", "default")
+	threads, err := p.ListThreads(ctx, principal.Principal{Namespace: "ns"}, "default")
 	require.NoError(t, err)
 	require.Len(t, threads, 2)
 	assert.Equal(t, "thread-b", threads[0].ThreadID)
@@ -148,16 +149,16 @@ func TestSaveMessagesMergesSameRunID(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 
 	// Turn 1: run A completes.
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "runA", "", "T", "C",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "runA", "", "T", "C",
 		[]Message{userBundle("user", "how are you")}, map[string]any{}))
 	// Turn 2: run B, first incremental save (opens with the user turn).
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "runB", "runA", "T", "C",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "runB", "runA", "T", "C",
 		[]Message{userBundle("user", "tell me a joke")}, map[string]any{}))
 	// Turn 2: run B continues under the SAME id (tool/approval round).
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "runB", "runB", "T", "C",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "runB", "runB", "T", "C",
 		[]Message{userBundle("agent", "here is a joke")}, map[string]any{}))
 
-	rows, err := p.LoadMessages(ctx, "ns", "T", "")
+	rows, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "T", "")
 	require.NoError(t, err)
 
 	// Two run records (no duplicate runB row), and the user message that
@@ -177,17 +178,17 @@ func TestIncrementalSaveRetainsAssignedThread(t *testing.T) {
 			thread, parent := "", ""
 			if fork {
 				thread, parent = "source", "first"
-				require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "first", "", thread, "C", []Message{userBundle("user", "first")}, nil))
-				require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "second", "first", thread, "C", []Message{userBundle("user", "second")}, nil))
+				require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "first", "", thread, "C", []Message{userBundle("user", "first")}, nil))
+				require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "second", "first", thread, "C", []Message{userBundle("user", "second")}, nil))
 			}
-			require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "run", parent, thread, "C", []Message{userBundle("user", "question")}, nil))
+			require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "run", parent, thread, "C", []Message{userBundle("user", "question")}, nil))
 			assigned := p.getMessage("ns", "run").ThreadID
 			require.NotEmpty(t, assigned)
 			require.NotEqual(t, thread, assigned)
-			require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "run", parent, thread, "C", []Message{userBundle("agent", "answer")}, nil))
+			require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "run", parent, thread, "C", []Message{userBundle("agent", "answer")}, nil))
 			require.Equal(t, assigned, p.getMessage("ns", "run").ThreadID)
 			require.Len(t, p.getMessage("ns", "run").Messages, 2)
-			require.ErrorContains(t, p.SaveMessages(ctx, "ns", "default", "", false, "run", parent, "unrelated", "C", nil, nil), "another thread")
+			require.ErrorContains(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "run", parent, "unrelated", "C", nil, nil), "another thread")
 		})
 	}
 }
@@ -198,11 +199,11 @@ func TestFileReplayMergesSameRunID(t *testing.T) {
 
 	p, err := NewFileConversationPersistence(dir)
 	require.NoError(t, err)
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "runA", "", "T", "C",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "runA", "", "T", "C",
 		[]Message{userBundle("user", "how are you")}, map[string]any{}))
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "runB", "runA", "T", "C",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "runB", "runA", "T", "C",
 		[]Message{userBundle("user", "tell me a joke")}, map[string]any{}))
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "runB", "runB", "T", "C",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "runB", "runB", "T", "C",
 		[]Message{userBundle("agent", "here is a joke")}, map[string]any{}))
 	require.NoError(t, p.Close())
 
@@ -210,7 +211,7 @@ func TestFileReplayMergesSameRunID(t *testing.T) {
 	// drop the earlier increment.
 	reopened, err := NewFileConversationPersistence(dir)
 	require.NoError(t, err)
-	rows, err := reopened.LoadMessages(ctx, "ns", "T", "")
+	rows, err := reopened.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "T", "")
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	texts := flattenInner(rows)

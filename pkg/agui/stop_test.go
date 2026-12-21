@@ -249,7 +249,7 @@ func TestStopRestrictedToResolvedNamespace(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			agent := agents.NewAgent(&agents.AgentOptions{Name: "Helper"})
-			handler := NewHandler(registry{"Helper": agent}, WithNamespaceResolver(func(*http.Request) (string, error) { return "tenant-a", nil }))
+			handler := NewHandler(registry{"Helper": agent}, WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "tenant-a"}, nil }))
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, httptest.NewRequest("POST", "/agents/Helper/stop"+tc.query, strings.NewReader(tc.body)))
 			require.Equal(t, tc.status, w.Code, w.Body.String())

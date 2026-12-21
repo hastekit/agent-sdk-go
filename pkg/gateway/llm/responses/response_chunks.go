@@ -835,6 +835,8 @@ type ChunkResponseData struct {
 	IncompleteDetails interface{}          `json:"incomplete_details"`
 	Output            []OutputMessageUnion `json:"output"`
 	Usage             Usage                `json:"usage"`
+	// Provider is the provider that answered, set by the gateway.
+	Provider string `json:"provider,omitempty"`
 	Request
 }
 
@@ -1071,4 +1073,7 @@ type ChunkSummarization[T any] struct {
 	AgentName string `json:"agent_name"`
 	Compacted bool   `json:"compacted,omitempty"`
 	Failed    bool   `json:"failed,omitempty"`
+	// Reason is why it ran: "auto" past the threshold, "overflow" after the
+	// provider refused a request as too long.
+	Reason string `json:"reason,omitempty"`
 }

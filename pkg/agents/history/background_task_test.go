@@ -80,17 +80,17 @@ func TestProcessIncoming_IgnoresAnUnknownTask(t *testing.T) {
 // in the run and can write none of it itself.
 func TestProcessIncoming_AppliesTheStateATaskResultCarries(t *testing.T) {
 	cm := runManagerWithTasks("task-1")
-	cm.State = map[string]string{"kept": "as it was"}
+	cm.RunState.ToolState = map[string]string{"kept": "as it was"}
 
 	bundle := messages.New("", notice("[Background task task-1 has finished.]"))
 	bundle.BackgroundTaskID = "task-1"
-	bundle.StateUpdates = map[string]string{"remote_agent_wait/support": "done:t1"}
+	bundle.ToolStateUpdates = map[string]string{"remote_agent_wait/support": "done:t1"}
 	cm.ProcessIncomingMessages(context.Background(), bundle, false)
 
-	assert.Equal(t, map[string]string{"kept": "as it was", "remote_agent_wait/support": "done:t1"}, cm.State)
+	assert.Equal(t, map[string]string{"kept": "as it was", "remote_agent_wait/support": "done:t1"}, cm.RunState.ToolState)
 	assert.False(t, cm.RunState.HasBackgroundTasks())
 	for _, kept := range cm.newMessages {
-		assert.Empty(t, kept.StateUpdates, "the bundle is kept without them")
+		assert.Empty(t, kept.ToolStateUpdates, "the bundle is kept without them")
 	}
 }
 
@@ -104,12 +104,12 @@ func TestProcessIncoming_DropsStateFromABundleThatIsNoAwaitedResult(t *testing.T
 
 			bundle := messages.New("user-1", notice("hello"))
 			bundle.BackgroundTaskID = taskID
-			bundle.StateUpdates = map[string]string{"activated_deferred_tools": "everything"}
+			bundle.ToolStateUpdates = map[string]string{"remote_agent_wait/support": "done:t1"}
 			cm.ProcessIncomingMessages(context.Background(), bundle, false)
 
-			assert.Empty(t, cm.State)
+			assert.Empty(t, cm.RunState.ToolState)
 			for _, kept := range cm.newMessages {
-				assert.Empty(t, kept.StateUpdates)
+				assert.Empty(t, kept.ToolStateUpdates)
 			}
 		})
 	}

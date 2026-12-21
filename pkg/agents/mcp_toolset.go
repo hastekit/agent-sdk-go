@@ -6,6 +6,6 @@ import (
 
 type MCPToolset interface {
 	GetName() string
-	// ListTools receives the execution namespace separately from application run context.
-	ListTools(ctx context.Context, namespace string, runContext map[string]any) ([]Tool, error)
+	// ListTools lists the tools for a run acting for who.
+	ListTools(ctx context.Context, who Principal) ([]Tool, error)
 }

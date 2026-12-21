@@ -159,7 +159,9 @@ func main() {
 	handler := web.Handler(registry,
 		agui.WithAgentConfigs(),
 		// Demo only: trust a header. Derive the namespace from authentication.
-		agui.WithNamespaceResolver(func(r *http.Request) (string, error) { return r.Header.Get("X-User"), nil }),
+		agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+			return agents.Principal{Namespace: r.Header.Get("X-User")}, nil
+		}),
 	)
 	server := &http.Server{Addr: ":8070", Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() {

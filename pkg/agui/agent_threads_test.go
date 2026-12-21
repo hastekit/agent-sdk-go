@@ -13,6 +13,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -68,14 +69,14 @@ func TestAgentsSharingAStoreListOnlyTheirOwnThreads(t *testing.T) {
 		ID: "msg_old", Role: constants.RoleAssistant,
 		Content: &responses.OutputContent{{OfOutputText: &responses.OutputTextContent{Text: "an old answer"}}},
 	}}})
-	require.NoError(t, persistence.SaveMessages(ctx, "default", "", "", false, "old-run", "", "old-thread", "old-conversation", []history.Message{question, answer}, map[string]any{}))
-	require.NoError(t, persistence.SaveMessages(ctx, "default", "", "", false, "orphan-run", "", "orphan-thread", "orphan-conversation", []history.Message{question}, map[string]any{}))
+	require.NoError(t, persistence.SaveMessages(ctx, principal.Principal{Namespace: "default"}, "", "", false, "old-run", "", "old-thread", "old-conversation", []history.Message{question, answer}, map[string]any{}))
+	require.NoError(t, persistence.SaveMessages(ctx, principal.Principal{Namespace: "default"}, "", "", false, "orphan-run", "", "orphan-thread", "orphan-conversation", []history.Message{question}, map[string]any{}))
 
 	assert.ElementsMatch(t, []string{"joke-thread", "old-thread", "orphan-thread"}, threadIDs(t, server, "joker"))
 	assert.ElementsMatch(t, []string{"root-thread", "orphan-thread"}, threadIDs(t, server, "root"))
 	assert.ElementsMatch(t, []string{"orphan-thread"}, threadIDs(t, server, "specialist"), "a handoff, sticky or not, leaves the thread with the agent it entered at")
 
-	threads, err := persistence.ListThreads(ctx, "default", "")
+	threads, err := persistence.ListThreads(ctx, principal.Principal{Namespace: "default"}, "")
 	require.NoError(t, err)
 	agentOf := map[string]string{}
 	for _, thread := range threads {

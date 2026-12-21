@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -73,12 +74,12 @@ func TestS3StoreRoundTripAndIsolation(t *testing.T) {
 	api := &testS3{objects: map[string]storedS3Object{}}
 	store, err := NewS3Store(api, S3StoreConfig{Bucket: "private", Prefix: "attachments/"})
 	require.NoError(t, err)
-	ref, err := store.Put(ctx, "tenant-a", "thread", Upload{Filename: "dir/résumé.txt", MediaType: "text/plain", Content: strings.NewReader("hello")})
+	ref, err := store.Put(ctx, principal.Principal{Namespace: "tenant-a"}, "thread", Upload{Filename: "dir/résumé.txt", MediaType: "text/plain", Content: strings.NewReader("hello")})
 	require.NoError(t, err)
-	d, err := store.Lookup(ctx, "tenant-a", "thread", ref)
+	d, err := store.Lookup(ctx, principal.Principal{Namespace: "tenant-a"}, "thread", ref)
 	require.NoError(t, err)
 	require.Equal(t, "thread", ref.SessionID)
-	_, err = store.Lookup(ctx, "tenant-a", "another-thread", ref)
+	_, err = store.Lookup(ctx, principal.Principal{Namespace: "tenant-a"}, "another-thread", ref)
 	require.ErrorIs(t, err, ErrDenied)
 	require.Equal(t, "résumé.txt", d.Filename)
 	require.EqualValues(t, 5, d.Size)
@@ -89,13 +90,13 @@ func TestS3StoreRoundTripAndIsolation(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, body.Close())
 	require.Equal(t, "hello", string(data))
-	_, err = store.Lookup(ctx, "tenant-b", "thread", ref)
+	_, err = store.Lookup(ctx, principal.Principal{Namespace: "tenant-b"}, "thread", ref)
 	require.ErrorIs(t, err, ErrNotFound)
-	_, err = store.Lookup(ctx, "", "thread", ref)
+	_, err = store.Lookup(ctx, principal.Principal{}, "thread", ref)
 	require.ErrorIs(t, err, ErrDenied)
-	_, err = store.Lookup(ctx, "tenant-a", "thread", Ref{ID: ref.ID, Version: "wrong"})
+	_, err = store.Lookup(ctx, principal.Principal{Namespace: "tenant-a"}, "thread", Ref{ID: ref.ID, Version: "wrong"})
 	require.ErrorIs(t, err, ErrNotFound)
-	_, err = store.Lookup(ctx, "tenant-a", "thread", Ref{ID: "../escape"})
+	_, err = store.Lookup(ctx, principal.Principal{Namespace: "tenant-a"}, "thread", Ref{ID: "../escape"})
 	require.ErrorIs(t, err, ErrInvalid)
 	other, err := NewS3Store(api, S3StoreConfig{Bucket: "private"})
 	require.NoError(t, err)
@@ -106,7 +107,7 @@ func TestS3StoreRoundTripAndIsolation(t *testing.T) {
 	_, err = store.Open(ctx, forged)
 	require.ErrorIs(t, err, ErrDenied)
 	// Resolver uses the same store and verifies the SHA-256 digest.
-	_, err = NewResolver(store, Config{}).Resolve(ctx, "tenant-a", "thread", ref)
+	_, err = NewResolver(store, Config{}).Resolve(ctx, principal.Principal{Namespace: "tenant-a"}, "thread", ref)
 	require.NoError(t, err)
 	key := "private/" + d.Key
 	o := api.objects[key]
@@ -125,18 +126,18 @@ func TestS3StoreRejectsUploadsBeforeWriting(t *testing.T) {
 	}{
 		{"12345", "text/plain", ErrTooLarge}, {"", "text/plain", ErrInvalid}, {"fake", "image/png", ErrInvalid}, {"x", "not a media type", ErrInvalid},
 	} {
-		_, err := store.Put(context.Background(), "tenant", "thread", Upload{MediaType: tc.media, Content: strings.NewReader(tc.data)})
+		_, err := store.Put(context.Background(), principal.Principal{Namespace: "tenant"}, "thread", Upload{MediaType: tc.media, Content: strings.NewReader(tc.data)})
 		require.ErrorIs(t, err, tc.want)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = store.Put(ctx, "tenant", "thread", Upload{MediaType: "text/plain", Content: strings.NewReader("ok")})
+	_, err = store.Put(ctx, principal.Principal{Namespace: "tenant"}, "thread", Upload{MediaType: "text/plain", Content: strings.NewReader("ok")})
 	require.ErrorIs(t, err, context.Canceled)
 	require.Zero(t, api.puts)
-	_, err = store.Put(context.Background(), "tenant", "thread", Upload{MediaType: "text/plain", Content: strings.NewReader("1234")})
+	_, err = store.Put(context.Background(), principal.Principal{Namespace: "tenant"}, "thread", Upload{MediaType: "text/plain", Content: strings.NewReader("1234")})
 	require.NoError(t, err)
 	api.err = &smithy.GenericAPIError{Code: "AccessDenied"}
-	_, err = store.Put(context.Background(), "tenant", "thread", Upload{MediaType: "text/plain", Content: strings.NewReader("ok")})
+	_, err = store.Put(context.Background(), principal.Principal{Namespace: "tenant"}, "thread", Upload{MediaType: "text/plain", Content: strings.NewReader("ok")})
 	require.ErrorIs(t, err, ErrDenied)
 }
 
@@ -190,9 +191,9 @@ func TestS3StoreWithAWSClient(t *testing.T) {
 	store, err := NewS3Store(client, S3StoreConfig{Bucket: "test-bucket", Prefix: "attachments"})
 	require.NoError(t, err)
 	ctx := context.Background()
-	ref, err := store.Put(ctx, "tenant", "thread", Upload{Filename: "hello.txt", MediaType: "text/plain", Content: strings.NewReader("hello")})
+	ref, err := store.Put(ctx, principal.Principal{Namespace: "tenant"}, "thread", Upload{Filename: "hello.txt", MediaType: "text/plain", Content: strings.NewReader("hello")})
 	require.NoError(t, err)
-	d, err := store.Lookup(ctx, "tenant", "thread", ref)
+	d, err := store.Lookup(ctx, principal.Principal{Namespace: "tenant"}, "thread", ref)
 	require.NoError(t, err)
 	body, err := store.Open(ctx, d)
 	require.NoError(t, err)

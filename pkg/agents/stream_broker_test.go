@@ -13,7 +13,7 @@ import (
 func TestExecutionIDNamesTheRunNotTheStream(t *testing.T) {
 	stream := StreamIDForThread("tenant", "thread")
 	turn := func(messageID string) *AgentInput {
-		return &AgentInput{Namespace: "tenant", ThreadID: "thread", StreamID: stream, Message: history.Message{ID: messageID}}
+		return &AgentInput{Principal: Principal{Namespace: "tenant"}, ThreadID: "thread", StreamID: stream, Message: history.Message{ID: messageID}}
 	}
 
 	// Each turn opens with a message of its own, so turns are told apart,
@@ -24,7 +24,7 @@ func TestExecutionIDNamesTheRunNotTheStream(t *testing.T) {
 	require.Equal(t, first, ExecutionID(turn("msg-1")), "a retried start names the same execution")
 	require.Equal(t, uuid.NewSHA1(uuid.NameSpaceOID, []byte("tenant\x00thread\x00msg-1")).String(), first,
 		"the gateway's name for the same turn")
-	require.NotEqual(t, first, ExecutionID(&AgentInput{Namespace: "other", ThreadID: "thread", Message: history.Message{ID: "msg-1"}}),
+	require.NotEqual(t, first, ExecutionID(&AgentInput{Principal: Principal{Namespace: "other"}, ThreadID: "thread", Message: history.Message{ID: "msg-1"}}),
 		"the namespace is part of the name")
 
 	// With no message id there is nothing to derive from.

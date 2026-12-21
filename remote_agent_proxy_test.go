@@ -83,7 +83,7 @@ func TestRemoteAgentProxyIsRegisteredAndCalledAsAnAgent(t *testing.T) {
 	require.True(t, ok)
 
 	out, err := agent.Run(t.Context(), &agents.AgentInput{
-		Namespace: "acme",
+		Principal: agents.Principal{Namespace: "acme"},
 		ThreadID:  "thread-1",
 		Message:   messages.New("", []responses.InputMessageUnion{responses.UserMessage("is anyone there?")}),
 	})

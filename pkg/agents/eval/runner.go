@@ -141,7 +141,7 @@ func (r *Runner) runCase(ctx context.Context, c Case) *Result {
 
 	for i, turn := range c.Turns {
 		out, err := agent.ExecuteWithoutTrace(ctx, &agents.AgentInput{
-			Namespace: namespace,
+			Principal: agents.Principal{Namespace: namespace},
 			ThreadID:  threadID,
 			Message:   messages.New("user", []responses.InputMessageUnion{userMessage(turn)}),
 		})

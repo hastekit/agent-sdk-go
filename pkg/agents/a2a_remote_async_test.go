@@ -57,7 +57,7 @@ func waitFor(t *testing.T, call *agents.ToolCall, response *agents.ToolCallRespo
 		CallID:    call.CallID,
 		ToolName:  call.Name,
 		AgentName: call.AgentName,
-		Namespace: call.Namespace,
+		Principal: agents.Principal{Namespace: call.Principal.Namespace},
 		ThreadID:  call.ThreadID,
 		Payload:   response.TaskPayload,
 	}
@@ -100,7 +100,7 @@ func (th *asyncThread) call(args string) (*agents.ToolCall, *agents.ToolCallResp
 // take is the thread taking up a wait's result.
 func (th *asyncThread) take(result agents.BackgroundResult) string {
 	th.t.Helper()
-	th.state = applyState(th.state, &agents.ToolCallResponse{StateUpdates: result.StateUpdates})
+	th.state = applyState(th.state, &agents.ToolCallResponse{ToolStateUpdates: result.ToolStateUpdates})
 	return backgroundText(th.t, result)
 }
 
@@ -131,7 +131,7 @@ func TestAsyncRemoteAgentTool_AnswerArrivesInTheBackground(t *testing.T) {
 	call, started := thread.call(`{"message":"how do I reset my password?"}`)
 	require.Contains(t, resultText(t, started), "Started support")
 	require.Contains(t, resultText(t, started), "its answer will arrive on its own")
-	require.Len(t, started.StateUpdates, 1, "the task left working is all the run keeps")
+	require.Len(t, started.ToolStateUpdates, 1, "the task left working is all the run keeps")
 
 	progress := &recordedProgress{}
 	ref := waitFor(t, call, started)
@@ -206,7 +206,7 @@ func TestAsyncRemoteAgentTool_MessageARemoteAgentWillNotTakeWhileItWorks(t *test
 	_, busy := thread.call(`{"message":"it is urgent"}`)
 	require.Contains(t, resultText(t, busy), "did not take this message")
 	require.Empty(t, busy.TaskID, "nothing new is waited for")
-	require.Empty(t, busy.StateUpdates)
+	require.Empty(t, busy.ToolStateUpdates)
 	require.Len(t, fake.messages(), 1)
 
 	close(release)
@@ -506,7 +506,7 @@ func TestAsyncRemoteAgentTool_TaskTheRemoteAgentForgotIsReported(t *testing.T) {
 	tool := agents.NewAsyncRemoteAgentTool("ask_support", "d", fake.agent(t, nil), "")
 
 	call := asyncCall("call_1", "thread-1", nil, `{"message":"a job"}`)
-	ref := agents.BackgroundTaskRef{TaskID: "wait-1", CallID: call.CallID, ToolName: call.Name, Namespace: "acme", ThreadID: "thread-1",
+	ref := agents.BackgroundTaskRef{TaskID: "wait-1", CallID: call.CallID, ToolName: call.Name, Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-1",
 		Payload: []byte(`{"task_id":"no-such-task"}`)}
 	require.Contains(t, awaited(t, tool, ref), "support no longer has the task it was given")
 }
@@ -733,7 +733,7 @@ func TestAsyncRemoteAgentTool_InAnAgentLoop(t *testing.T) {
 		Tools: []agents.Tool{agents.NewAsyncRemoteAgentTool("ask_support", "Ask the support agent about the product.", fake.agent(t, nil), "")},
 	}).WithLLM(mainLLM)
 
-	out := runAgent(t, main, &agents.AgentInput{Namespace: "acme", ThreadID: "thread-async-remote", Message: userMessage("how do I reset my password?")})
+	out := runAgent(t, main, &agents.AgentInput{Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-async-remote", Message: userMessage("how do I reset my password?")})
 	require.Contains(t, messagesText(out.Output), "I have asked support")
 	require.Equal(t, 2, mainLLM.callCount(), "the run ended without the remote agent's answer")
 	require.Contains(t, messagesText(mainLLM.request(1).Input.OfInputMessageList), "Started support")
@@ -764,18 +764,27 @@ func TestAsyncRemoteAgentTool_QuestionAndAnswerInAnAgentLoop(t *testing.T) {
 		Tools: []agents.Tool{agents.NewAsyncRemoteAgentTool("ask_support", "Ask the support agent about the product.", fake.agent(t, nil), "")},
 	}).WithLLM(mainLLM)
 
-	runAgent(t, main, &agents.AgentInput{Namespace: "acme", ThreadID: "thread-async-question", Message: userMessage("reset my password please")})
+	runAgent(t, main, &agents.AgentInput{Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-async-question", Message: userMessage("reset my password please")})
 	require.Equal(t, 2, mainLLM.callCount())
 
 	close(release)
+	// The question starts a run that answers it. What comes of the answer
+	// starts another, or joins that one when it is still going.
+	answered := func() int {
+		for i := range mainLLM.callCount() {
+			if strings.Contains(messagesText(mainLLM.request(i).Input.OfInputMessageList), "Reset link sent to ops@acme.test") {
+				return i
+			}
+		}
+		return -1
+	}
 	require.Eventually(t, func() bool {
 		main.WaitForBackgroundTasks()
-		return mainLLM.callCount() == 5
-	}, 10*time.Second, 20*time.Millisecond, "the question started a run that answered it, and the answer another")
+		return answered() >= 3
+	}, 10*time.Second, 20*time.Millisecond, "the model was not told what came of its answer")
 
 	require.Contains(t, messagesText(mainLLM.request(2).Input.OfInputMessageList), "Which account is it?")
 	require.Contains(t, messagesText(mainLLM.request(3).Input.OfInputMessageList), "Started support", "the answer was sent, and its task waited for")
-	require.Contains(t, messagesText(mainLLM.request(4).Input.OfInputMessageList), "Reset link sent to ops@acme.test")
 	received := fake.messages()
 	require.Len(t, received, 2)
 	require.True(t, received[1].continues, "the answer went to the task that asked")

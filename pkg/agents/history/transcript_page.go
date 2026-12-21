@@ -3,6 +3,8 @@ package history
 import (
 	"context"
 	"errors"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // TranscriptPageOptions pages backwards through complete stored turns, not
@@ -26,19 +28,19 @@ var ErrInvalidTranscriptCursor = errors.New("invalid or expired transcript curso
 // TranscriptPageReader is optional. Database adapters should implement it with
 // a bounded keyset query. Include Latest from the same read snapshot if possible.
 type TranscriptPageReader interface {
-	LoadTranscriptPage(context.Context, string, string, TranscriptPageOptions) (*TranscriptPage, error)
+	LoadTranscriptPage(ctx context.Context, who principal.Principal, threadID string, opts TranscriptPageOptions) (*TranscriptPage, error)
 }
 
 // LoadTranscriptPage uses native pagination when available. Legacy adapters
 // remain compatible by loading their transcript and slicing it in memory.
-func LoadTranscriptPage(ctx context.Context, adapter ConversationPersistenceAdapter, namespace, threadID string, opts TranscriptPageOptions) (*TranscriptPage, error) {
+func LoadTranscriptPage(ctx context.Context, adapter ConversationPersistenceAdapter, who principal.Principal, threadID string, opts TranscriptPageOptions) (*TranscriptPage, error) {
 	if opts.Limit < 1 {
 		return nil, errors.New("transcript page limit must be positive")
 	}
 	if reader, ok := adapter.(TranscriptPageReader); ok {
-		return reader.LoadTranscriptPage(ctx, namespace, threadID, opts)
+		return reader.LoadTranscriptPage(ctx, who, threadID, opts)
 	}
-	rows, err := LoadTranscript(ctx, adapter, namespace, threadID)
+	rows, err := LoadTranscript(ctx, adapter, who, threadID)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +83,8 @@ func transcriptBounds(ids []string, opts TranscriptPageOptions) (int, int, error
 	return max(0, end-opts.Limit), end, nil
 }
 
-func (p *InMemoryConversationPersistence) LoadTranscriptPage(ctx context.Context, namespace, threadID string, opts TranscriptPageOptions) (*TranscriptPage, error) {
+func (p *InMemoryConversationPersistence) LoadTranscriptPage(ctx context.Context, who principal.Principal, threadID string, opts TranscriptPageOptions) (*TranscriptPage, error) {
+	namespace := who.Namespace
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -110,6 +113,6 @@ func (p *InMemoryConversationPersistence) LoadTranscriptPage(ctx context.Context
 	return page, nil
 }
 
-func (p *FileConversationPersistence) LoadTranscriptPage(ctx context.Context, namespace, threadID string, opts TranscriptPageOptions) (*TranscriptPage, error) {
-	return p.mem.LoadTranscriptPage(ctx, namespace, threadID, opts)
+func (p *FileConversationPersistence) LoadTranscriptPage(ctx context.Context, who principal.Principal, threadID string, opts TranscriptPageOptions) (*TranscriptPage, error) {
+	return p.mem.LoadTranscriptPage(ctx, who, threadID, opts)
 }

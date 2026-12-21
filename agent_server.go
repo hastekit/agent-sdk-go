@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/bytedance/sonic"
@@ -15,10 +16,31 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/workflow"
 )
 
-type HTTPHandler struct{ registry *AgentRegistry }
+type HTTPHandler struct {
+	registry  *AgentRegistry
+	principal func(*http.Request) (agents.Principal, error)
+}
 
-func NewHTTPHandler(registry *AgentRegistry) *HTTPHandler {
-	return &HTTPHandler{registry: registry}
+// HTTPHandlerOption configures NewHTTPHandler.
+type HTTPHandlerOption func(*HTTPHandler)
+
+// WithHTTPPrincipalResolver names who a request's run acts for and its
+// namespace, from the request's authentication. An error refuses the request.
+func WithHTTPPrincipalResolver(resolve func(*http.Request) (agents.Principal, error)) HTTPHandlerOption {
+	return func(h *HTTPHandler) { h.principal = resolve }
+}
+
+// NewHTTPHandler runs ?agent=name with the AgentInput in the request body. A
+// principal in the body is ignored: without
+// WithHTTPPrincipalResolver, runs act for nobody in the "default" namespace.
+func NewHTTPHandler(registry *AgentRegistry, options ...HTTPHandlerOption) *HTTPHandler {
+	h := &HTTPHandler{registry: registry}
+	for _, option := range options {
+		if option != nil {
+			option(h)
+		}
+	}
+	return h
 }
 
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -38,6 +60,21 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := utils.DecodeJSON(r.Body, &payload); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
+	}
+	// Who a run acts for, and where it stores, come from the request's
+	// authentication, never its body.
+	payload.Principal = agents.Principal{}
+	if h.principal != nil {
+		who, err := h.principal(r)
+		if err != nil {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		payload.Principal = who
+	}
+	// A principal with no namespace acts in "default".
+	if strings.TrimSpace(payload.Principal.Namespace) == "" {
+		payload.Principal.Namespace = "default"
 	}
 
 	flusher, ok := w.(http.Flusher)

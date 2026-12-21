@@ -35,12 +35,12 @@ func onlyToolOutputs(msgs []responses.InputMessageUnion) bool {
 
 // answeringToolOutputs keeps the outputs of a tool-only turn that the thread
 // has a use for; empty means none.
-func answeringToolOutputs(ctx context.Context, agent *agents.Agent, namespace, threadID, streamID string, msgs []responses.InputMessageUnion) ([]responses.InputMessageUnion, error) {
+func answeringToolOutputs(ctx context.Context, agent *agents.Agent, who agents.Principal, threadID, streamID string, msgs []responses.InputMessageUnion) ([]responses.InputMessageUnion, error) {
 	// A live run decides for itself: its waiting tools take the outputs.
 	if active, err := agent.StreamBroker().IsActive(ctx, streamID); err != nil || active {
 		return msgs, err
 	}
-	pending, known, err := pausedClientCalls(ctx, agent, namespace, threadID)
+	pending, known, err := pausedClientCalls(ctx, agent, who, threadID)
 	if err != nil || !known {
 		// Without saved state to check against, the run drops what answers nothing.
 		return msgs, err
@@ -56,12 +56,12 @@ func answeringToolOutputs(ctx context.Context, agent *agents.Agent, namespace, t
 
 // pausedClientCalls names the client tool calls the thread's last run paused
 // on. known is false when the agent keeps no state to read them from.
-func pausedClientCalls(ctx context.Context, agent *agents.Agent, namespace, threadID string) (calls []string, known bool, err error) {
+func pausedClientCalls(ctx context.Context, agent *agents.Agent, who agents.Principal, threadID string) (calls []string, known bool, err error) {
 	manager := agent.History()
 	if manager == nil || manager.ConversationPersistenceAdapter == nil {
 		return nil, false, nil
 	}
-	page, err := history.LoadTranscriptPage(ctx, manager.ConversationPersistenceAdapter, namespace, threadID, history.TranscriptPageOptions{Limit: 1})
+	page, err := history.LoadTranscriptPage(ctx, manager.ConversationPersistenceAdapter, who, threadID, history.TranscriptPageOptions{Limit: 1})
 	if err != nil {
 		return nil, true, err
 	}
@@ -81,11 +81,11 @@ func pausedClientCalls(ctx context.Context, agent *agents.Agent, namespace, thre
 // It runs once the handler holds the thread, never before: a run that was
 // finishing when the turn arrived has paused by then, and the pause it left is
 // the one read here.
-func resolveClientTools(ctx context.Context, agent *agents.Agent, namespace, threadID string, msgs []responses.InputMessageUnion) ([]responses.InputMessageUnion, error) {
+func resolveClientTools(ctx context.Context, agent *agents.Agent, who agents.Principal, threadID string, msgs []responses.InputMessageUnion) ([]responses.InputMessageUnion, error) {
 	if !slices.ContainsFunc(msgs, func(m responses.InputMessageUnion) bool { return m.OfFunctionCallOutput != nil }) {
 		return msgs, nil
 	}
-	paused, _, err := pausedClientCalls(ctx, agent, namespace, threadID)
+	paused, _, err := pausedClientCalls(ctx, agent, who, threadID)
 	if err != nil || len(paused) == 0 {
 		return msgs, err
 	}

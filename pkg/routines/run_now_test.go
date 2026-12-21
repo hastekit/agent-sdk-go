@@ -8,9 +8,14 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
-func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
+// testRunNow runs a manual run through HTTP. stoppedCode is the answer before
+// the scheduler runs (0: not checked).
+func testRunNow(t *testing.T, stoppedCode int, makeScheduler func(*Service) Scheduler) {
 	t.Helper()
 	ctx := context.Background()
 	release := make(chan struct{})
@@ -25,12 +30,14 @@ func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
 			return ctx.Err()
 		}
 	}})
-	routine, err := service.Create(ctx, "tenant", definition())
+	routine, err := service.Create(ctx, principal.Principal{Namespace: "tenant"}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
 	scheduler := makeScheduler(service)
-	handler := NewHTTPHandler(service, HTTPConfig{Scheduler: scheduler, NamespaceResolver: func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }})
+	handler := NewHTTPHandler(service, HTTPConfig{Scheduler: scheduler, PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+	}})
 	request := func(ns string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/routines/"+routine.ID+"/run", nil)
 		req.Header.Set("X-Tenant", ns)
@@ -38,12 +45,14 @@ func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
 		handler.ServeHTTP(response, req)
 		return response
 	}
-	if res := request("tenant"); res.Code != 503 {
-		t.Fatalf("stopped scheduler: %d %s", res.Code, res.Body.String())
+	if stoppedCode != 0 {
+		if res := request("tenant"); res.Code != stoppedCode {
+			t.Fatalf("stopped scheduler: %d %s", res.Code, res.Body.String())
+		}
 	}
 	stop := startScheduler(t, scheduler)
 	defer stop()
-	await(t, func() bool { _, err := scheduler.Status(ctx, routine.Namespace, routine.ID); return err == nil })
+	await(t, func() bool { _, err := scheduler.Status(ctx, routine.Principal, routine.ID); return err == nil })
 	before := state(t, scheduler, routine)
 	if res := request("other"); res.Code != 404 {
 		t.Fatalf("tenant isolation: %d", res.Code)
@@ -77,11 +86,11 @@ func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
 	if !after.NextRunAt.Equal(before.NextRunAt) || after.LastRun.ID != queued.ID {
 		t.Fatalf("schedule changed: before=%+v after=%+v", before, after)
 	}
-	saved, err := service.Get(ctx, routine.Namespace, routine.ID)
+	saved, err := service.Get(ctx, principal.Principal{Namespace: routine.Principal.Namespace}, routine.ID)
 	if err != nil || saved.Version != routine.Version {
 		t.Fatal("manual run changed definition", saved, err)
 	}
-	if _, err := service.SetEnabled(ctx, routine.Namespace, routine.ID, false); err != nil {
+	if _, err := service.SetEnabled(ctx, principal.Principal{Namespace: routine.Principal.Namespace}, routine.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if res := request("tenant"); res.Code != 409 {
@@ -90,13 +99,14 @@ func testRunNow(t *testing.T, makeScheduler func(*Service) Scheduler) {
 }
 
 func TestLocalRunNowHTTP(t *testing.T) {
-	testRunNow(t, func(service *Service) Scheduler {
+	testRunNow(t, 503, func(service *Service) Scheduler {
 		return NewLocalScheduler(service, testStateStore(t), SchedulerConfig{PollInterval: time.Millisecond})
 	})
 }
 func TestRedisRunNowHTTP(t *testing.T) {
 	client, prefix := redisTestClient(t)
-	testRunNow(t, func(service *Service) Scheduler {
+	// Queued for the scheduler instead; see TestRedisRunNowFromAnotherProcess.
+	testRunNow(t, 0, func(service *Service) Scheduler {
 		return NewRedisScheduler(service, client, RedisSchedulerConfig{Prefix: prefix, SchedulerConfig: SchedulerConfig{PollInterval: time.Millisecond}})
 	})
 }
@@ -122,7 +132,7 @@ func TestManualRunRecoversAfterRestart(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}})
-	routine, err := service.Create(ctx, "tenant", definition())
+	routine, err := service.Create(ctx, principal.Principal{Namespace: "tenant"}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +141,7 @@ func TestManualRunRecoversAfterRestart(t *testing.T) {
 	stop := startScheduler(t, first)
 	var queued Run
 	await(t, func() bool {
-		queued, err = first.RunNow(ctx, routine.Namespace, routine.ID)
+		queued, err = first.RunNow(ctx, routine.Principal, routine.ID)
 		return !errors.Is(err, ErrSchedulerNotRunning)
 	})
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/bytedance/sonic"
 	chat_completion2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/chat_completion"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/decisions"
 	embeddings2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/embeddings"
 	image_edit2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_edit"
 	image_generation2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/image_generation"
@@ -27,6 +28,7 @@ import (
 	transcription2 "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/transcription"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/base"
 	openai_chat_completion2 "github.com/hastekit/agent-sdk-go/pkg/gateway/providers/openai/openai_chat_completion"
+	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/openai/openai_decisions"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/openai/openai_embeddings"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/openai/openai_image_edit"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/providers/openai/openai_image_generation"
@@ -177,6 +179,40 @@ func (c *Client) NewEmbedding(ctx context.Context, inp *embeddings2.Request) (*e
 		return nil, err
 	}
 
+	return openAiResponse.ToNativeResponse(), nil
+}
+
+// NewDecision asks OpenAI's Decisions API typed questions about an input.
+func (c *Client) NewDecision(ctx context.Context, in *decisions.Request) (*decisions.Response, error) {
+	payload, err := sonic.Marshal(openai_decisions.NativeRequestToRequest(in))
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.opts.BaseURL+"/decisions", bytes.NewBuffer(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.opts.ApiKey)
+	for k, v := range c.opts.Headers {
+		req.Header.Set(k, v)
+	}
+
+	res, err := c.opts.transport.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return nil, base.ParseErrorResponse(res)
+	}
+
+	var openAiResponse openai_decisions.Response
+	if err := utils.DecodeJSON(res.Body, &openAiResponse); err != nil {
+		return nil, err
+	}
 	return openAiResponse.ToNativeResponse(), nil
 }
 

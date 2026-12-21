@@ -137,10 +137,10 @@ func TestResolversRunInOrderAndAccumulate(t *testing.T) {
 	}
 }
 
-func TestTemplateResolverFillsFromRunContext(t *testing.T) {
-	deps := &agents.Dependencies{RunContext: map[string]any{"UserName": "John Doe"}}
+func TestTemplateResolverFillsFromForwardedPropsAndAppState(t *testing.T) {
+	deps := &agents.Dependencies{ForwardedProps: map[string]any{"UserName": "John"}, AppState: map[string]any{"LastName": "Doe"}}
 
-	prompt, err := prompts.New("Hello {{UserName}}", prompts.WithResolver(prompts.ResolveTemplate)).
+	prompt, err := prompts.New("Hello {{ForwardedProps.UserName}} {{AppState.LastName}}", prompts.WithResolver(prompts.ResolveTemplate)).
 		GetPrompt(context.Background(), deps)
 	if err != nil {
 		t.Fatalf("GetPrompt: %v", err)

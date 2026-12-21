@@ -137,9 +137,8 @@ func (c serverConn) poolable() bool {
 // Keys are not private. This one is logged when the pool closes an idle
 // connection, and it is also the prefix of every SchemaCache key, which reaches
 // whatever store was injected — a shared Redis, its slow log, whatever scrapes
-// its metrics. A header or an env var is a credential as often as not
-// (withHeaders templating a bearer out of the run context is the documented way
-// to pass one), so it is fingerprinted rather than reproduced. Two different
+// its metrics. A header or an env var is a credential as often as not,
+// so it is fingerprinted rather than reproduced. Two different
 // credentials still produce two different digests, which is all a key needs.
 func credentialDigest(headers, env map[string]string) string {
 	if len(headers) == 0 && len(env) == 0 {

@@ -28,6 +28,7 @@ type A2A struct {
 	namespace        string
 	handlerOptions   []a2asrv.RequestHandlerOption
 	authorizer       A2AAuthorizer
+	principal        A2APrincipalResolver
 	InvokeHandler    http.Handler
 	AgentCardHandler http.Handler
 
@@ -101,8 +102,24 @@ func WithA2AAuthorizer(authorizer A2AAuthorizer) A2AOption {
 	return func(a *A2A) { a.authorizer = authorizer }
 }
 
+// A2APrincipalResolver names who an A2A request's runs act for, from the
+// request's service parameters (its headers) or what authentication placed on
+// ctx. Returning an error rejects the request.
+type A2APrincipalResolver func(ctx context.Context, params *a2asrv.ServiceParams) (Principal, error)
+
+// WithA2APrincipalResolver gives each request's runs a principal, so their MCP
+// connections and model calls act for the caller. Without one they act for
+// nobody. Unless WithA2ANamespace binds the adapter to one namespace, each
+// request's runs, threads and tasks live in its principal's namespace
+// ("default" when it names none).
+func WithA2APrincipalResolver(resolve A2APrincipalResolver) A2AOption {
+	return func(a *A2A) { a.principal = resolve }
+}
+
 // WithA2ANamespace binds an adapter to a host-resolved namespace. Client metadata
-// and A2A tenant parameters cannot override it. Use separate adapters per namespace.
+// and A2A tenant parameters cannot override it, and a request whose principal
+// names another namespace is refused. Without it, each request takes its
+// principal's namespace.
 func WithA2ANamespace(namespace string) A2AOption {
 	return func(a *A2A) {
 		if strings.TrimSpace(namespace) != "" {
@@ -112,17 +129,19 @@ func WithA2ANamespace(namespace string) A2AOption {
 }
 
 // WithA2AHandlerOptions configures the upstream task store, queues and limits.
-// Stores and queues must be isolated to this adapter's agent and namespace.
+// Stores and queues must be isolated to this adapter's agent. A task store
+// must scope tasks by the request's user (a2asrv.NewTaskStoreAuthenticator),
+// whose name is the request's namespace, as the default in-memory store does.
 func WithA2AHandlerOptions(opts ...a2asrv.RequestHandlerOption) A2AOption {
 	return func(a *A2A) { a.handlerOptions = append(a.handlerOptions, opts...) }
 }
 
 func (a *Agent) A2A(card *a2a.AgentCard, opts ...A2AOption) *A2A {
-	adapter := &A2A{agent: a, namespace: "default"}
+	adapter := &A2A{agent: a}
 	for _, opt := range opts {
 		opt(adapter)
 	}
-	adapter.handlerOptions = append(adapter.handlerOptions, a2asrv.WithCallInterceptors(a2aNamespaceIdentity{namespace: adapter.namespace}))
+	adapter.handlerOptions = append(adapter.handlerOptions, a2asrv.WithCallInterceptors(a2aNamespaceIdentity{namespace: adapter.namespace, principal: adapter.principal}))
 	handler := a2asrv.NewHandler(adapter, adapter.handlerOptions...)
 	if intercepted, ok := handler.(*a2asrv.InterceptedHandler); ok {
 		// Steering goes where requests end, behind the interceptors and the
@@ -154,7 +173,7 @@ func (a *A2A) streamID(ec *a2asrv.ExecutorContext) string {
 	}
 	// Each resumed execution needs a fresh broker channel; completed channels
 	// retain their old transcript and cannot be reused without resetting them.
-	return StreamIDForTask(a.namespace, a.threadID(ec.ContextID), string(ec.TaskID)+"\x00"+messageID)
+	return StreamIDForTask(a2aNamespace(ec.User), a.threadID(ec.ContextID), string(ec.TaskID)+"\x00"+messageID)
 }
 
 func (a *A2A) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
@@ -185,7 +204,9 @@ func (a *A2A) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2
 			// turn included.
 			run := a.steerable(ec.TaskID, input.StreamID)
 			defer run.release()
-			done, err := a.turns.take(ctx, input.ThreadID)
+			// One adapter serves every namespace, so the same context in two of
+			// them is two threads.
+			done, err := a.turns.take(ctx, input.Principal.Namespace+"\x00"+input.ThreadID)
 			if err != nil {
 				return // cancelled while it waited
 			}
@@ -326,7 +347,7 @@ func (a *A2A) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2
 			// stream. Do not replay the caller's original message.
 			next := *input
 			messageID := uuid.NewString()
-			next.StreamID = StreamIDForTask(a.namespace, input.ThreadID, string(ec.TaskID)+"\x00"+messageID)
+			next.StreamID = StreamIDForTask(input.Principal.Namespace, input.ThreadID, string(ec.TaskID)+"\x00"+messageID)
 			next.Message = messages.NewWithID(messageID, "host", []responses.InputMessageUnion{{
 				OfFunctionCallInterruptResolution: &responses.FunctionCallInterruptResolutionMessage{ID: messageID, Resolutions: resolutions},
 			}})
@@ -398,17 +419,9 @@ func (a *A2A) input(ec *a2asrv.ExecutorContext) (*AgentInput, error) {
 	if err != nil {
 		return nil, err
 	}
-	in := &AgentInput{Namespace: a.namespace, ThreadID: a.threadID(ec.ContextID), StreamID: a.streamID(ec), Message: messages.NewWithID(ec.Message.ID, "a2a", input), RunContext: map[string]any{"A2A": map[string]any{"task_id": ec.TaskID, "context_id": ec.ContextID, "metadata": ec.Metadata}}}
-
-	headers := map[string]string{}
-	if ec.ServiceParams != nil {
-		for key, values := range ec.ServiceParams.List() {
-			if name, ok := RunContextHeaderName(key); ok && len(values) > 0 {
-				headers[name] = values[0]
-			}
-		}
-	}
-	in.RunContext["Header"] = headers
+	in := &AgentInput{Principal: a2aPrincipal(ec.User), ThreadID: a.threadID(ec.ContextID), StreamID: a.streamID(ec), Message: messages.NewWithID(ec.Message.ID, "a2a", input),
+		// What the A2A request says of itself, for prompts and tools.
+		ForwardedProps: map[string]any{"A2A": map[string]any{"task_id": ec.TaskID, "context_id": ec.ContextID, "metadata": ec.Metadata}}}
 
 	return in, nil
 }
@@ -443,14 +456,73 @@ func a2aUserInput(message *a2a.Message) ([]responses.InputMessageUnion, error) {
 
 var _ a2asrv.AgentExecutor = (*A2A)(nil)
 
-// Task ownership follows the host-resolved namespace, matching the AG-UI APIs.
-// This supplies the SDK's task-list identity; authentication remains with the host.
+// Task ownership follows the request's namespace, matching the AG-UI APIs: the
+// adapter's own (WithA2ANamespace), else the resolved principal's, else
+// "default". This supplies the SDK's task-list identity; authentication
+// remains with the host.
 type a2aNamespaceIdentity struct {
 	a2asrv.PassthroughCallInterceptor
 	namespace string
+	principal A2APrincipalResolver
 }
 
+// a2aPrincipalAttribute is where the request's principal rides on the A2A
+// user, the A2A server's own channel from a request to its executor.
+const a2aPrincipalAttribute = "hastekit.principal"
+
 func (i a2aNamespaceIdentity) Before(ctx context.Context, call *a2asrv.CallContext, _ *a2asrv.Request) (context.Context, any, error) {
-	call.User = a2asrv.NewAuthenticatedUser(i.namespace, nil)
+	var (
+		attributes map[string]any
+		who        Principal
+	)
+	if i.principal != nil {
+		var err error
+		if who, err = i.principal(ctx, call.ServiceParams()); err != nil {
+			return ctx, nil, fmt.Errorf("%w: unable to resolve principal", a2a.ErrUnauthenticated)
+		}
+		if strings.TrimSpace(who.Namespace) == "" {
+			who.Namespace = ""
+		}
+		attributes = map[string]any{a2aPrincipalAttribute: who}
+	}
+	namespace := i.namespace
+	switch {
+	case namespace == "":
+		namespace = who.Namespace
+	case who.Namespace != "" && who.Namespace != namespace:
+		// A run never stores in one namespace while acting for a caller in
+		// another: refuse it here, before any task exists.
+		return ctx, nil, fmt.Errorf("%w: principal belongs to another namespace", a2a.ErrUnauthorized)
+	}
+	call.User = a2asrv.NewAuthenticatedUser(a2aNamespaceOrDefault(namespace), attributes)
 	return ctx, nil, nil
+}
+
+// a2aNamespace is the namespace the request's interceptor settled on, carried
+// as the A2A user's name.
+func a2aNamespace(user *a2asrv.User) string {
+	if user == nil {
+		return a2aNamespaceOrDefault("")
+	}
+	return a2aNamespaceOrDefault(user.Name)
+}
+
+func a2aNamespaceOrDefault(namespace string) string {
+	if namespace == "" {
+		return "default"
+	}
+	return namespace
+}
+
+// a2aPrincipal is the principal the request's interceptor resolved.
+func a2aPrincipal(user *a2asrv.User) Principal {
+	if user == nil {
+		return Principal{Namespace: a2aNamespace(nil)}
+	}
+	who, _ := user.Attributes[a2aPrincipalAttribute].(Principal)
+	who = who.Clone()
+	// The interceptor settled the namespace into the user's name, which also
+	// survives where the attribute does not (a2a-go's context codec).
+	who.Namespace = a2aNamespace(user)
+	return who
 }

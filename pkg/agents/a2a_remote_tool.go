@@ -148,7 +148,7 @@ func (t *RemoteAgentTool) Execute(ctx context.Context, params *ToolCall) (*ToolC
 	span.SetAttributes(attribute.String("a2a.task.state", string(outcome.state)))
 
 	response := ToolCallResult(params, t.result(outcome, conv))
-	response.StateUpdates = conv.updates(outcome)
+	response.ToolStateUpdates = conv.updates(outcome)
 	return response, nil
 }
 
@@ -290,14 +290,14 @@ func (t *RemoteAgentTool) conversation(params *ToolCall, args agentToolArgument)
 		conv.taskKey += "/" + conv.threadID
 	}
 	conv.waitKey = remoteWaitKey(name, conv.threadID)
-	conv.waited = params.State[conv.waitKey]
+	conv.waited = params.ToolState(conv.waitKey)
 	conv.derivedContextID = uuid.NewSHA1(uuid.NameSpaceURL,
-		[]byte("hastekit:a2a-remote:"+name+"\x00"+params.Namespace+"\x00"+scope)).String()
+		[]byte("hastekit:a2a-remote:"+name+"\x00"+params.Principal.Namespace+"\x00"+scope)).String()
 	conv.contextID = conv.derivedContextID
-	if kept := params.State[conv.contextKey]; kept != "" {
+	if kept := params.ToolState(conv.contextKey); kept != "" {
 		conv.contextID = kept
 	}
-	conv.open = parseRemoteOpenTask(params.State[conv.taskKey])
+	conv.open = parseRemoteOpenTask(params.ToolState(conv.taskKey))
 	return conv
 }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // capturingSummarizer records what it was handed and replays a caller-supplied
@@ -17,7 +18,7 @@ type capturingSummarizer struct {
 	result      *SummaryResult
 }
 
-func (c *capturingSummarizer) Summarize(ctx context.Context, msgIdToRunId map[string]string, msgs []Message, contextTokens int) (*SummaryResult, error) {
+func (c *capturingSummarizer) Summarize(ctx context.Context, _ principal.Principal, msgIdToRunId map[string]string, msgs []Message, contextTokens int) (*SummaryResult, error) {
 	c.sawMessages = append([]Message(nil), msgs...)
 	c.sawRunIDs = map[string]string{}
 	for k, v := range msgIdToRunId {
@@ -45,7 +46,7 @@ func TestSummarizerSeesInFlightMessages(t *testing.T) {
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
 	// Turn 1 leaves one saved message behind.
-	run1, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run1, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 1): %v", err)
 	}
@@ -56,7 +57,7 @@ func TestSummarizerSeesInFlightMessages(t *testing.T) {
 	}
 
 	// Turn 2: a tool loop appends three more messages before any save.
-	run2, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run2, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 2): %v", err)
 	}
@@ -64,7 +65,7 @@ func TestSummarizerSeesInFlightMessages(t *testing.T) {
 	run2.AddMessages(ctx, assistantTurn("calling a tool"))
 	run2.AddMessages(ctx, assistantTurn("calling another"))
 
-	if _, err := run2.GetMessages(ctx, "agent", nil); err != nil {
+	if _, err := run2.GetMessages(ctx, "agent", principal.Principal{}, nil); err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
 
@@ -83,7 +84,7 @@ func TestInFlightMessagesCarryRunID(t *testing.T) {
 	cap := &capturingSummarizer{}
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -92,7 +93,7 @@ func TestInFlightMessagesCarryRunID(t *testing.T) {
 	run.AddMessages(ctx, first)
 	run.AddMessages(ctx, second)
 
-	if _, err := run.GetMessages(ctx, "agent", nil); err != nil {
+	if _, err := run.GetMessages(ctx, "agent", principal.Principal{}, nil); err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
 
@@ -115,14 +116,14 @@ func TestQueuedMessagesReachTheModel(t *testing.T) {
 	cap := &capturingSummarizer{}
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
 	queued := userTurn("queued while the run was working")
 	run.AddMessagesToQueue(ctx, []Message{queued})
 
-	out, err := run.GetMessages(ctx, "agent", nil)
+	out, err := run.GetMessages(ctx, "agent", principal.Principal{}, nil)
 	if err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
@@ -153,14 +154,14 @@ func TestSummarizationPreservesSaveBuffer(t *testing.T) {
 	}}
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
 	inFlight := userTurn("this turn must still be saved")
 	run.AddMessages(ctx, inFlight)
 
-	out, err := run.GetMessages(ctx, "agent", nil)
+	out, err := run.GetMessages(ctx, "agent", principal.Principal{}, nil)
 	if err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
@@ -173,7 +174,7 @@ func TestSummarizationPreservesSaveBuffer(t *testing.T) {
 		t.Fatalf("SaveMessages: %v", err)
 	}
 
-	loaded, err := p.LoadMessages(ctx, "ns", "thread-1", "")
+	loaded, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("LoadMessages: %v", err)
 	}
@@ -199,24 +200,30 @@ func TestSummaryBoundaryNeverNamesInFlightRun(t *testing.T) {
 	cap := &capturingSummarizer{}
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
 	run.AddMessages(ctx, userTurn("hello"))
+	latest := assistantTurn("working on it")
+	run.AddMessages(ctx, latest)
 
 	// The summarizer claims to have covered the run in flight.
 	cap.result = &SummaryResult{
 		SummaryID:           "sum-1",
 		LastSummarizedRunID: run.GetRunID(),
+		MessagesToKeep:      []Message{latest},
 	}
 
-	if _, err := run.GetMessages(ctx, "agent", nil); err != nil {
+	if _, err := run.GetMessages(ctx, "agent", principal.Principal{}, nil); err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
 
-	if got := run.summaries.LastSummarizedRunID; got != "" {
-		t.Fatalf("LastSummarizedMessageID = %q, want \"\" (clamped off the in-flight run)", got)
+	if run.summaries != nil {
+		t.Fatalf("summary row boundary = %q, want none persisted for the in-flight run", run.summaries.LastSummarizedRunID)
+	}
+	if run.RunState.Compaction == nil {
+		t.Fatal("the in-run cut was not kept as the run's compaction")
 	}
 }
 
@@ -229,7 +236,7 @@ func TestGetMessagesDoesNotAliasHistory(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -242,7 +249,7 @@ func TestGetMessagesDoesNotAliasHistory(t *testing.T) {
 
 	run.AddMessages(ctx, assistantTurn("in flight"))
 
-	if _, err := run.GetMessages(ctx, "agent", nil); err != nil {
+	if _, err := run.GetMessages(ctx, "agent", principal.Principal{}, nil); err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
 

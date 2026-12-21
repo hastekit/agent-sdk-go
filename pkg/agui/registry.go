@@ -9,7 +9,7 @@ import (
 // lookupAgent resolves the {agent} path value in the request's namespace,
 // answering the request itself when there is no agent to hand back.
 func lookupAgent(w http.ResponseWriter, r *http.Request, registry agents.Registry) (*agents.Agent, bool) {
-	agent, ok, err := registry.Agent(r.Context(), requestNamespace(r), r.PathValue("agent"))
+	agent, ok, err := registry.Agent(r.Context(), requestPrincipal(r), r.PathValue("agent"))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "unable to load agent")
 		return nil, false

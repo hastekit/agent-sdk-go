@@ -29,7 +29,7 @@ type budgetMiddleware struct {
 	note   string
 
 	seen    []*agents.ModelCall
-	states  []map[string]string
+	states  []map[string]any
 	charged []responses.Usage
 }
 
@@ -39,7 +39,7 @@ func (h *budgetMiddleware) WrapModelCall(next agents.ModelCallFunc) agents.Model
 			*h.log = append(*h.log, "wrap:"+h.name)
 		}
 		h.seen = append(h.seen, call)
-		h.states = append(h.states, maps.Clone(call.State))
+		h.states = append(h.states, maps.Clone(call.AppState))
 		if h.fail != nil {
 			return nil, h.fail
 		}
@@ -80,7 +80,7 @@ func TestModelCallMiddlewares_WrapEveryCall(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-model-middlewares", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-model-middlewares", Message: userMessage("go"),
 	})
 
 	requireStatus(t, out, agentstate.RunStatusCompleted)
@@ -102,18 +102,18 @@ func TestModelCallMiddlewares_SeeTheCallAndItsRun(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace:  "test",
-		ThreadID:   "thread-model-identity",
-		Message:    userMessage("go"),
-		RunContext: map[string]any{"tenant": "acme"},
+		Principal:      agents.Principal{Namespace: "test"},
+		ThreadID:       "thread-model-identity",
+		Message:        userMessage("go"),
+		ForwardedProps: map[string]any{"tenant": "acme"},
 	})
 
 	require.Len(t, middleware.seen, 1)
 	call := middleware.seen[0]
 	assert.Equal(t, "main", call.AgentName)
-	assert.Equal(t, "test", call.Namespace)
+	assert.Equal(t, "test", call.Principal.Namespace)
 	assert.Equal(t, "thread-model-identity", call.ThreadID)
-	assert.Equal(t, "acme", call.RunContext["tenant"])
+	assert.Equal(t, "acme", call.ForwardedProps["tenant"])
 	assert.Equal(t, 0, call.LoopIteration, "the run's own counter, which starts at zero")
 }
 
@@ -129,7 +129,7 @@ func TestModelCallMiddlewares_RefusalAnswersForTheModel(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-out-of-credit", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-out-of-credit", Message: userMessage("go"),
 	})
 
 	requireStatus(t, out, agentstate.RunStatusCompleted)
@@ -148,7 +148,7 @@ func TestModelCallMiddlewares_ErrorFailsTheRun(t *testing.T) {
 	}).WithLLM(llm)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-billing-down", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-billing-down", Message: userMessage("go"),
 	})
 	require.NoError(t, err)
 
@@ -173,7 +173,7 @@ func TestModelCallMiddlewares_SeeWhatTheCallUsed(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-usage", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-usage", Message: userMessage("go"),
 	})
 
 	require.Len(t, middleware.charged, 1)
@@ -225,7 +225,7 @@ func TestModelCallMiddlewares_ANoteReachesTheRequest(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-append", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-append", Message: userMessage("go"),
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
@@ -251,7 +251,7 @@ func TestModelCallMiddlewares_ANoteIsNeverStored(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-append-once", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-append-once", Message: userMessage("go"),
 	})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Equal(t, 2, llm.callCount())
@@ -273,7 +273,7 @@ func TestModelCallMiddlewares_NoteOrderFollowsMiddlewareOrder(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-append-order", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-append-order", Message: userMessage("go"),
 	})
 
 	texts := inputTexts(t, llm.request(0))
@@ -294,7 +294,7 @@ func TestModelCallMiddlewares_AnAnsweringMiddlewareSkipsWhatIsInsideIt(t *testin
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-append-handled", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-append-handled", Message: userMessage("go"),
 	})
 
 	requireStatus(t, out, agentstate.RunStatusCompleted)
@@ -320,7 +320,7 @@ func TestModelCallMiddlewares_SeeStateWrittenByTools(t *testing.T) {
 				CallID: params.CallID,
 				Output: responses.FunctionCallOutputContentUnion{OfString: utils.Ptr("tool ran")},
 			},
-			StateUpdates: map[string]string{"written_by": "tool"},
+			AppStateUpdates: map[string]any{"written_by": "tool"},
 		}, nil
 	}
 	middleware := &budgetMiddleware{name: "reader"}
@@ -332,7 +332,7 @@ func TestModelCallMiddlewares_SeeStateWrittenByTools(t *testing.T) {
 	}).WithLLM(llm)
 
 	runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-state-shared", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-state-shared", Message: userMessage("go"),
 	})
 
 	require.Len(t, middleware.states, 2)

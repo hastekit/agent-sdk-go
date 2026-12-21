@@ -7,6 +7,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/runtime/temporal_runtime"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/testsuite"
@@ -56,9 +57,9 @@ func TestTemporalHistoryAndPromptMiddlewareUseExistingActivities(t *testing.T) {
 	for _, name := range []string{"agent_LoadMessagesActivity", "agent_SaveMessagesActivity", "agent_GetPromptActivity"} {
 		env.RegisterActivityWithOptions(activities[name], activity.RegisterOptions{Name: name})
 	}
-	_, err := env.ExecuteActivity("agent_SaveMessagesActivity", "tenant", "default", "", false, "run", "", "thread", "conversation", []history.Message{}, map[string]any{"source": "original"})
+	_, err := env.ExecuteActivity("agent_SaveMessagesActivity", agents.Principal{Namespace: "tenant"}, "default", "", false, "run", "", "thread", "conversation", []history.Message{}, map[string]any{"source": "original"})
 	require.NoError(t, err)
-	value, err := env.ExecuteActivity("agent_LoadMessagesActivity", "tenant", "thread", "")
+	value, err := env.ExecuteActivity("agent_LoadMessagesActivity", agents.Principal{Namespace: "tenant"}, "thread", "")
 	require.NoError(t, err)
 	var rows []history.ConversationMessage
 	require.NoError(t, value.Get(&rows))
@@ -82,15 +83,15 @@ func TestGroupedHistoryActivity(t *testing.T) {
 	env := suite.NewTestActivityEnvironment()
 	name := "agent_SaveMessagesActivity"
 	env.RegisterActivityWithOptions(a.GetActivities()[name], activity.RegisterOptions{Name: name})
-	_, err := env.ExecuteActivity(name, "tenant", "project-1", "", false, "run", "", "thread", "conversation", []history.Message{}, map[string]any{"source": "original"})
+	_, err := env.ExecuteActivity(name, agents.Principal{Namespace: "tenant"}, "project-1", "", false, "run", "", "thread", "conversation", []history.Message{}, map[string]any{"source": "original"})
 	require.NoError(t, err)
-	normal, err := store.ListThreads(context.Background(), "tenant", "default")
+	normal, err := store.ListThreads(context.Background(), principal.Principal{Namespace: "tenant"}, "default")
 	require.NoError(t, err)
 	require.Empty(t, normal)
-	grouped, err := store.ListThreads(context.Background(), "tenant", "project-1")
+	grouped, err := store.ListThreads(context.Background(), principal.Principal{Namespace: "tenant"}, "project-1")
 	require.NoError(t, err)
 	require.Len(t, grouped, 1)
-	rows, err := store.LoadMessages(context.Background(), "tenant", "thread", "")
+	rows, err := store.LoadMessages(context.Background(), principal.Principal{Namespace: "tenant"}, "thread", "")
 	require.NoError(t, err)
 	require.Equal(t, "project-1", rows[0].GroupID)
 }

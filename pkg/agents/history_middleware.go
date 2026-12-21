@@ -16,16 +16,16 @@ type HistoryMiddleware interface {
 }
 
 type LoadMessagesRequest struct {
-	Namespace     string `json:"namespace"`
-	ThreadID      string `json:"thread_id"`
-	PreviousRunID string `json:"previous_run_id,omitempty"`
+	Principal     Principal `json:"principal,omitzero"`
+	ThreadID      string    `json:"thread_id"`
+	PreviousRunID string    `json:"previous_run_id,omitempty"`
 }
 
 type SaveMessagesRequest struct {
 	GroupID        string
 	ParentThreadID string            `json:"parent_thread_id,omitempty"`
 	Hidden         bool              `json:"hidden,omitempty"`
-	Namespace      string            `json:"namespace"`
+	Principal      Principal         `json:"principal,omitzero"`
 	RunID          string            `json:"run_id"`
 	PreviousRunID  string            `json:"previous_run_id,omitempty"`
 	ThreadID       string            `json:"thread_id"`
@@ -93,21 +93,21 @@ type historyMiddlewarePersistence struct {
 	middlewares []HistoryMiddleware
 }
 
-func (p *historyMiddlewarePersistence) LoadMessages(ctx context.Context, namespace, threadID, previousRunID string) ([]history.ConversationMessage, error) {
-	request := &LoadMessagesRequest{Namespace: namespace, ThreadID: threadID, PreviousRunID: previousRunID}
+func (p *historyMiddlewarePersistence) LoadMessages(ctx context.Context, who Principal, threadID, previousRunID string) ([]history.ConversationMessage, error) {
+	request := &LoadMessagesRequest{Principal: who, ThreadID: threadID, PreviousRunID: previousRunID}
 	return ExecuteLoadMessagesWithMiddleware(ctx, p.middlewares, request, func(ctx context.Context, r *LoadMessagesRequest) ([]history.ConversationMessage, error) {
-		return p.ConversationPersistenceAdapter.LoadMessages(ctx, r.Namespace, r.ThreadID, r.PreviousRunID)
+		return p.ConversationPersistenceAdapter.LoadMessages(ctx, r.Principal, r.ThreadID, r.PreviousRunID)
 	})
 }
 
-func (p *historyMiddlewarePersistence) SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runID, previousRunID, threadID, conversationID string, messages []history.Message, meta map[string]any) error {
-	request := &SaveMessagesRequest{GroupID: history.NormalizeGroupID(groupID), ParentThreadID: parentThreadID, Hidden: hidden, Namespace: namespace, RunID: runID, PreviousRunID: previousRunID, ThreadID: threadID, ConversationID: conversationID, Messages: messages, Meta: meta}
+func (p *historyMiddlewarePersistence) SaveMessages(ctx context.Context, who Principal, groupID, parentThreadID string, hidden bool, runID, previousRunID, threadID, conversationID string, messages []history.Message, meta map[string]any) error {
+	request := &SaveMessagesRequest{GroupID: history.NormalizeGroupID(groupID), ParentThreadID: parentThreadID, Hidden: hidden, Principal: who, RunID: runID, PreviousRunID: previousRunID, ThreadID: threadID, ConversationID: conversationID, Messages: messages, Meta: meta}
 	return ExecuteSaveMessagesWithMiddleware(ctx, p.middlewares, request, func(ctx context.Context, r *SaveMessagesRequest) error {
-		return p.ConversationPersistenceAdapter.SaveMessages(ctx, r.Namespace, r.GroupID, r.ParentThreadID, r.Hidden, r.RunID, r.PreviousRunID, r.ThreadID, r.ConversationID, r.Messages, r.Meta)
+		return p.ConversationPersistenceAdapter.SaveMessages(ctx, r.Principal, r.GroupID, r.ParentThreadID, r.Hidden, r.RunID, r.PreviousRunID, r.ThreadID, r.ConversationID, r.Messages, r.Meta)
 	})
 }
 
 // LoadTranscriptPage retains native pagination through middleware wrappers.
-func (p *historyMiddlewarePersistence) LoadTranscriptPage(ctx context.Context, namespace, threadID string, opts history.TranscriptPageOptions) (*history.TranscriptPage, error) {
-	return history.LoadTranscriptPage(ctx, p.ConversationPersistenceAdapter, namespace, threadID, opts)
+func (p *historyMiddlewarePersistence) LoadTranscriptPage(ctx context.Context, who Principal, threadID string, opts history.TranscriptPageOptions) (*history.TranscriptPage, error) {
+	return history.LoadTranscriptPage(ctx, p.ConversationPersistenceAdapter, who, threadID, opts)
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -41,16 +42,16 @@ func TestOAuthConfigEditsReplacePooledSessions(t *testing.T) {
 			saveGrant := func(token string) {
 				t.Helper()
 				key := OAuthCredentialKey(ServerConfig{Name: config.Name, Authorization: config.Authorization})
-				require.NoError(t, provider.store.Save(t.Context(), "alice", key, &oauth2.Token{AccessToken: token}))
+				require.NoError(t, provider.store.Save(t.Context(), principal.Principal{Namespace: "alice"}, key, &oauth2.Token{AccessToken: token}))
 				require.NoError(t, store.Put(t.Context(), "", config))
 			}
 			saveGrant("old-account")
 			client := NewClient(store, WithCredentials(provider))
-			_, tools, err := client.ListTools(t.Context(), "alice", nil)
+			_, tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 			require.NoError(t, err)
 			require.Len(t, tools, 1)
 			original := tools[0]
-			call := &agents.ToolCall{Namespace: "alice", FunctionCallMessage: &responses.FunctionCallMessage{Name: "oauth-edit__read", Arguments: "{}"}}
+			call := &agents.ToolCall{Principal: agents.Principal{Namespace: "alice"}, FunctionCallMessage: &responses.FunctionCallMessage{Name: "oauth-edit__read", Arguments: "{}"}}
 			execute := func(tool agents.Tool, wantToken string) *mcp.ClientSession {
 				t.Helper()
 				result, err := tool.Execute(t.Context(), call)
@@ -58,7 +59,7 @@ func TestOAuthConfigEditsReplacePooledSessions(t *testing.T) {
 				require.Equal(t, "Bearer "+wantToken, *result.Output.OfString)
 				current, err := client.build(t.Context(), config)
 				require.NoError(t, err)
-				conn, err := current.connFor(t.Context(), "alice", nil)
+				conn, err := current.connFor(t.Context(), agents.Principal{Namespace: "alice"})
 				require.NoError(t, err)
 				session, release, err := globalPool.Checkout(t.Context(), conn)
 				require.NoError(t, err)
@@ -76,7 +77,7 @@ func TestOAuthConfigEditsReplacePooledSessions(t *testing.T) {
 			saveGrant("new-account")
 			currentSession := execute(original, "new-account")
 			require.NotSame(t, originalSession, currentSession)
-			_, tools, err = client.ListTools(t.Context(), "alice", nil)
+			_, tools, err = client.ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 			require.NoError(t, err)
 			require.Len(t, tools, 1)
 			require.Same(t, currentSession, execute(tools[0], "new-account"))
@@ -98,7 +99,7 @@ func TestFilterEditsRevokePreviouslyListedTools(t *testing.T) {
 			config := catalogConfig("filter-edit", catalogServer(t, "executed-write"))
 			require.NoError(t, store.Put(t.Context(), "", config))
 			client := NewClient(store)
-			_, tools, err := client.ListTools(t.Context(), "alice", nil)
+			_, tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 			require.NoError(t, err)
 			var write agents.Tool
 			for _, tool := range tools {
@@ -113,7 +114,7 @@ func TestFilterEditsRevokePreviouslyListedTools(t *testing.T) {
 			require.NoError(t, err)
 			var descriptor agents.BaseTool
 			require.NoError(t, json.Unmarshal(data, &descriptor))
-			call := &agents.ToolCall{Namespace: "alice", FunctionCallMessage: &responses.FunctionCallMessage{Name: "filter-edit__write", Arguments: "{}"}}
+			call := &agents.ToolCall{Principal: agents.Principal{Namespace: "alice"}, FunctionCallMessage: &responses.FunctionCallMessage{Name: "filter-edit__write", Arguments: "{}"}}
 			config.ToolFilter = test.filter
 			require.NoError(t, store.Put(t.Context(), "", config))
 			_, err = write.Execute(t.Context(), call)

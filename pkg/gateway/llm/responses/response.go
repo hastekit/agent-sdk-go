@@ -12,8 +12,12 @@ import (
 )
 
 type Response struct {
-	ID          string                 `json:"id"`
-	Model       string                 `json:"model"`
+	ID    string `json:"id"`
+	Model string `json:"model"`
+	// Provider is the provider that answered, set by the gateway.
+	Provider string `json:"provider,omitempty"`
+	// Routing is how a router chose the model, when one did.
+	Routing     *Routing               `json:"routing,omitempty"`
 	Output      []OutputMessageUnion   `json:"output"`
 	Usage       *Usage                 `json:"usage"`
 	Error       *Error                 `json:"error"`

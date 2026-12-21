@@ -55,7 +55,7 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 	if input == nil {
 		return nil, restate.TerminalError(fmt.Errorf("%w: no agent input", agentconfig.ErrInvalid))
 	}
-	if err := input.Snapshot.Check(input.Namespace); err != nil {
+	if err := input.Snapshot.Check(input.Principal.Namespace); err != nil {
 		return nil, restate.TerminalError(err)
 	}
 	// The run's spans sit under the caller's span (see
@@ -72,16 +72,18 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 		return nil, err
 	}
 	return agent.ExecuteWithoutTrace(ctx, &agents.AgentInput{
-		Namespace:      input.Namespace,
 		GroupID:        input.GroupID,
 		ParentThreadID: input.ParentThreadID,
 		Hidden:         input.Hidden,
 		RunID:          input.RunID,
 		ThreadID:       input.ThreadID,
-		SessionID:      input.SessionID,
+		ConversationID: input.ConversationID,
 		PreviousRunID:  input.PreviousRunID,
 		Message:        input.Message,
-		RunContext:     input.RunContext,
+		ForwardedProps: input.ForwardedProps,
+		AppState:       input.AppState,
+		Context:        input.Context,
+		Principal:      input.Principal,
 		Skills:         input.Skills,
 		MCP:            input.MCP,
 		ClientTools:    input.ClientTools,
@@ -152,9 +154,9 @@ func (b *AgentBuilder) buildAgent(ctx restate.WorkflowContext, input *Input, str
 		DurableStep:  restate_runtime.NewRestateDurableStep(ctx),
 		// A task's wait outlives this run, so it goes to an invocation of the
 		// background service, carrying the snapshot; see background.go.
-		BackgroundRunner: &backgroundRunner{ctx: ctx, snapshot: input.Snapshot, providerConfigKey: input.ProviderConfigKey},
+		BackgroundRunner: &backgroundRunner{ctx: ctx, snapshot: input.Snapshot},
 	}
-	llm := restate_runtime.NewRestateLLM(ctx, real.LLM, input.ProviderConfigKey, b.broker, streamID, agents.ModelCallMiddlewaresOf(middlewares)...)
+	llm := restate_runtime.NewRestateLLM(ctx, real.LLM, b.broker, streamID, agents.ModelCallMiddlewaresOf(middlewares)...)
 	agent := agents.NewAgent(options).WithLLM(llm)
 	built[name] = agent
 

@@ -20,6 +20,7 @@ import (
 	anthropic "github.com/hastekit/agent-sdk-go/pkg/gateway/providers/anthropic/anthropic_responses"
 	bedrock "github.com/hastekit/agent-sdk-go/pkg/gateway/providers/bedrock/bedrock_responses"
 	gemini "github.com/hastekit/agent-sdk-go/pkg/gateway/providers/gemini/gemini_responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +36,7 @@ func attachmentResult() *agents.ToolCallResponse {
 			{OfInputImage: &responses.InputImageContent{ImageURL: &image, Detail: "high"}},
 			{OfInputFile: &responses.InputFileContent{FileData: &pdf, FileName: utils.Ptr("report.pdf")}},
 		}},
-	}, StateUpdates: map[string]string{"status": "ready"}}
+	}, ToolStateUpdates: map[string]string{"status": "ready"}}
 }
 
 // externalized runs result through the middleware's wrap as if a tool had returned
@@ -45,7 +46,7 @@ func externalized(middleware agents.ToolCallMiddleware, ctx context.Context, res
 		return result, nil
 	})(ctx, nil, &agents.ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{ID: "item", CallID: "call"},
-		ThreadID:            "forked-thread", SessionID: "thread", Namespace: "test",
+		ThreadID:            "forked-thread", ConversationID: "thread", Principal: agents.Principal{Namespace: "test"},
 	})
 }
 
@@ -57,7 +58,7 @@ func prepared(t *testing.T, middleware agents.ModelCallMiddleware, ctx context.C
 	_, err := middleware.WrapModelCall(func(_ context.Context, _ *agents.ModelCall, req *responses.Request) (*responses.Response, error) {
 		got = req
 		return &responses.Response{}, nil
-	})(ctx, &agents.ModelCall{ThreadID: "forked-thread", SessionID: "thread", Namespace: "test"}, request)
+	})(ctx, &agents.ModelCall{ThreadID: "forked-thread", ConversationID: "thread", Principal: agents.Principal{Namespace: "test"}}, request)
 	return got, err
 }
 
@@ -66,7 +67,7 @@ func prepared(t *testing.T, middleware agents.ModelCallMiddleware, ctx context.C
 func processedModelResponse(middleware agents.ModelCallMiddleware, ctx context.Context, response *responses.Response) (*responses.Response, error) {
 	return middleware.WrapModelCall(func(context.Context, *agents.ModelCall, *responses.Request) (*responses.Response, error) {
 		return response, nil
-	})(ctx, &agents.ModelCall{ThreadID: "forked-thread", SessionID: "thread", Namespace: "test"}, &responses.Request{})
+	})(ctx, &agents.ModelCall{ThreadID: "forked-thread", ConversationID: "thread", Principal: agents.Principal{Namespace: "test"}}, &responses.Request{})
 }
 
 type generatedStreamProvider struct {
@@ -86,7 +87,7 @@ func (p *generatedStreamProvider) NewStreamingResponses(context.Context, *respon
 }
 
 func executeGeneratedStream(ctx context.Context, middlewares []agents.ModelCallMiddleware, provider llm.Provider, published *[]*responses.ResponseChunk) (*responses.Response, error) {
-	return agents.ExecuteModelCallWithMiddleware(ctx, middlewares, &agents.ModelCall{ThreadID: "forked-thread", SessionID: "thread", Namespace: "test"}, &responses.Request{}, func(ctx context.Context, call *agents.ModelCall, request *responses.Request) (*responses.Response, error) {
+	return agents.ExecuteModelCallWithMiddleware(ctx, middlewares, &agents.ModelCall{ThreadID: "forked-thread", ConversationID: "thread", Principal: agents.Principal{Namespace: "test"}}, &responses.Request{}, func(ctx context.Context, call *agents.ModelCall, request *responses.Request) (*responses.Response, error) {
 		return agents.InvokeModelCall(ctx, provider, call, request, func(chunk *responses.ResponseChunk) {
 			*published = append(*published, chunk)
 		})
@@ -115,9 +116,9 @@ func pngBytes(t *testing.T) []byte {
 // references, which is the shape everything durable holds them in.
 func uploadedRefs(t *testing.T, store attachments.UploadStore) (image, file attachments.Ref) {
 	t.Helper()
-	image, err := store.Put(t.Context(), "test", "thread", attachments.Upload{Filename: "pixel.png", MediaType: "image/png", Content: bytes.NewReader(pngBytes(t))})
+	image, err := store.Put(t.Context(), principal.Principal{Namespace: "test"}, "thread", attachments.Upload{Filename: "pixel.png", MediaType: "image/png", Content: bytes.NewReader(pngBytes(t))})
 	require.NoError(t, err)
-	file, err = store.Put(t.Context(), "test", "thread", attachments.Upload{Filename: "report.pdf", MediaType: "application/pdf", Content: strings.NewReader("%PDF-1.7\nexample\n%%EOF")})
+	file, err = store.Put(t.Context(), principal.Principal{Namespace: "test"}, "thread", attachments.Upload{Filename: "report.pdf", MediaType: "application/pdf", Content: strings.NewReader("%PDF-1.7\nexample\n%%EOF")})
 	require.NoError(t, err)
 	return image, file
 }
@@ -148,7 +149,7 @@ func TestAttachmentMiddlewareRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotSame(t, original, changed)
 	result := changed
-	require.Equal(t, original.StateUpdates, result.StateUpdates)
+	require.Equal(t, original.ToolStateUpdates, result.ToolStateUpdates)
 	require.Equal(t, "call", result.CallID)
 	require.Equal(t, "Two files", result.Output.OfList[0].OfInputText.Text)
 	require.Equal(t, "high", result.Output.OfList[1].OfInputImage.Detail)
@@ -162,7 +163,7 @@ func TestAttachmentMiddlewareRoundTrip(t *testing.T) {
 	after, err := json.Marshal(original)
 	require.NoError(t, err)
 	require.Equal(t, string(before), string(after), "middleware must not mutate the tool's result")
-	hydrated, err := agentmiddleware.PrepareAttachments(t.Context(), "test", "thread", &responses.Request{Input: responses.InputUnion{OfInputMessageList: msgs}}, attachments.NewResolver(store, attachments.Config{}), 0)
+	hydrated, err := agentmiddleware.PrepareAttachments(t.Context(), principal.Principal{Namespace: "test"}, "thread", &responses.Request{Input: responses.InputUnion{OfInputMessageList: msgs}}, attachments.NewResolver(store, attachments.Config{}), 0)
 	require.NoError(t, err)
 	content := hydrated.Input.OfInputMessageList[0].OfFunctionCallOutput.Output.OfList
 	require.Equal(t, *original.Output.OfList[1].OfInputImage.ImageURL, *content[1].OfInputImage.ImageURL)
@@ -174,7 +175,7 @@ func TestAttachmentMiddlewareRoundTrip(t *testing.T) {
 
 type rejectedUpload struct{ attachments.UploadStore }
 
-func (rejectedUpload) Put(context.Context, string, string, attachments.Upload) (attachments.Ref, error) {
+func (rejectedUpload) Put(context.Context, principal.Principal, string, attachments.Upload) (attachments.Ref, error) {
 	return attachments.Ref{}, attachments.ErrDenied
 }
 
@@ -197,7 +198,7 @@ func TestAttachmentMiddlewareFailsClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			result := attachmentResult()
 			result.Output.OfList[1].OfInputImage.ImageURL = &tc.source
-			call := &agents.ToolCall{ThreadID: "forked-thread", SessionID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "id", CallID: "call", Name: "media"}, Namespace: "test"}
+			call := &agents.ToolCall{ThreadID: "forked-thread", ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "id", CallID: "call", Name: "media"}, Principal: agents.Principal{Namespace: "test"}}
 			out, err := agents.ExecuteToolWithMiddleware(t.Context(), []agents.ToolCallMiddleware{agentmiddleware.NewAttachmentMiddleware(tc.cfg)}, agents.ExecutableToolCall{ToolCall: call}, func(context.Context, *agents.ToolCall) (*agents.ToolCallResponse, error) { return result, nil })
 			require.Nil(t, out)
 			require.True(t, agents.IsToolCallAborted(err))
@@ -220,9 +221,9 @@ type countingUploads struct {
 	puts int
 }
 
-func (s *countingUploads) Put(ctx context.Context, namespace, threadID string, in attachments.Upload) (attachments.Ref, error) {
+func (s *countingUploads) Put(ctx context.Context, who principal.Principal, threadID string, in attachments.Upload) (attachments.Ref, error) {
 	s.puts++
-	return s.UploadStore.Put(ctx, namespace, threadID, in)
+	return s.UploadStore.Put(ctx, who, threadID, in)
 }
 
 // The same bytes under the same name within one result are stored once.
@@ -242,7 +243,7 @@ func TestAttachmentMiddlewareDeduplicatesWithinResult(t *testing.T) {
 // duplicate payloads share a reference, and already-owned results stay owned.
 func TestAttachmentMiddlewareExternalizesGeneratedImages(t *testing.T) {
 	base := middlewareStore(t)
-	owned, err := base.Put(t.Context(), "test", "thread", attachments.Upload{
+	owned, err := base.Put(t.Context(), principal.Principal{Namespace: "test"}, "thread", attachments.Upload{
 		Filename: "owned.png", MediaType: "image/png", Content: bytes.NewReader(pngBytes(t)),
 	})
 	require.NoError(t, err)
@@ -285,7 +286,7 @@ func TestAttachmentMiddlewareExternalizesGeneratedImages(t *testing.T) {
 
 	ref, err := attachments.RefFromFileID(got.Output[0].OfImageGenerationCall.Result)
 	require.NoError(t, err)
-	blob, err := attachments.NewResolver(base, attachments.Config{}).Resolve(t.Context(), "test", "thread", ref)
+	blob, err := attachments.NewResolver(base, attachments.Config{}).Resolve(t.Context(), principal.Principal{Namespace: "test"}, "thread", ref)
 	require.NoError(t, err)
 	var stored bytes.Buffer
 	_, err = blob.WriteTo(&stored)
@@ -432,7 +433,7 @@ type cancellationUpload struct {
 	started chan struct{}
 }
 
-func (s *cancellationUpload) Put(ctx context.Context, _ string, _ string, _ attachments.Upload) (attachments.Ref, error) {
+func (s *cancellationUpload) Put(ctx context.Context, _ principal.Principal, _ string, _ attachments.Upload) (attachments.Ref, error) {
 	close(s.started)
 	<-ctx.Done()
 	return attachments.Ref{}, ctx.Err()
@@ -494,7 +495,7 @@ func TestAttachmentMiddlewareStreamUploadCancellationCancelsAndDrainsProvider(t 
 
 func TestAttachmentMiddlewareHydratesGeneratedImageHistory(t *testing.T) {
 	store := middlewareStore(t)
-	ref, err := store.Put(t.Context(), "test", "thread", attachments.Upload{
+	ref, err := store.Put(t.Context(), principal.Principal{Namespace: "test"}, "thread", attachments.Upload{
 		Filename: "generated.png", MediaType: "image/png", Content: bytes.NewReader(pngBytes(t)),
 	})
 	require.NoError(t, err)
@@ -532,9 +533,9 @@ func TestAttachmentMiddlewareHydratesGeneratedImageHistory(t *testing.T) {
 
 	require.Equal(t, fileID, request.Input.OfInputMessageList[0].OfImageGenerationCall.Result, "history stays referenced")
 
-	_, err = agentmiddleware.PrepareAttachments(t.Context(), "another-namespace", "thread", request, attachments.NewResolver(store, attachments.Config{}), 0)
+	_, err = agentmiddleware.PrepareAttachments(t.Context(), principal.Principal{Namespace: "another-namespace"}, "thread", request, attachments.NewResolver(store, attachments.Config{}), 0)
 	require.ErrorIs(t, err, attachments.ErrNotFound)
-	_, err = agentmiddleware.PrepareAttachments(t.Context(), "test", "thread", request, attachments.NewResolver(store, attachments.Config{}), 8)
+	_, err = agentmiddleware.PrepareAttachments(t.Context(), principal.Principal{Namespace: "test"}, "thread", request, attachments.NewResolver(store, attachments.Config{}), 8)
 	require.ErrorIs(t, err, attachments.ErrTooLarge)
 }
 
@@ -561,7 +562,7 @@ func TestAttachmentMiddlewareGeneratedImageFailuresStayInsideModelCall(t *testin
 			}}}
 			out, err := agents.ExecuteModelCallWithMiddleware(t.Context(), []agents.ModelCallMiddleware{
 				agentmiddleware.NewAttachmentMiddleware(tc.cfg),
-			}, &agents.ModelCall{ThreadID: "forked-thread", SessionID: "thread", Namespace: "test"}, &responses.Request{}, func(context.Context, *agents.ModelCall, *responses.Request) (*responses.Response, error) {
+			}, &agents.ModelCall{ThreadID: "forked-thread", ConversationID: "thread", Principal: agents.Principal{Namespace: "test"}}, &responses.Request{}, func(context.Context, *agents.ModelCall, *responses.Request) (*responses.Response, error) {
 				return response, nil
 			})
 			require.Nil(t, out)
@@ -669,9 +670,9 @@ func TestPrepareCopiesEveryContentContainerAndTranslatesInline(t *testing.T) {
 	defer store.Close()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xkAAAAASUVORK5CYII=")
 	require.NoError(t, err)
-	ref, err := store.Put(ctx, "a", "thread", attachments.Upload{Filename: "a.png", MediaType: "image/png", Content: bytes.NewReader(png)})
+	ref, err := store.Put(ctx, principal.Principal{Namespace: "a"}, "thread", attachments.Upload{Filename: "a.png", MediaType: "image/png", Content: bytes.NewReader(png)})
 	require.NoError(t, err)
-	pdf, err := store.Put(ctx, "a", "thread", attachments.Upload{Filename: "a.pdf", MediaType: "application/pdf", Content: bytes.NewBufferString("%PDF-1.7\n")})
+	pdf, err := store.Put(ctx, principal.Principal{Namespace: "a"}, "thread", attachments.Upload{Filename: "a.pdf", MediaType: "application/pdf", Content: bytes.NewBufferString("%PDF-1.7\n")})
 	require.NoError(t, err)
 	content := responses.InputContent{{OfInputImage: &responses.InputImageContent{FileID: utils.Ptr(attachments.FileID(ref))}}, {OfInputFile: &responses.InputFileContent{FileID: utils.Ptr(attachments.FileID(pdf))}}}
 	in := &responses.Request{Input: responses.InputUnion{OfInputMessageList: []responses.InputMessageUnion{
@@ -682,7 +683,7 @@ func TestPrepareCopiesEveryContentContainerAndTranslatesInline(t *testing.T) {
 	original, err := sonic.Marshal(in)
 	require.NoError(t, err)
 	resolver := attachments.NewResolver(store, attachments.Config{})
-	out, err := agentmiddleware.PrepareAttachments(ctx, "a", "thread", in, resolver, 0)
+	out, err := agentmiddleware.PrepareAttachments(ctx, principal.Principal{Namespace: "a"}, "thread", in, resolver, 0)
 	require.NoError(t, err)
 	after, err := sonic.Marshal(in)
 	require.NoError(t, err)
@@ -708,13 +709,13 @@ func TestPrepareCopiesEveryContentContainerAndTranslatesInline(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(b), `"bytes"`)
 	require.NotContains(t, string(b), "attachment://")
-	_, err = agentmiddleware.PrepareAttachments(ctx, "a", "thread", in, nil, 0)
+	_, err = agentmiddleware.PrepareAttachments(ctx, principal.Principal{Namespace: "a"}, "thread", in, nil, 0)
 	require.ErrorIs(t, err, attachments.ErrUnresolved)
-	_, err = agentmiddleware.PrepareAttachments(ctx, "a", "thread", in, resolver, 10)
+	_, err = agentmiddleware.PrepareAttachments(ctx, principal.Principal{Namespace: "a"}, "thread", in, resolver, 10)
 	require.ErrorIs(t, err, attachments.ErrTooLarge)
 	url := "https://example.invalid/image"
 	content[0].OfInputImage.ImageURL = &url
-	_, err = agentmiddleware.PrepareAttachments(ctx, "a", "thread", in, resolver, 0)
+	_, err = agentmiddleware.PrepareAttachments(ctx, principal.Principal{Namespace: "a"}, "thread", in, resolver, 0)
 	require.ErrorIs(t, err, attachments.ErrInvalid)
 }
 
@@ -726,7 +727,7 @@ func TestPreparationPreservesEmptyAndTextOnlyInputs(t *testing.T) {
 	} {
 		before, err := sonic.Marshal(in)
 		require.NoError(t, err)
-		out, err := agentmiddleware.PrepareAttachments(context.Background(), "a", "thread", in, nil, 0)
+		out, err := agentmiddleware.PrepareAttachments(context.Background(), principal.Principal{Namespace: "a"}, "thread", in, nil, 0)
 		require.NoError(t, err)
 		after, err := sonic.Marshal(out)
 		require.NoError(t, err)
@@ -738,7 +739,7 @@ func TestPreparationCountsRepeatedInlineContent(t *testing.T) {
 	data := "data:image/png;base64,AAAA"
 	content := responses.InputContent{{OfInputImage: &responses.InputImageContent{ImageURL: &data}}, {OfInputImage: &responses.InputImageContent{ImageURL: &data}}}
 	in := &responses.Request{Input: responses.InputUnion{OfInputMessageList: []responses.InputMessageUnion{{OfInputMessage: &responses.InputMessage{Content: content}}}}}
-	_, err := agentmiddleware.PrepareAttachments(context.Background(), "a", "thread", in, nil, int64(len(data)))
+	_, err := agentmiddleware.PrepareAttachments(context.Background(), principal.Principal{Namespace: "a"}, "thread", in, nil, int64(len(data)))
 	require.ErrorIs(t, err, attachments.ErrTooLarge)
 }
 
@@ -839,7 +840,8 @@ type metadataOnlyStore struct {
 	err       error
 }
 
-func (s *metadataOnlyStore) Lookup(_ context.Context, namespace, threadID string, ref attachments.Ref) (attachments.Descriptor, error) {
+func (s *metadataOnlyStore) Lookup(_ context.Context, who principal.Principal, threadID string, ref attachments.Ref) (attachments.Descriptor, error) {
+	namespace := who.Namespace
 	s.lookups++
 	s.namespace = namespace
 	s.threadID = threadID
@@ -876,7 +878,7 @@ func TestAttachmentModelReferenceAndConfiguredMountPath(t *testing.T) {
 		}
 		ref, err := attachments.ParseRef(attachments.FileID(image))
 		require.NoError(t, err)
-		descriptor, err := store.Lookup(t.Context(), "test", "thread", ref)
+		descriptor, err := store.Lookup(t.Context(), principal.Principal{Namespace: "test"}, "thread", ref)
 		require.NoError(t, err)
 		require.Equal(t, "pixel.png", descriptor.StoredFilename)
 	}

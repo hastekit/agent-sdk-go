@@ -54,6 +54,8 @@ func (a *Accumulator) readStream(ctx context.Context, stream chan *responses.Res
 	// Process stream
 	finalOutput := []responses.OutputMessageUnion{}
 	var usage *responses.Usage
+	// who answered, from the response's lifecycle events
+	var responseID, model, provider string
 	completed := false
 	for {
 		var chunk *responses.ResponseChunk
@@ -74,7 +76,7 @@ func (a *Accumulator) readStream(ctx context.Context, stream chan *responses.Res
 				if !completed {
 					return nil, io.ErrUnexpectedEOF
 				}
-				return &responses.Response{Output: finalOutput, Usage: usage}, nil
+				return &responses.Response{ID: responseID, Model: model, Provider: provider, Output: finalOutput, Usage: usage}, nil
 			}
 		case <-ctx.Done():
 			go drain(stream)
@@ -92,6 +94,12 @@ func (a *Accumulator) readStream(ctx context.Context, stream chan *responses.Res
 			go drain(stream)
 			return nil, err
 		}
+		if data := lifecycleData(chunk); data != nil {
+			responseID = firstNonEmpty(data.Id, responseID)
+			model = firstNonEmpty(data.Model, model)
+			provider = firstNonEmpty(data.Provider, provider)
+		}
+
 		switch chunk.ChunkType() {
 		case "response.output_item.done":
 			if chunk.OfOutputItemDone.Item.Type == "message" {
@@ -278,4 +286,25 @@ func mergeCompletedImage(done, completed responses.OutputMessageUnion) responses
 func drain(stream chan *responses.ResponseChunk) {
 	for range stream {
 	}
+}
+
+// lifecycleData is the response a created, in-progress or completed chunk
+// carries, or nil.
+func lifecycleData(chunk *responses.ResponseChunk) *responses.ChunkResponseData {
+	switch {
+	case chunk.OfResponseCreated != nil:
+		return &chunk.OfResponseCreated.Response
+	case chunk.OfResponseInProgress != nil:
+		return &chunk.OfResponseInProgress.Response
+	case chunk.OfResponseCompleted != nil:
+		return &chunk.OfResponseCompleted.Response
+	}
+	return nil
+}
+
+func firstNonEmpty(s, fallback string) string {
+	if s != "" {
+		return s
+	}
+	return fallback
 }

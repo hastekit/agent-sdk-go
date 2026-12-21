@@ -25,21 +25,23 @@ func (t *backgroundToolMiddleware) AwaitTask(ctx context.Context, ref Background
 	call := &ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{ID: ref.CallID, CallID: ref.CallID, Name: ref.ToolName},
 		AgentName:           t.agentName,
-		Namespace:           ref.Namespace,
-		ThreadID:            ref.ThreadID,
-		GroupID:             ref.GroupID, // as the loop set it for the call that started the task
-		SessionID:           ref.SessionID,
-		StreamID:            ref.TaskStreamID,
-		RunContext:          ref.RunContext,
-		Progress:            progress,
+
+		ThreadID:       ref.ThreadID,
+		GroupID:        ref.GroupID, // as the loop set it for the call that started the task
+		ConversationID: ref.ConversationID,
+		StreamID:       ref.TaskStreamID,
+		ForwardedProps: ref.ForwardedProps,
+		Context:        ref.Context,
+		Principal:      ref.Principal,
+		Progress:       progress,
 	}
 	output, err := ExecuteWithTrace(ctx, t.BackgroundTool, call, func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
 		return ExecuteToolCallWithMiddleware(ctx, t.middlewares, serializeTool(ExecutableToolCall{Tool: t.BackgroundTool, ToolCall: call}), call,
 			func(ctx context.Context, call *ToolCall) (*ToolCallResponse, error) {
 				waitRef := ref
-				waitRef.RunContext = call.RunContext
+				waitRef.ForwardedProps = call.ForwardedProps
 				result, err := t.BackgroundTool.AwaitTask(ctx, waitRef, call.Progress)
-				return &ToolCallResponse{FunctionCallOutputMessage: result.Output, StateUpdates: result.StateUpdates}, err
+				return &ToolCallResponse{FunctionCallOutputMessage: result.Output, ToolStateUpdates: result.ToolStateUpdates}, err
 			})
 	})
 	if err != nil {
@@ -48,5 +50,5 @@ func (t *backgroundToolMiddleware) AwaitTask(ctx context.Context, ref Background
 	if output == nil {
 		return BackgroundResult{}, abortedByMiddleware(fmt.Errorf("middleware returned no response for task %q", ref.TaskID))
 	}
-	return BackgroundResult{Output: output.FunctionCallOutputMessage, StateUpdates: output.StateUpdates}, nil
+	return BackgroundResult{Output: output.FunctionCallOutputMessage, ToolStateUpdates: output.ToolStateUpdates}, nil
 }

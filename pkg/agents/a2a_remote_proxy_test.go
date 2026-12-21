@@ -25,7 +25,7 @@ func proxyFor(t *testing.T, fake *fakeRemote) *agents.Agent {
 }
 
 func proxyTurn(thread, text string) *agents.AgentInput {
-	return &agents.AgentInput{Namespace: "acme", ThreadID: thread, Message: userMessage(text)}
+	return &agents.AgentInput{Principal: agents.Principal{Namespace: "acme"}, ThreadID: thread, Message: userMessage(text)}
 }
 
 // A proxy is called as any agent is: a turn in, the remote agent's answer
@@ -132,7 +132,7 @@ func TestRemoteAgentProxy_AsASubAgent(t *testing.T) {
 		Tools: []agents.Tool{agents.NewAgentTool("ask_support", "Ask the support agent about the product.", proxyFor(t, fake), agents.SubAgentContextModeIsolated)},
 	}).WithLLM(mainLLM)
 
-	out := runAgent(t, main, &agents.AgentInput{Namespace: "acme", ThreadID: "thread-main", Message: userMessage("how do I reset my password?")})
+	out := runAgent(t, main, &agents.AgentInput{Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-main", Message: userMessage("how do I reset my password?")})
 	require.Contains(t, messagesText(out.Output), "Support gave me the steps.")
 	require.Contains(t, messagesText(mainLLM.request(1).Input.OfInputMessageList), "Support says: reset steps please")
 	require.Len(t, fake.messages(), 1)
@@ -171,7 +171,7 @@ func TestRemoteAgentProxy_ModelCallTriedAgainSendsNothingTwice(t *testing.T) {
 	fake := newFakeRemote(t, fakeRemoteOptions{}, worksUntil(release, "You asked: "))
 	model, ok := agents.RemoteAgentProxy(fake.agent(t, nil), nil).LLM.(agents.ModelCallProvider)
 	require.True(t, ok)
-	call := &agents.ModelCall{AgentName: "support", Namespace: "acme", ThreadID: "thread-1", RunID: "run-1"}
+	call := &agents.ModelCall{AgentName: "support", Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-1", RunID: "run-1"}
 	turn := "a long job"
 	request := &responses.Request{Input: responses.InputUnion{OfInputMessageList: userMessage(turn).Messages}}
 

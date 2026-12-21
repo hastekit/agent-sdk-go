@@ -53,7 +53,7 @@ func TestRestateStepMiddlewareCancellationIsTerminal(t *testing.T) {
 			case "mcp":
 				_, err = NewRestateMCPClient(nil, nil, broker, middleware).executeTool(ctx, tool.BaseTool, call)
 			case "model":
-				step := NewRestateLLM(nil, nil, "", broker, "stream", middleware).(*RestateLLM)
+				step := NewRestateLLM(nil, nil, broker, "stream", middleware).(*RestateLLM)
 				_, err = step.invoke(ctx, &agents.ModelCall{StreamID: "not-the-runtime-stream"}, &responses.Request{}, nil)
 			}
 			require.Error(t, err)

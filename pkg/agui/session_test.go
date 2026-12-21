@@ -12,6 +12,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/attachments"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,14 +22,14 @@ type countingPersistence struct {
 	loadMessages, pages atomic.Int32
 }
 
-func (p *countingPersistence) LoadMessages(ctx context.Context, namespace, threadID, previousRunID string) ([]history.ConversationMessage, error) {
+func (p *countingPersistence) LoadMessages(ctx context.Context, who agents.Principal, threadID, previousRunID string) ([]history.ConversationMessage, error) {
 	p.loadMessages.Add(1)
-	return p.InMemoryConversationPersistence.LoadMessages(ctx, namespace, threadID, previousRunID)
+	return p.InMemoryConversationPersistence.LoadMessages(ctx, who, threadID, previousRunID)
 }
 
-func (p *countingPersistence) LoadTranscriptPage(ctx context.Context, namespace, threadID string, opts history.TranscriptPageOptions) (*history.TranscriptPage, error) {
+func (p *countingPersistence) LoadTranscriptPage(ctx context.Context, who agents.Principal, threadID string, opts history.TranscriptPageOptions) (*history.TranscriptPage, error) {
 	p.pages.Add(1)
-	return p.InMemoryConversationPersistence.LoadTranscriptPage(ctx, namespace, threadID, opts)
+	return p.InMemoryConversationPersistence.LoadTranscriptPage(ctx, who, threadID, opts)
 }
 
 func (p *countingPersistence) reset() {
@@ -44,7 +45,7 @@ type sessionLLM struct {
 
 func (s *sessionLLM) NewStreamingResponses(_ context.Context, call *agents.ModelCall, _ *responses.Request, cb func(*responses.ResponseChunk)) (*responses.Response, error) {
 	s.mu.Lock()
-	s.sessions = append(s.sessions, call.SessionID)
+	s.sessions = append(s.sessions, call.ConversationID)
 	s.mu.Unlock()
 	for _, c := range []*responses.ResponseChunk{messageAdded("msg"), textDelta("msg", "ok"), messageDone("msg")} {
 		cb(c)
@@ -63,7 +64,7 @@ func (s *sessionLLM) last() string {
 func forkedThread(t *testing.T) (*countingPersistence, *history.CommonConversationManager) {
 	t.Helper()
 	persistence := &countingPersistence{InMemoryConversationPersistence: history.NewInMemoryConversationPersistence()}
-	require.NoError(t, persistence.SaveMessages(t.Context(), "default", history.DefaultGroupID, "", false, "first", "", "forked-thread", "conversation", []history.Message{{ID: "first"}}, nil))
+	require.NoError(t, persistence.SaveMessages(t.Context(), principal.Principal{Namespace: "default"}, history.DefaultGroupID, "", false, "first", "", "forked-thread", "conversation", []history.Message{{ID: "first"}}, nil))
 	return persistence, history.NewConversationManager(persistence)
 }
 
@@ -105,7 +106,7 @@ func TestAttachmentTurnLooksUpTheSessionInOneRow(t *testing.T) {
 	store, err := attachments.NewFileStore(t.TempDir(), attachments.FileStoreConfig{})
 	require.NoError(t, err)
 	defer store.Close()
-	ref, err := store.Put(t.Context(), "default", "conversation", attachments.Upload{Filename: "notes.txt", MediaType: "text/plain", Content: strings.NewReader("shared")})
+	ref, err := store.Put(t.Context(), principal.Principal{Namespace: "default"}, "conversation", attachments.Upload{Filename: "notes.txt", MediaType: "text/plain", Content: strings.NewReader("shared")})
 	require.NoError(t, err)
 
 	llm := &sessionLLM{}

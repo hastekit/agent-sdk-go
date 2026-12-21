@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ import (
 func storedRuns(t *testing.T, agent *agents.Agent, ns, threadID, runID string) []history.ConversationMessage {
 	t.Helper()
 	loaded, err := agent.History().ConversationPersistenceAdapter.LoadMessages(
-		context.Background(), ns, threadID, runID)
+		context.Background(), principal.Principal{Namespace: ns}, threadID, runID)
 	require.NoError(t, err)
 	require.NotEmpty(t, loaded)
 	return loaded
@@ -38,7 +39,7 @@ func TestEveryBundleIsIdentifiedByAUUID(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-ids",
 		Message:   userMessage("look it up"),
 	})
@@ -65,7 +66,7 @@ func TestABareTurnIsIdentified(t *testing.T) {
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "atlas"}).WithLLM(llm)
 
 	in := &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-bare",
 		Message: history.Message{Messages: []responses.InputMessageUnion{
 			responses.UserMessage("hi"),
@@ -75,7 +76,7 @@ func TestABareTurnIsIdentified(t *testing.T) {
 
 	requireStatus(t, runAgent(t, agent, in), agentstate.RunStatusCompleted)
 	assert.Empty(t, in.Message.ID, "Execute leaves the caller's input unchanged")
-	rows, err := agent.History().LoadTranscript(context.Background(), "test", "thread-bare")
+	rows, err := agent.History().LoadTranscript(context.Background(), principal.Principal{Namespace: "test"}, "thread-bare")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.NotEmpty(t, rows[0].Messages[0].ID, "Execute mints the id before dispatching")
@@ -89,7 +90,7 @@ func TestASuppliedTurnIDIsKept(t *testing.T) {
 	msg := userMessage("hi")
 	msg.ID = "msg_from_the_queue"
 
-	in := &agents.AgentInput{Namespace: "test", ThreadID: "thread-kept", Message: msg}
+	in := &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-kept", Message: msg}
 	requireStatus(t, runAgent(t, agent, in), agentstate.RunStatusCompleted)
 
 	assert.Equal(t, "msg_from_the_queue", in.Message.ID)
@@ -102,7 +103,7 @@ func TestTheRunRecordsTheTurnsSpan(t *testing.T) {
 
 	before := time.Now().Add(-time.Second)
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-span",
 		Message:   userMessage("hi"),
 	})
@@ -140,7 +141,7 @@ func TestTheTurnsSpanComesFromTheAdaptersClock(t *testing.T) {
 	}).WithLLM(llm)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-frozen",
 		Message:   userMessage("hi"),
 	})

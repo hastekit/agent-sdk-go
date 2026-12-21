@@ -108,6 +108,7 @@ func (a *AgentBuilder) Register(r Registry) {
 	broker := temporal_runtime.NewTemporalStreamBroker(a.broker)
 	r.RegisterActivityWithOptions(broker.IsStopped, activity.RegisterOptions{Name: p + "_IsStoppedActivity"})
 	r.RegisterActivityWithOptions(broker.DrainMessages, activity.RegisterOptions{Name: p + "_DrainMessagesActivity"})
+	r.RegisterActivityWithOptions(broker.DrainOrFinish, activity.RegisterOptions{Name: p + "_DrainOrFinishActivity"})
 	r.RegisterActivityWithOptions(broker.WaitToolResult, activity.RegisterOptions{Name: p + "_WaitToolResultActivity"})
 
 	delivery := temporal_runtime.NewTemporalBackgroundDelivery(a.broker)
@@ -115,7 +116,9 @@ func (a *AgentBuilder) Register(r Registry) {
 	r.RegisterActivityWithOptions(delivery.DeliverTask, activity.RegisterOptions{Name: deliverTaskActivity})
 
 	if manager.Summarizer != nil {
-		r.RegisterActivityWithOptions(temporal_runtime.NewTemporalConversationSummarizer(manager.Summarizer).Summarize, activity.RegisterOptions{Name: p + "_SummarizerActivity"})
+		summarizer := temporal_runtime.NewTemporalConversationSummarizer(manager.Summarizer)
+		r.RegisterActivityWithOptions(summarizer.Summarize, activity.RegisterOptions{Name: p + "_SummarizerActivity"})
+		r.RegisterActivityWithOptions(summarizer.SummarizeForced, activity.RegisterOptions{Name: p + "_ForcedSummarizerActivity"})
 	}
 	if manager.MessageFilter != nil {
 		r.RegisterActivityWithOptions(temporal_runtime.NewTemporalMessageFilter(manager.MessageFilter).Filter, activity.RegisterOptions{Name: p + "_MessageFilterActivity"})
@@ -129,7 +132,7 @@ func (a *AgentBuilder) Execute(ctx workflow.Context, snapshot *agentconfig.Snaps
 	if in == nil {
 		return nil, configError(fmt.Errorf("%w: no agent input", agentconfig.ErrInvalid))
 	}
-	if err := snapshot.Check(in.Namespace); err != nil {
+	if err := snapshot.Check(in.Principal.Namespace); err != nil {
 		return nil, configError(err)
 	}
 

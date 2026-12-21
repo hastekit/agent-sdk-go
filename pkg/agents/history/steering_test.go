@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // texts flattens an outgoing provider list to its plain text, for asserting on
@@ -40,7 +41,7 @@ func TestSteeringNoticeFollowsQueuedMessage(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -71,7 +72,7 @@ func TestSteeringNoticeOnlyForQueuedMessages(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -93,7 +94,7 @@ func TestSteeringNoticeIsNotPersisted(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -116,7 +117,7 @@ func TestSteeringNoticeIsNotPersisted(t *testing.T) {
 	}
 
 	// ...but not in what was written to the thread.
-	loaded, err := p.LoadMessages(ctx, "ns", "thread-1", "")
+	loaded, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("LoadMessages: %v", err)
 	}
@@ -139,7 +140,7 @@ func TestSteeringNoticeDoesNotSurviveTheRun(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run1, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run1, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 1): %v", err)
 	}
@@ -150,7 +151,7 @@ func TestSteeringNoticeDoesNotSurviveTheRun(t *testing.T) {
 		t.Fatalf("SaveMessages: %v", err)
 	}
 
-	run2, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run2, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 2): %v", err)
 	}
@@ -167,7 +168,7 @@ func TestWithoutSteeringNotices(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p, WithoutSteeringNotices())
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -186,7 +187,7 @@ func TestWithoutSteeringNotices(t *testing.T) {
 
 func mustGetMessages(t *testing.T, run *ConversationRunManager) []responses.InputMessageUnion {
 	t.Helper()
-	out, err := run.GetMessages(context.Background(), "agent", nil)
+	out, err := run.GetMessages(context.Background(), "agent", principal.Principal{}, nil)
 	if err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}

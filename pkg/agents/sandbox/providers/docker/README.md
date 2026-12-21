@@ -124,7 +124,7 @@ apply to ports requested through `sandbox.EndpointResolver`.
 - `ReadyTimeout` bounds pulling and startup. Provider TTL is unsupported; use
   `IdleTimeout` and `MaxLifetime`.
 
-Use normal `run.State` reference persistence. Concurrent runs of the same session
+Use normal `RunState.ToolState` reference persistence. Concurrent runs of the same session
 remain unsupported; provider conflict recovery does not serialize tool execution.
 
 ## Idle containers

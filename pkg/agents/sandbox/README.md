@@ -7,11 +7,11 @@ extending, and publishing it.
 All backends implement one contract:
 
 ```
-Tool → Acquire(run.State)
+Tool → Acquire(RunState.ToolState)
          reference present → Provider.Connect
          reference absent  → Provider.Create
       → Exec
-      → StateUpdates → next tool call and persisted run.State
+      → ToolStateUpdates → next tool call and persisted RunState.ToolState
 
 Backend: Docker     → Engine exec
          Kubernetes → API server exec
@@ -20,7 +20,7 @@ Backend: Docker     → Engine exec
 ```
 
 `Provider` owns infrastructure, readiness, routing, and authentication.
-`run.State[sandbox.StateKey]` is the authoritative resource reference. There is
+`RunState.ToolState[sandbox.StateKey]` is the authoritative resource reference. There is
 no separate binding store, provisioning mutex, or tool preparation phase.
 Middleware and approval run before the tool can provision compute.
 
@@ -151,7 +151,7 @@ access; that application-specific tool is not a portable replacement for Exec.
 ## Conversation lifetime and migration
 
 Missing compute is an error, not an implicit replacement. To reset a sandbox,
-call `Delete(reference)` and explicitly clear `run.State[sandbox.StateKey]`.
+call `Delete(reference)` and explicitly clear `RunState.ToolState[sandbox.StateKey]`.
 The next acquisition can create fresh compute. E2B sandboxes pause when their TTL
 runs out, keeping files and processes, and reconnecting resumes a paused sandbox
 or extends a running one for another TTL. E2B keeps paused sandboxes until they

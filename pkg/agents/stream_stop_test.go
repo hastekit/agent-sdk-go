@@ -161,7 +161,7 @@ func TestAgentLoop_StopDuringStreamingEndsTheRun(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, broker, nil, nil)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-stream-stop",
 		StreamID:  "stream-stop",
 		Message:   userMessage("say something long"),

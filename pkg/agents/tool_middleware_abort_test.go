@@ -186,7 +186,7 @@ func TestAgentLoop_MiddlewareErrorFailsTheRun(t *testing.T) {
 	}).WithLLM(llm)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-middleware-abort",
 		StreamID:  "middleware-abort-stream",
 		Message:   userMessage("search for something"),

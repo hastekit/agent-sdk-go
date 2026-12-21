@@ -132,6 +132,9 @@ func DefaultRetryable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	if _, declined := llm.AsDeclined(err); declined {
+		return false
+	}
 
 	if apiErr, ok := llm.AsAPIError(err); ok {
 		return RetryableStatus(apiErr.StatusCode)

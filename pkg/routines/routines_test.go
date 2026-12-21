@@ -17,16 +17,17 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 type fakeExecutor struct {
 	execute func(context.Context, Routine, Run) error
 }
 
-func (*fakeExecutor) HasAgent(_ context.Context, _ string, name string) (bool, error) {
+func (*fakeExecutor) HasAgent(_ context.Context, _ principal.Principal, name string) (bool, error) {
 	return name == "assistant", nil
 }
-func (*fakeExecutor) AgentNames(context.Context, string) ([]string, error) {
+func (*fakeExecutor) AgentNames(context.Context, principal.Principal) ([]string, error) {
 	return []string{"assistant"}, nil
 }
 func (f *fakeExecutor) Execute(ctx context.Context, r Routine, run Run) error {
@@ -65,7 +66,7 @@ func due(t *testing.T, s Store) Routine {
 	at := time.Now().Add(time.Hour)
 	d := definition()
 	d.Schedule = Schedule{At: &at}
-	r, err := NewService(s, &fakeExecutor{}).Create(context.Background(), "tenant", d)
+	r, err := NewService(s, &fakeExecutor{}).Create(context.Background(), principal.Principal{Namespace: "tenant"}, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,14 +114,14 @@ func startScheduler(t *testing.T, s Scheduler) func() {
 }
 func state(t *testing.T, s Scheduler, r Routine) RoutineState {
 	t.Helper()
-	v, err := s.Status(context.Background(), r.Namespace, r.ID)
+	v, err := s.Status(context.Background(), r.Principal, r.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return v
 }
 func completed(s Scheduler, r Routine) bool {
-	v, err := s.Status(context.Background(), r.Namespace, r.ID)
+	v, err := s.Status(context.Background(), r.Principal, r.ID)
 	return err == nil && v.LastRun != nil
 }
 
@@ -142,12 +143,12 @@ func TestScheduleValidationAndTimezone(t *testing.T) {
 	svc := NewService(testStore(t), &fakeExecutor{})
 	d := definition()
 	d.Schedule = Schedule{At: &now}
-	if _, err := svc.validate(context.Background(), "default", d, now); !errors.Is(err, ErrInvalid) {
+	if _, err := svc.validate(context.Background(), principal.Principal{Namespace: "default"}, d, now); !errors.Is(err, ErrInvalid) {
 		t.Fatal("past datetime accepted")
 	}
 	d = definition()
 	d.Agent = "missing"
-	if _, err := svc.Create(context.Background(), "tenant", d); !errors.Is(err, ErrInvalid) {
+	if _, err := svc.Create(context.Background(), principal.Principal{Namespace: "tenant"}, d); !errors.Is(err, ErrInvalid) {
 		t.Fatal("unknown agent accepted")
 	}
 }
@@ -163,7 +164,7 @@ func TestJournalRecoveryIsolationCASAndDelete(t *testing.T) {
 		other.Close()
 		t.Fatal("second writer acquired journal")
 	}
-	if _, err := s.Get(ctx, "other", r.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Get(ctx, principal.Principal{Namespace: "other"}, r.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
 	if _, err := s.Save(ctx, r, 0); !errors.Is(err, ErrConflict) {
@@ -171,7 +172,7 @@ func TestJournalRecoveryIsolationCASAndDelete(t *testing.T) {
 	}
 	original := *r.Schedule.At
 	*r.Schedule.At = time.Time{}
-	stored, _ := s.Get(ctx, r.Namespace, r.ID)
+	stored, _ := s.Get(ctx, principal.Principal{Namespace: r.Principal.Namespace}, r.ID)
 	if !stored.Schedule.At.Equal(original) {
 		t.Fatal("store aliases caller memory")
 	}
@@ -185,11 +186,11 @@ func TestJournalRecoveryIsolationCASAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err = s.Get(ctx, r.Namespace, r.ID)
+	stored, err = s.Get(ctx, principal.Principal{Namespace: r.Principal.Namespace}, r.ID)
 	if err != nil || !stored.Schedule.At.Equal(original) {
 		t.Fatalf("replay: %+v %v", stored, err)
 	}
-	if err := s.Delete(ctx, r.Namespace, r.ID, stored.Version); err != nil {
+	if err := s.Delete(ctx, principal.Principal{Namespace: r.Principal.Namespace}, r.ID, stored.Version); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.Close()
@@ -198,7 +199,7 @@ func TestJournalRecoveryIsolationCASAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	rows, _ := s.List(ctx, "")
+	rows, _ := s.List(ctx, principal.Principal{})
 	if len(rows) != 0 {
 		t.Fatal("deleted routine resurrected")
 	}
@@ -244,7 +245,7 @@ func TestLocalExecutionNeverWritesDefinitionStore(t *testing.T) {
 			t.Fatalf("JSONL contains %s", forbidden)
 		}
 	}
-	persisted, _ := svc.Get(context.Background(), r.Namespace, r.ID)
+	persisted, _ := svc.Get(context.Background(), principal.Principal{Namespace: r.Principal.Namespace}, r.ID)
 	if !persisted.Enabled || persisted.Version != r.Version {
 		t.Fatal("scheduler mutated definition")
 	}
@@ -310,7 +311,7 @@ func TestLocalPauseCancelsAndDeleteRemovesState(t *testing.T) {
 	scheduler := NewLocalScheduler(svc, testStateStore(t), SchedulerConfig{PollInterval: time.Millisecond})
 	startScheduler(t, scheduler)
 	<-started
-	if _, err := svc.SetEnabled(context.Background(), r.Namespace, r.ID, false); err != nil {
+	if _, err := svc.SetEnabled(context.Background(), principal.Principal{Namespace: r.Principal.Namespace}, r.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -319,14 +320,14 @@ func TestLocalPauseCancelsAndDeleteRemovesState(t *testing.T) {
 		t.Fatal("pause did not cancel")
 	}
 	await(t, func() bool {
-		v, err := scheduler.Status(context.Background(), r.Namespace, r.ID)
+		v, err := scheduler.Status(context.Background(), r.Principal, r.ID)
 		return err == nil && v.DefinitionVersion > r.Version && v.Pending == nil && v.NextRunAt.IsZero()
 	})
-	if err := svc.Delete(context.Background(), r.Namespace, r.ID); err != nil {
+	if err := svc.Delete(context.Background(), principal.Principal{Namespace: r.Principal.Namespace}, r.ID); err != nil {
 		t.Fatal(err)
 	}
 	await(t, func() bool {
-		_, err := scheduler.Status(context.Background(), r.Namespace, r.ID)
+		_, err := scheduler.Status(context.Background(), r.Principal, r.ID)
 		return errors.Is(err, ErrNotFound)
 	})
 }
@@ -358,7 +359,7 @@ func TestLocalRecoveryAndTimeout(t *testing.T) {
 }
 func TestCronCatchUpAndExhaustedRecovery(t *testing.T) {
 	store := testStore(t)
-	r, err := NewService(store, &fakeExecutor{}).Create(context.Background(), "tenant", definition())
+	r, err := NewService(store, &fakeExecutor{}).Create(context.Background(), principal.Principal{Namespace: "tenant"}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +373,7 @@ func TestCronCatchUpAndExhaustedRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := scheduler.engine.backend.Save(context.Background(), key(r.Namespace, r.ID), entry); err != nil {
+	if err := scheduler.engine.backend.Save(context.Background(), key(r.Principal.Namespace, r.ID), entry); err != nil {
 		t.Fatal(err)
 	}
 	if err := release(); err != nil {
@@ -399,11 +400,11 @@ func TestServiceRejectsMultipleSchedulers(t *testing.T) {
 }
 func TestHTTPAndToolsShareServiceAndNamespace(t *testing.T) {
 	svc := NewService(testStore(t), &fakeExecutor{})
-	handler := NewHTTPHandler(svc, HTTPConfig{NamespaceResolver: func(r *http.Request) (string, error) {
+	handler := NewHTTPHandler(svc, HTTPConfig{PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
 		if r.Header.Get("X-Tenant") == "denied" {
-			return "", errors.New("denied")
+			return agents.Principal{}, errors.New("denied")
 		}
-		return r.Header.Get("X-Tenant"), nil
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
 	}})
 	request := func(method, path, tenant, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -435,17 +436,17 @@ func TestHTTPAndToolsShareServiceAndNamespace(t *testing.T) {
 	for _, tool := range []agents.Tool{factory.PauseRoutineTool(), factory.CreateRoutineTool()} {
 		name := tool.GetToolDescriptor().ToolUnion.OfFunction.Name
 		if name == "routines_pause" {
-			call := &agents.ToolCall{Namespace: "other", FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q}`, r.ID)}}
+			call := &agents.ToolCall{Principal: agents.Principal{Namespace: "other"}, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q}`, r.ID)}}
 			if _, err := tool.Execute(context.Background(), call); !errors.Is(err, ErrNotFound) {
 				t.Fatal(err)
 			}
-			call.Namespace = "tenant"
+			call.Principal.Namespace = "tenant"
 			if _, err := tool.Execute(context.Background(), call); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if name == "routines_create" {
-			call := &agents.ToolCall{Namespace: "tenant", FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"routine":%s}`, b)}}
+			call := &agents.ToolCall{Principal: agents.Principal{Namespace: "tenant"}, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"routine":%s}`, b)}}
 			if _, err := tool.Execute(context.Background(), call); err != nil {
 				t.Fatal(err)
 			}
@@ -455,7 +456,7 @@ func TestHTTPAndToolsShareServiceAndNamespace(t *testing.T) {
 			}
 		}
 	}
-	got, _ := svc.Get(context.Background(), "tenant", r.ID)
+	got, _ := svc.Get(context.Background(), principal.Principal{Namespace: "tenant"}, r.ID)
 	if got.Enabled {
 		t.Fatal("tool failed to pause")
 	}
@@ -480,7 +481,9 @@ func TestSchedulerStatusAPIAndToolIsolation(t *testing.T) {
 	scheduler := NewLocalScheduler(svc, testStateStore(t), SchedulerConfig{PollInterval: time.Millisecond})
 	startScheduler(t, scheduler)
 	await(t, func() bool { return completed(scheduler, r) })
-	handler := NewHTTPHandler(svc, HTTPConfig{Scheduler: scheduler, NamespaceResolver: func(r *http.Request) (string, error) { return r.Header.Get("X-Tenant"), nil }})
+	handler := NewHTTPHandler(svc, HTTPConfig{Scheduler: scheduler, PrincipalResolver: func(r *http.Request) (agents.Principal, error) {
+		return agents.Principal{Namespace: r.Header.Get("X-Tenant")}, nil
+	}})
 	for _, ns := range []string{"tenant", "other"} {
 		req := httptest.NewRequest("GET", "/routines/"+r.ID+"/status", nil)
 		req.Header.Set("X-Tenant", ns)
@@ -495,12 +498,12 @@ func TestSchedulerStatusAPIAndToolIsolation(t *testing.T) {
 		}
 	}
 	tool := Tools(svc, scheduler).GetRoutineStatusTool()
-	call := &agents.ToolCall{Namespace: "tenant", FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q}`, r.ID)}}
+	call := &agents.ToolCall{Principal: agents.Principal{Namespace: "tenant"}, FunctionCallMessage: &responses.FunctionCallMessage{Arguments: fmt.Sprintf(`{"id":%q}`, r.ID)}}
 	result, err := tool.Execute(context.Background(), call)
 	if err != nil || !strings.Contains(*result.Output.OfString, "succeeded") {
 		t.Fatal(result, err)
 	}
-	call.Namespace = "other"
+	call.Principal.Namespace = "other"
 	if _, err = tool.Execute(context.Background(), call); !errors.Is(err, ErrNotFound) {
 		t.Fatal("cross-namespace tool exposed status", err)
 	}

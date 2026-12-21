@@ -38,7 +38,7 @@ import (
 // may repeat the wait without the remote agent hearing anything twice.
 //
 // A wait records how it ended in the run's state as its result is taken up
-// (BackgroundResult.StateUpdates), which is how the next call tells a task
+// (BackgroundResult.ToolStateUpdates), which is how the next call tells a task
 // still being waited for from one whose answer came, and from one the wait
 // had to give up: that one it looks in on, and waits for again.
 type AsyncRemoteAgentTool struct {
@@ -201,7 +201,7 @@ func (t *AsyncRemoteAgentTool) Execute(ctx context.Context, params *ToolCall) (*
 			text = name + " has just stopped its current task to wait for something from this side, and what it needs is about to arrive on its own. This message was not sent: call this tool again once that has arrived."
 		}
 		response := ToolCallResult(params, withRemoteThreadID(text, conv))
-		response.StateUpdates = conv.leaving(outcome, conv.open)
+		response.ToolStateUpdates = conv.leaving(outcome, conv.open)
 		return response, nil
 
 	case remoteStarted:
@@ -220,7 +220,7 @@ func (t *AsyncRemoteAgentTool) Execute(ctx context.Context, params *ToolCall) (*
 				name + " is working on that task, in the background; its answer will arrive on its own when it is done, so carry on rather than waiting."
 		}
 		response := ToolCallResult(params, withRemoteThreadID(text, conv))
-		response.StateUpdates = conv.kept(outcome, remoteOpenTask{id: outcome.taskID, background: true})
+		response.ToolStateUpdates = conv.kept(outcome, remoteOpenTask{id: outcome.taskID, background: true})
 		// The wait is this call's, not the remote task's: a task that stops
 		// for an answer is waited for again by the call that gives it.
 		response.TaskID = callDerivedID(params)
@@ -229,7 +229,7 @@ func (t *AsyncRemoteAgentTool) Execute(ctx context.Context, params *ToolCall) (*
 	}
 
 	response := ToolCallResult(params, t.result(outcome, conv))
-	response.StateUpdates = conv.kept(outcome, openAfter(outcome))
+	response.ToolStateUpdates = conv.kept(outcome, openAfter(outcome))
 	return response, nil
 }
 
@@ -253,13 +253,16 @@ func (t *AsyncRemoteAgentTool) AwaitTask(ctx context.Context, task BackgroundTas
 	call := &ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{ID: task.CallID, CallID: task.CallID, Name: task.ToolName},
 		AgentName:           task.AgentName,
-		Namespace:           task.Namespace,
-		ThreadID:            task.ThreadID,
-		GroupID:             task.GroupID,
-		SessionID:           task.SessionID,
-		StreamID:            task.TaskStreamID,
-		RunContext:          task.RunContext,
-		Progress:            progress,
+
+		ThreadID:       task.ThreadID,
+		GroupID:        task.GroupID,
+		ConversationID: task.ConversationID,
+		StreamID:       task.TaskStreamID,
+		ForwardedProps: task.ForwardedProps,
+		Context:        task.Context,
+		Principal:      task.Principal,
+		AppState:       task.AppState,
+		Progress:       progress,
 	}
 
 	// How the wait leaves the task, for the next call to read: the wait is
@@ -278,7 +281,7 @@ func (t *AsyncRemoteAgentTool) AwaitTask(ctx context.Context, task BackgroundTas
 		case a2a.TaskStateAuthRequired:
 			kind = remoteWaitAuth
 		}
-		return BackgroundResult{Output: BackgroundText(t.result(outcome, conv)), StateUpdates: left(kind)}, nil
+		return BackgroundResult{Output: BackgroundText(t.result(outcome, conv)), ToolStateUpdates: left(kind)}, nil
 	}
 	if ctx.Err() != nil {
 		return BackgroundResult{}, ctx.Err()
@@ -296,7 +299,7 @@ func (t *AsyncRemoteAgentTool) AwaitTask(ctx context.Context, task BackgroundTas
 	if errors.As(err, &reported) {
 		text, kind = string(reported), remoteWaitDone
 	}
-	return BackgroundResult{Output: BackgroundText(withRemoteThreadID(text, conv)), StateUpdates: left(kind)}, nil
+	return BackgroundResult{Output: BackgroundText(withRemoteThreadID(text, conv)), ToolStateUpdates: left(kind)}, nil
 }
 
 // withRemoteThreadID adds the thread ID the model continues conv by, when it

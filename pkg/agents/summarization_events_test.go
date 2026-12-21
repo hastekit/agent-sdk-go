@@ -11,6 +11,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/agui"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,13 +19,18 @@ type eventSummarizer struct {
 	enabled       bool
 	decisionError error
 	run           func(context.Context, []history.Message) (*history.SummaryResult, error)
+	// runWith is run with whom the loop said the summary is for.
+	runWith func(context.Context, principal.Principal, []history.Message) (*history.SummaryResult, error)
 }
 
 func (s eventSummarizer) ShouldSummarize(context.Context, map[string]string, []history.Message, int) (bool, error) {
 	return s.enabled, s.decisionError
 }
 
-func (s eventSummarizer) Summarize(ctx context.Context, _ map[string]string, messages []history.Message, _ int) (*history.SummaryResult, error) {
+func (s eventSummarizer) Summarize(ctx context.Context, who principal.Principal, _ map[string]string, messages []history.Message, _ int) (*history.SummaryResult, error) {
+	if s.runWith != nil {
+		return s.runWith(ctx, who, messages)
+	}
 	return s.run(ctx, messages)
 }
 
@@ -51,11 +57,20 @@ func TestSummarizationEventsStreamAndReplay(t *testing.T) {
 					if mode == "noop" {
 						return nil, nil
 					}
-					return &history.SummaryResult{MessagesToKeep: messages}, nil
+					// Cut everything but the newest turn.
+					return &history.SummaryResult{MessagesToKeep: messages[len(messages)-1:]}, nil
 				}}
 			}
-			llm := &scriptedLLM{script: []*responses.Response{textResponse("done")}}
+			llm := &scriptedLLM{script: []*responses.Response{textResponse("done"), textResponse("done")}}
 			a := newScriptedAgent("test", llm, manager, broker, nil, nil)
+			if mode == "compacted" {
+				// An earlier turn, so there is something to cut.
+				summarizer := manager.Summarizer
+				manager.Summarizer = nil
+				_, err := a.ExecuteLocal(ctx, &agents.AgentInput{ThreadID: "thread", StreamID: "earlier", Message: userMessage("hi")})
+				require.NoError(t, err)
+				manager.Summarizer = summarizer
+			}
 			_, err := a.ExecuteLocal(ctx, &agents.AgentInput{ThreadID: "thread", StreamID: "stream", Message: userMessage("hello")})
 			if mode == "failed" || mode == "decision_error" {
 				require.ErrorIs(t, err, failure)

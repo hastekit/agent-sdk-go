@@ -75,10 +75,10 @@ type AgentFixture struct {
 	Config   agentconfig.Config
 }
 
-// Agent resolves name for namespace through the fixture's Registry and builds
-// it, returning agentconfig.ErrNotFound for a name the namespace cannot run.
-func (f *AgentFixture) Agent(ctx context.Context, namespace, name string) (*agents.Agent, error) {
-	agent, ok, err := f.Registry.Agent(ctx, namespace, name)
+// Agent resolves name for who through the fixture's Registry and builds it,
+// returning agentconfig.ErrNotFound for a name who's namespace cannot run.
+func (f *AgentFixture) Agent(ctx context.Context, who agents.Principal, name string) (*agents.Agent, error) {
+	agent, ok, err := f.Registry.Agent(ctx, who, name)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ func NewAgentFixture(t *testing.T, runtime agentconfig.Runtime, broker agents.St
 // after the worker started.
 func (f *AgentFixture) AddConfig(t *testing.T) {
 	t.Helper()
-	_, err := f.Store.Put(context.Background(), FixtureNamespace, f.Config)
+	_, err := f.Store.Put(context.Background(), agents.Principal{Namespace: FixtureNamespace}, f.Config)
 	require.NoError(t, err)
 }
 

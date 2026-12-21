@@ -39,17 +39,8 @@ func publishInputMessages(publish func(*responses.ResponseChunk), bundles ...his
 			if text == "" && len(parts) == 0 {
 				continue
 			}
-			if id == "" {
-				// Every message needs an id of its own: it is what lets the
-				// client that sent this turn recognise its own echo, and what
-				// keeps two turns from being folded into one. The bundle's id
-				// and the position within it, rather than a fresh uuid, so a
-				// workflow replaying this announces the same turn twice under
-				// the same name instead of two.
-				if bundle.ID == "" {
-					continue
-				}
-				id = fmt.Sprintf("%s#%d", bundle.ID, i)
+			if id = InputMessageID(bundle, i, id); id == "" {
+				continue
 			}
 			publish(&responses.ResponseChunk{
 				OfInputMessage: &responses.ChunkInputMessage[constants.ChunkTypeInputMessage]{
@@ -62,6 +53,15 @@ func publishInputMessages(publish func(*responses.ResponseChunk), bundles ...his
 			})
 		}
 	}
+}
+
+// InputMessageID is the id clients know bundle's i-th message by, on the stream
+// and in the stored transcript alike; empty when neither has an id.
+func InputMessageID(bundle history.Message, i int, own string) string {
+	if own != "" || bundle.ID == "" {
+		return own
+	}
+	return fmt.Sprintf("%s#%d", bundle.ID, i)
 }
 
 // inputMessageText flattens an authored turn to id, role and text.

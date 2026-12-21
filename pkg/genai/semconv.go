@@ -77,6 +77,7 @@ const (
 	OpTranscription   = "transcription"
 	OpImageGeneration = "image_generation"
 	OpImageEdit       = "image_edit"
+	OpDecision        = "decision"
 	OpExecuteTool     = "execute_tool"
 	OpInvokeAgent     = "invoke_agent"
 )
@@ -93,4 +94,5 @@ const (
 	RequestTypeTranscription   = "Transcription"
 	RequestTypeImageGeneration = "ImageGeneration"
 	RequestTypeImageEdit       = "ImageEdit"
+	RequestTypeDecision        = "Decision"
 )

@@ -2,6 +2,7 @@ package agentstate
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"time"
 
@@ -63,6 +64,17 @@ type RunState struct {
 	QueuedMessages   []messages.Message `json:"queued_messages,omitempty"`
 	TraceID          string             `json:"traceid"`
 
+	// ActivatedDeferredTools are the deferred tools a ToolSearch call made
+	// available, in the order they were activated. They stay available for
+	// the rest of the thread.
+	ActivatedDeferredTools []string `json:"activated_deferred_tools,omitempty"`
+
+	// ToolState holds what the SDK's own tools keep for the thread, by a key
+	// each tool owns: a sub-agent's thread, a sandbox, a paused workflow, an
+	// elicitation. Tools write it through ToolCallResponse.ToolStateUpdates.
+	// Nothing a client sends reaches it.
+	ToolState map[string]string `json:"tool_state,omitempty"`
+
 	// PendingTools is a work list of tools to be executed immediately
 	PendingToolCalls []responses.FunctionCallMessage `json:"pending_tool_calls,omitempty"`
 
@@ -98,6 +110,22 @@ type RunState struct {
 	// sentence in the transcript, which is no use to a page that has just
 	// loaded and wants to say that something is still running.
 	BackgroundTasks map[string]BackgroundTask `json:"background_tasks,omitempty"`
+
+	// Compaction is the thread's compacted view of history, carried from run
+	// to run. Nil until the summarizer first cuts.
+	Compaction *Compaction `json:"compaction,omitempty"`
+
+	// Routes holds the run's routing choice for each agent that routed, so
+	// every call of the run after the first goes to the same model.
+	Routes map[string]responses.Routing `json:"routes,omitempty"`
+}
+
+// Compaction replaces every bundle through ThroughMessageID with Summary (or
+// drops them, when Summary is nil) in what the model is sent. History itself
+// is never rewritten.
+type Compaction struct {
+	ThroughMessageID string            `json:"through_message_id"`
+	Summary          *messages.Message `json:"summary,omitempty"`
 }
 
 // BackgroundTask is one tool call that outlived the call that started it: the
@@ -146,6 +174,47 @@ func (s *RunState) AddBackgroundTask(task BackgroundTask) {
 // The list is what the thread is still waiting on, carried from run to run, so
 // something has to take entries out of it or a thread would report a task as
 // working forever.
+// ApplyToolState writes updates into ToolState; an empty value removes its key.
+func (s *RunState) ApplyToolState(updates map[string]string) {
+	for key, value := range updates {
+		if value == "" {
+			delete(s.ToolState, key)
+			continue
+		}
+		if s.ToolState == nil {
+			s.ToolState = map[string]string{}
+		}
+		s.ToolState[key] = value
+	}
+}
+
+// ActivateDeferredTools adds names to ActivatedDeferredTools, skipping any
+// already there.
+func (s *RunState) ActivateDeferredTools(names ...string) {
+	for _, name := range names {
+		if name != "" && !slices.Contains(s.ActivatedDeferredTools, name) {
+			s.ActivatedDeferredTools = append(s.ActivatedDeferredTools, name)
+		}
+	}
+}
+
+// Clone returns a copy of s that shares nothing with it, for code that may
+// read it but must not change the run's.
+func (s *RunState) Clone() *RunState {
+	if s == nil {
+		return nil
+	}
+	data, err := json.Marshal(s)
+	if err != nil {
+		return nil
+	}
+	var clone RunState
+	if err := json.Unmarshal(data, &clone); err != nil {
+		return nil
+	}
+	return &clone
+}
+
 func (s *RunState) CompleteBackgroundTask(taskID string) {
 	if s == nil || taskID == "" {
 		return
@@ -398,6 +467,22 @@ func (s *RunState) ToMeta(opts ...MetaOption) map[string]any {
 		runStateMap["background_tasks"] = s.BackgroundTasks
 	}
 
+	if len(s.ActivatedDeferredTools) > 0 {
+		runStateMap["activated_deferred_tools"] = s.ActivatedDeferredTools
+	}
+
+	if len(s.ToolState) > 0 {
+		runStateMap["tool_state"] = s.ToolState
+	}
+
+	if s.Compaction != nil {
+		runStateMap["compaction"] = s.Compaction
+	}
+
+	if len(s.Routes) > 0 {
+		runStateMap["routes"] = s.Routes
+	}
+
 	meta := map[string]any{"run_state": runStateMap}
 	if !s.StartedAt.IsZero() {
 		meta[StartedAtMetaKey] = s.StartedAt.UTC().Format(time.RFC3339Nano)
@@ -564,6 +649,21 @@ func LoadRunStateFromMeta(meta map[string]any) *RunState {
 		}
 	}
 
+	if compaction, ok := runStateData["compaction"]; ok {
+		if b, err := sonic.Marshal(compaction); err == nil {
+			var c Compaction
+			if sonic.Unmarshal(b, &c) == nil && c.ThroughMessageID != "" {
+				state.Compaction = &c
+			}
+		}
+	}
+
+	if routes, ok := runStateData["routes"]; ok {
+		if b, err := sonic.Marshal(routes); err == nil {
+			_ = sonic.Unmarshal(b, &state.Routes)
+		}
+	}
+
 	if backgroundTasks, ok := runStateData["background_tasks"]; ok {
 		backgroundTasksBytes, err := sonic.Marshal(backgroundTasks)
 		if err == nil {
@@ -590,6 +690,18 @@ func LoadRunStateFromMeta(meta map[string]any) *RunState {
 
 	if lastAgentName, ok := runStateData["last_agent_name"].(string); ok {
 		state.LastAgentName = lastAgentName
+	}
+
+	if activated, ok := runStateData["activated_deferred_tools"]; ok {
+		if data, err := sonic.Marshal(activated); err == nil {
+			_ = sonic.Unmarshal(data, &state.ActivatedDeferredTools)
+		}
+	}
+
+	if toolState, ok := runStateData["tool_state"]; ok {
+		if data, err := sonic.Marshal(toolState); err == nil {
+			_ = sonic.Unmarshal(data, &state.ToolState)
+		}
 	}
 
 	return state

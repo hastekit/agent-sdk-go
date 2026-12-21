@@ -87,7 +87,7 @@ func TestTemporalWorkflowWithoutAStreamPublishesNothing(t *testing.T) {
 		env.RegisterWorkflowWithOptions(fn, workflow.RegisterOptions{Name: name})
 	}
 	env.ExecuteWorkflow("quiet_AgentWorkflow", &agents.AgentInput{
-		Namespace: "tenant", ThreadID: "thread",
+		Principal: agents.Principal{Namespace: "tenant"}, ThreadID: "thread",
 		Message: messages.New("user", []responses.InputMessageUnion{responses.UserMessage("hi")}),
 	})
 	require.NoError(t, env.GetWorkflowError())

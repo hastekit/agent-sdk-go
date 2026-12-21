@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
@@ -17,7 +19,7 @@ func TestHandlerReportsOAuthConnectionAndDisconnectForgetsIt(t *testing.T) {
 	require.NoError(t, store.Put(t.Context(), "alice", config))
 	require.NoError(t, store.Put(t.Context(), "alice", ServerConfig{Name: "docs", Endpoint: "https://docs.example/mcp"}))
 	provider := authorizationProvider(t)
-	alice := WithNamespaceResolver(func(*http.Request) (string, error) { return "alice", nil })
+	alice := WithPrincipalResolver(func(*http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "alice"}, nil })
 	list := func(handler http.Handler) map[string]ConnectorInfo {
 		t.Helper()
 		recorder := httptest.NewRecorder()
@@ -43,12 +45,12 @@ func TestHandlerReportsOAuthConnectionAndDisconnectForgetsIt(t *testing.T) {
 	stored := config
 	stored.Namespace = "alice"
 	key := OAuthCredentialKey(stored)
-	require.NoError(t, provider.store.Save(t.Context(), "alice", key, &oauth2.Token{AccessToken: "alice-token"}))
+	require.NoError(t, provider.store.Save(t.Context(), principal.Principal{Namespace: "alice"}, key, &oauth2.Token{AccessToken: "alice-token"}))
 	require.True(t, *list(handler)["mail"].Connected)
 
 	// A host deleting the server disconnects it first, forgetting the user's grant.
-	require.NoError(t, provider.Disconnect(t.Context(), "alice", stored))
-	_, err := provider.store.Load(t.Context(), "alice", key)
+	require.NoError(t, provider.Disconnect(t.Context(), principal.Principal{Namespace: "alice"}, stored))
+	_, err := provider.store.Load(t.Context(), principal.Principal{Namespace: "alice"}, key)
 	require.ErrorIs(t, err, ErrCredentialNotFound)
 	require.False(t, *list(handler)["mail"].Connected)
 	require.NoError(t, store.Delete(t.Context(), "alice", "mail"))

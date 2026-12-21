@@ -2,6 +2,7 @@ package temporal_runtime
 
 import (
 	"context"
+
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"go.temporal.io/sdk/workflow"
 )
@@ -10,15 +11,13 @@ import (
 type TemporalMCPToolProxy struct {
 	workflowCtx workflow.Context
 	prefix      string
-	runContext  map[string]any
 	*agents.BaseTool
 }
 
-func NewTemporalMCPToolProxy(workflowCtx workflow.Context, prefix string, runContext map[string]any, baseTool agents.BaseTool) *TemporalMCPToolProxy {
+func NewTemporalMCPToolProxy(workflowCtx workflow.Context, prefix string, baseTool agents.BaseTool) *TemporalMCPToolProxy {
 	return &TemporalMCPToolProxy{
 		workflowCtx: workflowCtx,
 		prefix:      prefix,
-		runContext:  runContext,
 		BaseTool:    &baseTool,
 	}
 }
@@ -31,5 +30,5 @@ func (t *TemporalMCPToolProxy) Execute(ctx context.Context, params *agents.ToolC
 func (t *TemporalMCPToolProxy) startActivity(params *agents.ToolCall) workflow.Future {
 	// The tool goes with the call: the activity side would otherwise have to
 	// find it by name, and the name it has is the model-facing one.
-	return workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_ExecuteMCPToolActivity", t.BaseTool, params, t.runContext)
+	return workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_ExecuteMCPToolActivity", t.BaseTool, params)
 }

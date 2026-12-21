@@ -28,7 +28,7 @@ edges:
 			require.NoError(t, err)
 			model := &scriptedLLM{script: []*responses.Response{toolCallResponse("workflow-call", "review", "{}"), textResponse("done")}}
 			agent := newScriptedAgent("main", model, nil, nil, []agents.Tool{tool}, nil)
-			out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "workflow-" + action, Message: userMessage("run review")})
+			out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "workflow-" + action, Message: userMessage("run review")})
 			requireStatus(t, out, agentstate.RunStatusPaused)
 			require.Len(t, out.Interrupts, 1)
 			id := out.Interrupts[0].FunctionCallMessage.CallID
@@ -39,7 +39,7 @@ edges:
 			} else {
 				rejected = append(rejected, id)
 			}
-			out = runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "workflow-" + action, PreviousRunID: out.RunID, Message: approvalMessage(approved, rejected)})
+			out = runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "workflow-" + action, PreviousRunID: out.RunID, Message: approvalMessage(approved, rejected)})
 			requireStatus(t, out, agentstate.RunStatusCompleted)
 			word := "approved-workflow"
 			if action == "reject" {
