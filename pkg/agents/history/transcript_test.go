@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,10 +18,10 @@ func summarizedThread(t *testing.T) *InMemoryConversationPersistence {
 
 	p := NewInMemoryConversationPersistence()
 	for _, ids := range [][2]string{{"msg-1", ""}, {"msg-2", "msg-1"}, {"msg-3", "msg-2"}} {
-		require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, ids[0], ids[1], "thread-1", "conv-1",
+		require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, ids[0], ids[1], "thread-1", "conv-1",
 			[]Message{newTestMessage(t, "alice", ids[0])}, nil))
 	}
-	require.NoError(t, p.SaveSummary(ctx, "ns", Summary{
+	require.NoError(t, p.SaveSummary(ctx, principal.Principal{Namespace: "ns"}, Summary{
 		ID:                  "summary-1",
 		ThreadID:            "thread-1",
 		SummaryMessage:      newTestMessage(t, "system", "summary of msg-1"),
@@ -43,7 +44,7 @@ func messageIDs(rows []ConversationMessage) []string {
 func TestLoadTranscript_IgnoresTheSummary(t *testing.T) {
 	p := summarizedThread(t)
 
-	rows, err := p.LoadTranscript(t.Context(), "ns", "thread-1")
+	rows, err := p.LoadTranscript(t.Context(), principal.Principal{Namespace: "ns"}, "thread-1")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"msg-1", "msg-2", "msg-3"}, messageIDs(rows))
 }
@@ -53,7 +54,7 @@ func TestLoadTranscript_IgnoresTheSummary(t *testing.T) {
 func TestLoadMessages_SubstitutesTheSummary(t *testing.T) {
 	p := summarizedThread(t)
 
-	rows, err := p.LoadMessages(t.Context(), "ns", "thread-1", "msg-3")
+	rows, err := p.LoadMessages(t.Context(), principal.Principal{Namespace: "ns"}, "thread-1", "msg-3")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"summary-1", "msg-2", "msg-3"}, messageIDs(rows))
 }
@@ -63,7 +64,7 @@ func TestLoadMessages_SubstitutesTheSummary(t *testing.T) {
 func TestLoadTranscript_FallsBackForPlainAdapters(t *testing.T) {
 	p := summarizedThread(t)
 
-	rows, err := LoadTranscript(t.Context(), summaryOnlyAdapter{inner: p}, "ns", "thread-1")
+	rows, err := LoadTranscript(t.Context(), summaryOnlyAdapter{inner: p}, principal.Principal{Namespace: "ns"}, "thread-1")
 	require.NoError(t, err)
 	assert.NotEmpty(t, rows)
 }
@@ -88,22 +89,22 @@ func (a summaryOnlyAdapter) Now(ctx context.Context) time.Time {
 	return a.inner.Now(ctx)
 }
 
-func (a summaryOnlyAdapter) LoadMessages(ctx context.Context, namespace, threadID, previousRunID string) ([]ConversationMessage, error) {
-	return a.inner.LoadMessages(ctx, namespace, threadID, previousRunID)
+func (a summaryOnlyAdapter) LoadMessages(ctx context.Context, who principal.Principal, threadID, previousRunID string) ([]ConversationMessage, error) {
+	return a.inner.LoadMessages(ctx, who, threadID, previousRunID)
 }
 
-func (a summaryOnlyAdapter) SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runID, previousRunID, threadID, conversationID string, msgs []Message, meta map[string]any) error {
-	return a.inner.SaveMessages(ctx, namespace, groupID, parentThreadID, hidden, runID, previousRunID, threadID, conversationID, msgs, meta)
+func (a summaryOnlyAdapter) SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string, hidden bool, runID, previousRunID, threadID, conversationID string, msgs []Message, meta map[string]any) error {
+	return a.inner.SaveMessages(ctx, who, groupID, parentThreadID, hidden, runID, previousRunID, threadID, conversationID, msgs, meta)
 }
 
-func (a summaryOnlyAdapter) SaveSummary(ctx context.Context, namespace string, summary Summary) error {
-	return a.inner.SaveSummary(ctx, namespace, summary)
+func (a summaryOnlyAdapter) SaveSummary(ctx context.Context, who principal.Principal, summary Summary) error {
+	return a.inner.SaveSummary(ctx, who, summary)
 }
 
 func TestLoadTranscript_UnknownThread(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 
-	rows, err := p.LoadTranscript(t.Context(), "ns", "nope")
+	rows, err := p.LoadTranscript(t.Context(), principal.Principal{Namespace: "ns"}, "nope")
 	require.NoError(t, err)
 	assert.Empty(t, rows)
 }

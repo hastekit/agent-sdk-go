@@ -28,19 +28,19 @@ func TestStaticRegistryOffersTheSameAgentsToEveryNamespace(t *testing.T) {
 	writer := agents.NewAgent(&agents.AgentOptions{Name: "writer"})
 	reg := agents.StaticRegistry(codeAgents{"writer": writer, "helper": helper})
 	for _, namespace := range []string{"a", "b"} {
-		agent, ok, err := reg.Agent(t.Context(), namespace, "helper")
+		agent, ok, err := reg.Agent(t.Context(), agents.Principal{Namespace: namespace}, "helper")
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Same(t, helper, agent)
-		names, err := reg.AgentNames(t.Context(), namespace)
+		names, err := reg.AgentNames(t.Context(), agents.Principal{Namespace: namespace})
 		require.NoError(t, err)
 		require.Equal(t, []string{"helper", "writer"}, names, "sorted")
 	}
-	_, ok, err := reg.Agent(t.Context(), "a", "missing")
+	_, ok, err := reg.Agent(t.Context(), agents.Principal{Namespace: "a"}, "missing")
 	require.NoError(t, err)
 	require.False(t, ok)
 
-	_, ok, err = agents.StaticRegistry(nil).Agent(t.Context(), "a", "helper")
+	_, ok, err = agents.StaticRegistry(nil).Agent(t.Context(), agents.Principal{Namespace: "a"}, "helper")
 	require.NoError(t, err)
 	require.False(t, ok, "an empty set holds nothing")
 }

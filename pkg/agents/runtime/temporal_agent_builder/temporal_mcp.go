@@ -18,10 +18,10 @@ const (
 )
 
 // MCPListInput is the MCP listing activity's input: the config's connector
-// picks, the run's scope and its selection.
+// picks, the run's principal and its selection.
 type MCPListInput struct {
 	Connectors map[string]mcpclient.ToolFilter `json:"connectors"`
-	Scope      agents.Scope                    `json:"scope"`
+	Principal  agents.Principal                `json:"principal"`
 	Selection  agents.MCPSelection             `json:"selection,omitempty"`
 }
 
@@ -50,7 +50,7 @@ func (a *AgentBuilder) ListMCPTools(ctx context.Context, in *MCPListInput) (*age
 	if err != nil {
 		return nil, err
 	}
-	return client.ListTools(ctx, &agents.AgentInput{Principal: in.Scope.Principal, ThreadID: in.Scope.ThreadID, ConversationID: in.Scope.ConversationID, MCP: in.Selection})
+	return client.ListTools(ctx, &agents.AgentInput{Principal: in.Principal, MCP: in.Selection})
 }
 
 // ExecuteMCPTool calls one listed tool through the same filtered client, so a
@@ -75,11 +75,11 @@ func newMCPClientProxy(ctx workflow.Context, connectors map[string]mcpclient.Too
 	return &mcpClientProxy{ctx: ctx, connectors: connectors}
 }
 
-func (c *mcpClientProxy) ListTools(_ context.Context, scope agents.Scope, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+func (c *mcpClientProxy) ListTools(_ context.Context, who agents.Principal, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
 	if len(selection) > 1 {
 		return nil, nil, errors.New("MCP listing accepts at most one selection")
 	}
-	input := &MCPListInput{Connectors: c.connectors, Scope: scope}
+	input := &MCPListInput{Connectors: c.connectors, Principal: who}
 	if len(selection) == 1 {
 		input.Selection = selection[0]
 	}

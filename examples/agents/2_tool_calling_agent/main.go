@@ -73,7 +73,7 @@ func main() {
 				responses.UserMessage("Hello! Can you get my name for user_id '123'?"),
 			},
 		},
-		Namespace:     "default",
+		Principal:     agents.Principal{Namespace: "default"},
 		ThreadID:      "",
 		PreviousRunID: "",
 	})

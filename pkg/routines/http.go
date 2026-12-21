@@ -33,7 +33,7 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 		config.MaxBodyBytes = 1 << 20
 	}
 	mux := http.NewServeMux()
-	wrapAs := func(fn func(http.ResponseWriter, *http.Request, string, principal.Principal)) http.HandlerFunc {
+	wrap := func(fn func(http.ResponseWriter, *http.Request, principal.Principal)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			var who principal.Principal
 			if config.PrincipalResolver != nil {
@@ -43,11 +43,8 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 					return
 				}
 			}
-			fn(w, r, namespace(who.Namespace), who)
+			fn(w, r, owner(who))
 		}
-	}
-	wrap := func(fn func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
-		return wrapAs(func(w http.ResponseWriter, r *http.Request, ns string, _ principal.Principal) { fn(w, r, ns) })
 	}
 	decode := func(w http.ResponseWriter, r *http.Request, d any) bool {
 		r.Body = http.MaxBytesReader(w, r.Body, config.MaxBodyBytes)
@@ -63,14 +60,14 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 		}
 		return true
 	}
-	mux.HandleFunc("GET /routines", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
-		v, err := service.List(r.Context(), ns)
+	mux.HandleFunc("GET /routines", wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+		v, err := service.List(r.Context(), who)
 		respond(w, 200, v, err)
 	}))
-	mux.HandleFunc("GET /routines/agents", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
+	mux.HandleFunc("GET /routines/agents", wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
 		names := []string{}
 		if lister, ok := service.executor.(AgentLister); ok {
-			listed, err := lister.AgentNames(r.Context(), namespace(ns))
+			listed, err := lister.AgentNames(r.Context(), who)
 			if err != nil {
 				writeJSON(w, 500, map[string]string{"error": "unable to list agents"})
 				return
@@ -79,55 +76,55 @@ func NewHTTPHandler(service *Service, config HTTPConfig) http.Handler {
 		}
 		writeJSON(w, 200, names)
 	}))
-	mux.HandleFunc("POST /routines", wrapAs(func(w http.ResponseWriter, r *http.Request, ns string, who principal.Principal) {
+	mux.HandleFunc("POST /routines", wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
 		var d Definition
 		if !decode(w, r, &d) {
 			return
 		}
-		v, err := service.Create(r.Context(), ns, who, d)
+		v, err := service.Create(r.Context(), who, d)
 		respond(w, 201, v, err)
 	}))
 	if config.Scheduler != nil {
-		mux.HandleFunc("POST /routines/{id}/run", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
-			if _, err := service.Get(r.Context(), ns, r.PathValue("id")); err != nil {
+		mux.HandleFunc("POST /routines/{id}/run", wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+			if _, err := service.Get(r.Context(), who, r.PathValue("id")); err != nil {
 				respond(w, 202, nil, err)
 				return
 			}
-			run, err := config.Scheduler.RunNow(r.Context(), ns, r.PathValue("id"))
+			run, err := config.Scheduler.RunNow(r.Context(), who, r.PathValue("id"))
 			respond(w, http.StatusAccepted, run, err)
 		}))
-		mux.HandleFunc("POST /routines/{id}/stop", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
-			run, err := config.Scheduler.StopRun(r.Context(), ns, r.PathValue("id"))
+		mux.HandleFunc("POST /routines/{id}/stop", wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+			run, err := config.Scheduler.StopRun(r.Context(), who, r.PathValue("id"))
 			respond(w, http.StatusAccepted, run, err)
 		}))
-		mux.HandleFunc("GET /routines/{id}/status", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
-			if _, err := service.Get(r.Context(), ns, r.PathValue("id")); err != nil {
+		mux.HandleFunc("GET /routines/{id}/status", wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+			if _, err := service.Get(r.Context(), who, r.PathValue("id")); err != nil {
 				respond(w, 200, nil, err)
 				return
 			}
-			state, err := config.Scheduler.Status(r.Context(), ns, r.PathValue("id"))
+			state, err := config.Scheduler.Status(r.Context(), who, r.PathValue("id"))
 			respond(w, 200, state, err)
 		}))
 	}
-	mux.HandleFunc("GET /routines/{id}", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
-		v, err := service.Get(r.Context(), ns, r.PathValue("id"))
+	mux.HandleFunc("GET /routines/{id}", wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+		v, err := service.Get(r.Context(), who, r.PathValue("id"))
 		respond(w, 200, v, err)
 	}))
-	mux.HandleFunc("PUT /routines/{id}", wrapAs(func(w http.ResponseWriter, r *http.Request, ns string, who principal.Principal) {
+	mux.HandleFunc("PUT /routines/{id}", wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
 		var d Definition
 		if !decode(w, r, &d) {
 			return
 		}
-		v, err := service.Update(r.Context(), ns, r.PathValue("id"), who, d)
+		v, err := service.Update(r.Context(), who, r.PathValue("id"), d)
 		respond(w, 200, v, err)
 	}))
-	mux.HandleFunc("DELETE /routines/{id}", wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
-		err := service.Delete(r.Context(), ns, r.PathValue("id"))
+	mux.HandleFunc("DELETE /routines/{id}", wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+		err := service.Delete(r.Context(), who, r.PathValue("id"))
 		respond(w, 204, nil, err)
 	}))
 	for _, action := range []string{"pause", "resume"} {
-		mux.HandleFunc("POST /routines/{id}/"+action, wrap(func(w http.ResponseWriter, r *http.Request, ns string) {
-			v, err := service.SetEnabled(r.Context(), ns, r.PathValue("id"), action == "resume")
+		mux.HandleFunc("POST /routines/{id}/"+action, wrap(func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+			v, err := service.SetEnabled(r.Context(), who, r.PathValue("id"), action == "resume")
 			respond(w, 200, v, err)
 		}))
 	}

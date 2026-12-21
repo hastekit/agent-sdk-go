@@ -274,7 +274,7 @@ func (e *Agent) PrepareMCPTools(ctx context.Context, in *AgentInput) ([]Connecto
 		return nil, nil, nil
 	}
 
-	return e.mcpClient.ListTools(ctx, in.Scope(), in.MCP)
+	return e.mcpClient.ListTools(ctx, in.Principal, in.MCP)
 }
 
 // AddHandoffs appends handoff edges to the agent after construction.
@@ -486,7 +486,7 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 		defer e.streamBroker.StartHeartbeat(ctx, in.StreamID)()
 	}
 
-	run, err := history.NewRun(ctx, e.history, in.Principal.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.ConversationID), history.WithAgentName(in.owner.Name))
+	run, err := history.NewRun(ctx, e.history, in.Principal, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.ConversationID), history.WithAgentName(in.owner.Name))
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: ""}, err
 	}

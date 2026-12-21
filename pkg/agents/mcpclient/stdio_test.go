@@ -47,7 +47,7 @@ func stdioClient(t *testing.T, opts ...serverOption) *server {
 	require.NoError(t, err)
 
 	t.Cleanup(func() {
-		conn, err := client.connFor(context.Background(), agents.Scope{Principal: agents.Principal{Namespace: "default"}})
+		conn, err := client.connFor(context.Background(), agents.Principal{Namespace: "default"})
 		require.NoError(t, err)
 		globalPool.Remove(conn)
 	})
@@ -61,7 +61,7 @@ func TestStdioTransport_ListsAndCallsTools(t *testing.T) {
 	ctx := context.Background()
 	client := stdioClient(t)
 
-	tools, err := client.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "default"}})
+	tools, err := client.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	assert.Equal(t, "whoami", tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
@@ -79,7 +79,7 @@ func TestStdioTransport_HonoursPrefixAndFilter(t *testing.T) {
 	ctx := context.Background()
 	client := stdioClient(t, withToolPrefix("local__"), withToolFilter(ToolFilter{Include: []string{"whoami"}}))
 
-	tools, err := client.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "default"}})
+	tools, err := client.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	assert.Equal(t, "local__whoami", tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
@@ -89,7 +89,7 @@ func TestStdioTransport_HonoursPrefixAndFilter(t *testing.T) {
 	assert.Equal(t, "child", *res.FunctionCallOutputMessage.Output.OfString)
 
 	filtered := stdioClient(t, withToolFilter(ToolFilter{Include: []string{"nothing-by-this-name"}}))
-	tools, err = filtered.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "default"}})
+	tools, err = filtered.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	assert.Empty(t, tools)
 }
@@ -105,7 +105,7 @@ func TestStdioTransport_EnvIsResolvedFromScope(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	scope := agents.Scope{Principal: agents.Principal{Attributes: map[string]string{"tenant": "tenant-42"}, Namespace: "default"}}
+	scope := agents.Principal{Attributes: map[string]string{"tenant": "tenant-42"}, Namespace: "default"}
 	t.Cleanup(func() {
 		conn, err := client.connFor(context.Background(), scope)
 		require.NoError(t, err)

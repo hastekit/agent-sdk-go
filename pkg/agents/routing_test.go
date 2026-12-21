@@ -12,6 +12,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/middleware"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,7 +62,7 @@ func TestRouterDecidesOncePerRun(t *testing.T) {
 	require.Equal(t, 2, decisions)
 	require.Equal(t, []string{"OpenAI/gpt-5.5", "OpenAI/gpt-5.5", "Anthropic/claude-haiku-5-5"}, llm.targets)
 
-	rows, err := persistence.LoadTranscript(ctx, "ns", "thread")
+	rows, err := persistence.LoadTranscript(ctx, principal.Principal{Namespace: "ns"}, "thread")
 	require.NoError(t, err)
 	var routings []responses.Routing
 	for _, row := range rows {

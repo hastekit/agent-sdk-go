@@ -8,6 +8,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -135,8 +136,8 @@ func TestThreadRunStateOfAnEmptyTranscript(t *testing.T) {
 func TestThreadListingSkipsHiddenThreads(t *testing.T) {
 	store := history.NewInMemoryConversationPersistence()
 	ctx := t.Context()
-	require.NoError(t, store.SaveMessages(ctx, "default", "", "", false, "r1", "", "visible", "c1", nil, nil))
-	require.NoError(t, store.SaveMessages(ctx, "default", "", "visible", true, "r2", "", "sub-agent", "c1", nil, nil))
+	require.NoError(t, store.SaveMessages(ctx, principal.Principal{Namespace: "default"}, "", "", false, "r1", "", "visible", "c1", nil, nil))
+	require.NoError(t, store.SaveMessages(ctx, principal.Principal{Namespace: "default"}, "", "visible", true, "r2", "", "sub-agent", "c1", nil, nil))
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "Helper", History: history.NewConversationManager(store)})
 	server := httptest.NewServer(NewHandler(registry{"Helper": agent}))
 	defer server.Close()

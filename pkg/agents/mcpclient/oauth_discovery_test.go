@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -131,16 +132,16 @@ func TestOAuthHandlerDiscoversAndRegisters(t *testing.T) {
 
 	// The grant and the client that holds it are both kept.
 	key := OAuthCredentialKey(config)
-	token, err := store.Load(t.Context(), "ada", key)
+	token, err := store.Load(t.Context(), principal.Principal{Namespace: "ada"}, key)
 	require.NoError(t, err)
 	require.Equal(t, "refresh", token.RefreshToken)
-	client, err := store.LoadOAuthClient(t.Context(), "ada", key)
+	client, err := store.LoadOAuthClient(t.Context(), principal.Principal{Namespace: "ada"}, key)
 	require.NoError(t, err)
 	require.Equal(t, "registered-1", client.ClientID)
 	require.Equal(t, as.URL+"/token", client.TokenURL)
 
 	// Runs use it.
-	credential, err := provider.Resolve(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "ada"}}, config)
+	credential, err := provider.Resolve(t.Context(), agents.Principal{Namespace: "ada"}, config)
 	require.NoError(t, err)
 	current, err := credential.TokenSource.Token()
 	require.NoError(t, err)
@@ -182,13 +183,13 @@ func TestOAuthHandlerForgetsAClientTheServerNoLongerKnows(t *testing.T) {
 	provider, store := oauthTestProvider(t, "")
 	config := discoveredConfig(as.URL + "/mcp")
 	key := OAuthCredentialKey(config)
-	require.NoError(t, store.SaveOAuthClient(t.Context(), "ada", key, &OAuthClient{ClientID: "forgotten", TokenURL: as.URL + "/token"}))
+	require.NoError(t, store.SaveOAuthClient(t.Context(), principal.Principal{Namespace: "ada"}, key, &OAuthClient{ClientID: "forgotten", TokenURL: as.URL + "/token"}))
 	handler := NewHandler(NewClient(NewInlineStore(config)), WithOAuth(provider), WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) { return agents.Principal{Namespace: "ada"}, nil }))
 
 	location, cookie := connectTo(t, handler, "notes")
 	require.Equal(t, "forgotten", location.Query().Get("client_id"), "the earlier registration is reused")
 	require.Equal(t, http.StatusBadGateway, returnTo(handler, "notes", cookie, url.Values{"code": {"code"}, "state": {location.Query().Get("state")}}))
-	_, err := store.LoadOAuthClient(t.Context(), "ada", key)
+	_, err := store.LoadOAuthClient(t.Context(), principal.Principal{Namespace: "ada"}, key)
 	require.ErrorIs(t, err, ErrCredentialNotFound)
 
 	location, _ = connectTo(t, handler, "notes")
@@ -207,7 +208,7 @@ func TestOAuthHandlerChecksTheIssuer(t *testing.T) {
 	query := url.Values{"code": {"code"}, "state": {location.Query().Get("state")}, "iss": {"https://elsewhere.example"}}
 	require.Equal(t, http.StatusBadGateway, returnTo(handler, "notes", cookie, query))
 	require.Zero(t, as.exchanges.Load())
-	_, err := store.Load(t.Context(), "ada", OAuthCredentialKey(config))
+	_, err := store.Load(t.Context(), principal.Principal{Namespace: "ada"}, OAuthCredentialKey(config))
 	require.ErrorIs(t, err, ErrCredentialNotFound)
 }
 

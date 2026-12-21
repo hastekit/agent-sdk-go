@@ -23,8 +23,8 @@ func (t *catalogTestTool) Execute(context.Context, *agents.ToolCall) (*agents.To
 	panic("execution must use the catalog activity")
 }
 
-func (c *catalogTestClient) ListTools(_ context.Context, scope agents.Scope, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
-	in := &agents.AgentInput{Principal: scope.Principal}
+func (c *catalogTestClient) ListTools(_ context.Context, who agents.Principal, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+	in := &agents.AgentInput{Principal: who}
 	if len(selection) > 0 {
 		in.MCP = selection[0]
 	}
@@ -58,7 +58,7 @@ func TestCatalogSelectionAndStatusesCrossTemporalBoundary(t *testing.T) {
 	env.ExecuteWorkflow(func(ctx workflow.Context) ([]agents.ConnectorStatus, error) {
 		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 		proxy := &temporalMCPClientProxy{ctx: ctx, prefix: "catalog"}
-		statuses, tools, err := proxy.ListTools(context.Background(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}}, selection)
+		statuses, tools, err := proxy.ListTools(context.Background(), agents.Principal{Namespace: "alice"}, selection)
 		if err != nil {
 			return nil, err
 		}

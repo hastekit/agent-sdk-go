@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ import (
 func storedRuns(t *testing.T, agent *agents.Agent, ns, threadID, runID string) []history.ConversationMessage {
 	t.Helper()
 	loaded, err := agent.History().ConversationPersistenceAdapter.LoadMessages(
-		context.Background(), ns, threadID, runID)
+		context.Background(), principal.Principal{Namespace: ns}, threadID, runID)
 	require.NoError(t, err)
 	require.NotEmpty(t, loaded)
 	return loaded
@@ -75,7 +76,7 @@ func TestABareTurnIsIdentified(t *testing.T) {
 
 	requireStatus(t, runAgent(t, agent, in), agentstate.RunStatusCompleted)
 	assert.Empty(t, in.Message.ID, "Execute leaves the caller's input unchanged")
-	rows, err := agent.History().LoadTranscript(context.Background(), "test", "thread-bare")
+	rows, err := agent.History().LoadTranscript(context.Background(), principal.Principal{Namespace: "test"}, "thread-bare")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.NotEmpty(t, rows[0].Messages[0].ID, "Execute mints the id before dispatching")

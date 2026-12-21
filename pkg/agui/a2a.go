@@ -82,7 +82,7 @@ func (h *a2aRoutes) directory(w http.ResponseWriter, r *http.Request) {
 		AgentCardURL string `json:"agentCardUrl"`
 	}
 	entries := []entry{}
-	names, err := h.registry.AgentNames(r.Context(), requestNamespace(r))
+	names, err := h.registry.AgentNames(r.Context(), requestPrincipal(r))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "unable to list agents")
 		return

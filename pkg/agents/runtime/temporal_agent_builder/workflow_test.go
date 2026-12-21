@@ -16,6 +16,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -52,7 +53,7 @@ func TestAgentBuilderWorkflowRunsAConfigAddedAfterWorkerStart(t *testing.T) {
 	env := builderEnv(t, f, broker)
 
 	f.AddConfig(t)
-	snapshot, err := f.Registry.Snapshot(context.Background(), testutil.FixtureNamespace, testutil.FixtureAgent)
+	snapshot, err := f.Registry.Snapshot(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 
 	env.ExecuteWorkflow(temporal_agent_builder.WorkflowName, snapshot, builderInput(testutil.FixtureNamespace))
@@ -79,7 +80,7 @@ func TestAgentBuilderWorkflowRefusesAnotherNamespacesSnapshot(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, broker, testutil.FixtureSteps()...)
 	env := builderEnv(t, f, broker)
 	f.AddConfig(t)
-	snapshot, err := f.Registry.Snapshot(context.Background(), testutil.FixtureNamespace, testutil.FixtureAgent)
+	snapshot, err := f.Registry.Snapshot(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 
 	env.ExecuteWorkflow(temporal_agent_builder.WorkflowName, snapshot, builderInput("tenant-b"))
@@ -133,7 +134,7 @@ func TestRuntimeIsAnAgentConfigRuntime(t *testing.T) {
 	runtime := temporal_agent_builder.NewRuntime(nil, broker)
 	f := testutil.NewAgentFixture(t, runtime, nil)
 	f.AddConfig(t)
-	agent, err := f.Agent(context.Background(), testutil.FixtureNamespace, testutil.FixtureAgent)
+	agent, err := f.Agent(context.Background(), agents.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 	require.Same(t, broker, agent.StreamBroker(), "the agent streams on the runtime's broker")
 	_, err = agent.Run(context.Background(), builderInput(testutil.FixtureNamespace))
@@ -143,9 +144,9 @@ func TestRuntimeIsAnAgentConfigRuntime(t *testing.T) {
 
 func backgroundSnapshot(t *testing.T, f *testutil.AgentFixture) *agentconfig.Snapshot {
 	t.Helper()
-	_, err := f.Store.Put(context.Background(), testutil.FixtureNamespace, agentconfig.Config{Name: "indexer", Model: testutil.FixtureModel, Tools: []string{testutil.FixtureBackgroundTool}})
+	_, err := f.Store.Put(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{Name: "indexer", Model: testutil.FixtureModel, Tools: []string{testutil.FixtureBackgroundTool}})
 	require.NoError(t, err)
-	snapshot, err := f.Registry.Snapshot(context.Background(), testutil.FixtureNamespace, "indexer")
+	snapshot, err := f.Registry.Snapshot(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, "indexer")
 	require.NoError(t, err)
 	return snapshot
 }
@@ -227,11 +228,11 @@ func TestSubAgentCallRunsInAnActivity(t *testing.T) {
 	)
 	env := builderEnv(t, f, broker)
 	f.AddConfig(t)
-	_, err := f.Store.Put(context.Background(), testutil.FixtureNamespace, agentconfig.Config{
+	_, err := f.Store.Put(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{
 		Name: "orchestrator", Model: testutil.FixtureModel, SubAgents: []agentconfig.SubAgent{{Name: testutil.FixtureAgent}},
 	})
 	require.NoError(t, err)
-	snapshot, err := f.Registry.Snapshot(context.Background(), testutil.FixtureNamespace, "orchestrator")
+	snapshot, err := f.Registry.Snapshot(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, "orchestrator")
 	require.NoError(t, err)
 
 	calls := 0
@@ -255,12 +256,12 @@ func TestSubAgentCallRunsInAnActivity(t *testing.T) {
 func asyncSubAgentSnapshot(t *testing.T, f *testutil.AgentFixture) *agentconfig.Snapshot {
 	t.Helper()
 	f.AddConfig(t)
-	_, err := f.Store.Put(context.Background(), testutil.FixtureNamespace, agentconfig.Config{
+	_, err := f.Store.Put(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{
 		Name: "orchestrator", Model: testutil.FixtureModel,
 		SubAgents: []agentconfig.SubAgent{{Name: testutil.FixtureAgent, Async: true}},
 	})
 	require.NoError(t, err)
-	snapshot, err := f.Registry.Snapshot(context.Background(), testutil.FixtureNamespace, "orchestrator")
+	snapshot, err := f.Registry.Snapshot(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, "orchestrator")
 	require.NoError(t, err)
 	return snapshot
 }
@@ -340,7 +341,7 @@ func TestBackgroundWorkflowRunsAnAsyncSubAgent(t *testing.T) {
 	assert.Contains(t, string(message), "it is 42")
 
 	lister := f.Builder.History().ConversationPersistenceAdapter.(history.ThreadLister)
-	threads, err := lister.ListThreads(context.Background(), testutil.FixtureNamespace, "routine-1")
+	threads, err := lister.ListThreads(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, "routine-1")
 	require.NoError(t, err)
 	require.Len(t, threads, 1, "in the caller's group")
 	assert.Equal(t, "thread-1", threads[0].ParentThreadID)

@@ -62,7 +62,7 @@ func TestGetActivities_RegistersNothingExtraWithoutSkills(t *testing.T) {
 // never uses.
 func TestDependencies_CarrySkillsAcrossTheActivityBoundary(t *testing.T) {
 	registry := skillSource(t)
-	listed, err := registry.ListSkills(context.Background(), agents.Scope{Principal: agents.Principal{Namespace: "default"}})
+	listed, err := registry.ListSkills(context.Background(), agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	hint := skills.NewClient(registry).GetSkillHint()
 

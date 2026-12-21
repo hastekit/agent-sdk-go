@@ -13,6 +13,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/attachments"
 	agentmiddleware "github.com/hastekit/agent-sdk-go/pkg/agents/middleware"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -46,7 +47,7 @@ func readResponseFile(t *testing.T, store attachments.Store, result *agents.Tool
 	require.NoError(t, json.Unmarshal([]byte(*result.Output.OfString), &info))
 	ref, err := attachments.RefFromFileID(info.FileID)
 	require.NoError(t, err)
-	descriptor, err := store.Lookup(t.Context(), "test", "thread", ref)
+	descriptor, err := store.Lookup(t.Context(), principal.Principal{Namespace: "test"}, "thread", ref)
 	require.NoError(t, err)
 	reader, err := store.Open(t.Context(), descriptor)
 	require.NoError(t, err)
@@ -103,7 +104,7 @@ func TestToolResponseOffloadRoundTrip(t *testing.T) {
 			// An unrelated session cannot read the saved response.
 			ref, err := attachments.RefFromFileID(info.FileID)
 			require.NoError(t, err)
-			_, err = store.Lookup(t.Context(), "test", "other-session", ref)
+			_, err = store.Lookup(t.Context(), principal.Principal{Namespace: "test"}, "other-session", ref)
 			require.ErrorIs(t, err, attachments.ErrDenied)
 		})
 	}
@@ -258,7 +259,7 @@ func TestToolResponseReplacementBudget(t *testing.T) {
 // Failed metadata lookup cannot leave the model with a misleading file reference.
 type failedResponseLookup struct{ attachments.UploadStore }
 
-func (failedResponseLookup) Lookup(context.Context, string, string, attachments.Ref) (attachments.Descriptor, error) {
+func (failedResponseLookup) Lookup(context.Context, principal.Principal, string, attachments.Ref) (attachments.Descriptor, error) {
 	return attachments.Descriptor{}, attachments.ErrDenied
 }
 

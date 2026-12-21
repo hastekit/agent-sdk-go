@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/tools"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -128,7 +129,7 @@ func TestAsyncAgentToolIsolatedModeKeepsOneThread(t *testing.T) {
 	require.Equal(t, state, resp.ToolStateUpdates, "the same sub-agent thread again")
 	awaitTask(t, tool, resp, second)
 
-	threads, err := store.ListThreads(ctx, "tenant", "")
+	threads, err := store.ListThreads(ctx, principal.Principal{Namespace: "tenant"}, "")
 	require.NoError(t, err)
 	var children []string
 	for _, thread := range threads {

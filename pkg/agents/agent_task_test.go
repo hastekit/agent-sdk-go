@@ -13,6 +13,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,7 +77,7 @@ func TestRunAgentTaskRetriedAfterTheRunFinished(t *testing.T) {
 	require.Equal(t, "the answer", retried.Output.Text())
 	require.Equal(t, agentstate.RunStatusCompleted, retried.Output.Status)
 	require.Len(t, llm.requests, 1, "the turn was not run again")
-	rows, err := history.LoadTranscript(ctx, store, "tenant", "copy")
+	rows, err := history.LoadTranscript(ctx, store, principal.Principal{Namespace: "tenant"}, "copy")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 }
@@ -96,12 +97,12 @@ func TestRunAgentTaskRetriedWhileTheRunIsGoing(t *testing.T) {
 	// The first attempt's run has taken the message in and is working.
 	state := agentstate.NewRunState()
 	opening := messages.NewWithID("task-1", "caller", []responses.InputMessageUnion{responses.UserMessage("do it")})
-	require.NoError(t, store.SaveMessages(ctx, "tenant", "", "", false, "run-1", "", "copy", "copy", []history.Message{opening}, state.ToMeta()))
+	require.NoError(t, store.SaveMessages(ctx, principal.Principal{Namespace: "tenant"}, "", "", false, "run-1", "", "copy", "copy", []history.Message{opening}, state.ToMeta()))
 
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		state.TransitionToComplete()
-		_ = store.SaveMessages(ctx, "tenant", "", "", false, "run-1", "", "copy", "copy",
+		_ = store.SaveMessages(ctx, principal.Principal{Namespace: "tenant"}, "", "", false, "run-1", "", "copy", "copy",
 			[]history.Message{messages.New("worker", []responses.InputMessageUnion{assistantReply("finished meanwhile")})}, state.ToMeta())
 	}()
 
@@ -120,7 +121,7 @@ func TestRunAgentTaskJoinedOrFailed(t *testing.T) {
 	agent := newTaskAgent(store, &answeringLLM{text: "unused"})
 
 	running := agentstate.NewRunState()
-	require.NoError(t, store.SaveMessages(ctx, "tenant", "", "", false, "run-a", "", "busy", "busy", []history.Message{
+	require.NoError(t, store.SaveMessages(ctx, principal.Principal{Namespace: "tenant"}, "", "", false, "run-a", "", "busy", "busy", []history.Message{
 		messages.NewWithID("other-task", "caller", []responses.InputMessageUnion{responses.UserMessage("first")}),
 		messages.NewWithID("task-2", "caller", []responses.InputMessageUnion{responses.UserMessage("steered in")}),
 	}, running.ToMeta()))
@@ -130,7 +131,7 @@ func TestRunAgentTaskJoinedOrFailed(t *testing.T) {
 
 	failed := agentstate.NewRunState()
 	failed.TransitionToError(errors.New("model down"))
-	require.NoError(t, store.SaveMessages(ctx, "tenant", "", "", false, "run-b", "", "broken", "broken", []history.Message{
+	require.NoError(t, store.SaveMessages(ctx, principal.Principal{Namespace: "tenant"}, "", "", false, "run-b", "", "broken", "broken", []history.Message{
 		messages.NewWithID("task-3", "caller", []responses.InputMessageUnion{responses.UserMessage("try")}),
 	}, failed.ToMeta()))
 	_, err = RunAgentTask(ctx, agent, taskInput("broken", "task-3", "try"))

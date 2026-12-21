@@ -8,6 +8,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -67,16 +68,16 @@ func TestHistoryAndPromptMiddlewareOrderAndShortCircuit(t *testing.T) {
 				middlewares := []agents.Middleware{outer, nil, inner}
 				switch operation {
 				case "load":
-					result, err := agents.ExecuteLoadMessagesWithMiddleware(t.Context(), agents.HistoryMiddlewaresOf(middlewares), &agents.LoadMessagesRequest{Namespace: "tenant"}, func(_ context.Context, r *agents.LoadMessagesRequest) ([]history.ConversationMessage, error) {
+					result, err := agents.ExecuteLoadMessagesWithMiddleware(t.Context(), agents.HistoryMiddlewaresOf(middlewares), &agents.LoadMessagesRequest{Principal: agents.Principal{Namespace: "tenant"}}, func(_ context.Context, r *agents.LoadMessagesRequest) ([]history.ConversationMessage, error) {
 						log = append(log, "call load")
-						require.Equal(t, "tenant", r.Namespace)
+						require.Equal(t, "tenant", r.Principal.Namespace)
 						return []history.ConversationMessage{{ThreadID: "stored"}}, nil
 					})
 					require.NoError(t, err)
 					require.Len(t, result, 1)
 					require.Equal(t, map[bool]string{false: "stored", true: "cached"}[shortCircuit], result[0].ThreadID)
 				case "save":
-					r := &agents.SaveMessagesRequest{Namespace: "tenant", Meta: map[string]any{"source": "original"}}
+					r := &agents.SaveMessagesRequest{Principal: agents.Principal{Namespace: "tenant"}, Meta: map[string]any{"source": "original"}}
 					err := agents.ExecuteSaveMessagesWithMiddleware(t.Context(), agents.HistoryMiddlewaresOf(middlewares), r, func(_ context.Context, r *agents.SaveMessagesRequest) error {
 						log = append(log, "call save")
 						require.Equal(t, "inner", r.Meta["source"])
@@ -108,9 +109,9 @@ func TestHistoryAndPromptMiddlewareErrors(t *testing.T) {
 	m := operationMiddleware{log: &log, shortCircuit: true, failure: failure}
 	// Nil providers are deliberate: a short circuit must not invoke them.
 	p := agents.WrapHistoryPersistence(nil, m)
-	_, err := p.LoadMessages(t.Context(), "tenant", "thread", "")
+	_, err := p.LoadMessages(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", "")
 	require.ErrorIs(t, err, failure)
-	err = p.SaveMessages(t.Context(), "tenant", "default", "", false, "run", "", "thread", "conversation", nil, nil)
+	err = p.SaveMessages(t.Context(), principal.Principal{Namespace: "tenant"}, "default", "", false, "run", "", "thread", "conversation", nil, nil)
 	require.ErrorIs(t, err, failure)
 	_, err = agents.WrapPromptProvider(nil, m).GetPrompt(t.Context(), nil)
 	require.ErrorIs(t, err, failure)
@@ -131,7 +132,7 @@ func TestAgentBindsHistoryAndPromptMiddlewareWithoutMutatingSharedManager(t *tes
 	_, reads := a.History().ConversationPersistenceAdapter.(history.TranscriptReader)
 	require.True(t, lists)
 	require.True(t, reads)
-	stored, err := store.LoadMessages(t.Context(), "tenant", "thread", "")
+	stored, err := store.LoadMessages(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", "")
 	require.NoError(t, err)
 	require.NotEmpty(t, stored)
 	require.Equal(t, "audit", stored[len(stored)-1].Meta["source"])

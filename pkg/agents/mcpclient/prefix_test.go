@@ -220,7 +220,7 @@ func TestToolPrefixCallsServerUnderItsOwnName(t *testing.T) {
 
 	// The model-facing path: whatever ListTools advertised is what comes back as
 	// the call's name.
-	tools, err := client.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "default"}})
+	tools, err := client.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	require.Equal(t, "xyz__echo", tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
@@ -262,7 +262,7 @@ func TestSchemaCacheIsSharedAcrossPrefixes(t *testing.T) {
 		client := newPrefixed(prefix)
 
 		for pass := range 2 { // the second pass reads the cache
-			tools, err := client.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "default"}})
+			tools, err := client.ListTools(ctx, agents.Principal{Namespace: "default"})
 			require.NoError(t, err)
 			require.Len(t, tools, 1)
 

@@ -13,12 +13,12 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-type namespaceMCPToolset struct{ received chan agents.Scope }
+type namespaceMCPToolset struct{ received chan agents.Principal }
 
 func (*namespaceMCPToolset) GetName() string { return "identity" }
 
-func (s *namespaceMCPToolset) ListTools(_ context.Context, scope agents.Scope) ([]agents.Tool, error) {
-	s.received <- scope
+func (s *namespaceMCPToolset) ListTools(_ context.Context, who agents.Principal) ([]agents.Tool, error) {
+	s.received <- who
 	return nil, nil
 }
 
@@ -26,13 +26,13 @@ func (s *namespaceMCPToolset) ListTools(_ context.Context, scope agents.Scope) (
 // namespace and thread.
 func TestMCPScopeCrossesTemporalActivityBoundary(t *testing.T) {
 	// Register the real listing activity so the test exercises argument serialization and decoding.
-	toolset := &namespaceMCPToolset{received: make(chan agents.Scope, 1)}
+	toolset := &namespaceMCPToolset{received: make(chan agents.Principal, 1)}
 	server := NewTemporalMCPClient(testutil.NewMCPClient(toolset), nil)
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(server.ListTools, activity.RegisterOptions{Name: "identity_ListMCPToolsActivity"})
 
-	want := agents.Scope{Principal: agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}, Namespace: "authenticated-user"}, ThreadID: "thread", ConversationID: "session"}
+	want := agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}, Namespace: "authenticated-user"}
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 		proxy := &temporalMCPClientProxy{ctx: ctx, prefix: "identity"}

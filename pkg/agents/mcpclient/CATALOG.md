@@ -40,12 +40,12 @@ alone. `NewClient(nil)` has no servers.
 
 ```go
 type Store interface {
-    ListServerConfigs(ctx context.Context, scope agents.Scope) ([]ServerConfig, error)
+    ListServerConfigs(ctx context.Context, who agents.Principal) ([]ServerConfig, error)
 }
 ```
 
-The SDK's stores serve the same servers to every namespace. The run's scope
-(principal, namespace, thread) is passed through so a host's own store, such as one over a
+The SDK's stores serve the same servers to every namespace. The run's
+principal, which carries its namespace, is passed through so a host's own store, such as one over a
 database, can add servers for one namespace. Such a server sets `Namespace` to
 that namespace: it is then held to user rules (below). A store that returns
 another namespace's server fails the listing. A host that lets users add
@@ -80,10 +80,10 @@ client's connections and caches.
 ## Discovery and selection
 
 ```go
-statuses, tools, err := client.ListTools(ctx, scope)
+statuses, tools, err := client.ListTools(ctx, who)
 
 // The optional selection narrows the namespace's own servers for this run.
-statuses, tools, err = client.ListTools(ctx, scope, agents.MCPSelection{
+statuses, tools, err = client.ListTools(ctx, who, agents.MCPSelection{
     Disable: []string{"archive"},
     Tools: map[string]agents.MCPToolSelection{
         "notes": {Include: []string{"search"}, Exclude: []string{"delete"}},
@@ -148,8 +148,9 @@ first, to forget the user's grant. Applications own user authentication.
 A namespace's own definitions cannot contain `{{` template delimiters, including
 in headers or nested metadata. `ValidateServerConfig` rejects them, and client
 discovery validates the same rule. Only definitions no namespace owns can
-resolve templates: headers and env against the scope, metadata against the
-scope plus the call's turn context, forwarded props and app state.
+resolve templates: headers and env against the principal, metadata against
+the principal plus the call's thread, turn context, forwarded props and app
+state.
 Literal user-supplied headers and metadata remain supported.
 
 A namespace's endpoints must use public HTTP(S) addresses. Private, loopback, link-local,

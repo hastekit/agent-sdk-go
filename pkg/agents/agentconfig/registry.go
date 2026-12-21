@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // Registry finds agents by namespace: agents built in code, which every
@@ -82,11 +83,11 @@ func (r *Registry) staticAgent(name string) (*agents.Agent, bool) {
 
 // Agent returns the agent namespace runs under name. ok is false when the
 // namespace has no such agent: another namespace's config is never found.
-func (r *Registry) Agent(ctx context.Context, namespace, name string) (*agents.Agent, bool, error) {
+func (r *Registry) Agent(ctx context.Context, who principal.Principal, name string) (*agents.Agent, bool, error) {
 	if agent, ok := r.staticAgent(name); ok {
 		return agent, true, nil
 	}
-	snapshot, err := r.Snapshot(ctx, namespace, name)
+	snapshot, err := r.Snapshot(ctx, who, name)
 	if errors.Is(err, ErrNotFound) {
 		return nil, false, nil
 	}
@@ -101,7 +102,7 @@ func (r *Registry) Agent(ctx context.Context, namespace, name string) (*agents.A
 }
 
 // AgentNames lists every agent namespace can run, sorted.
-func (r *Registry) AgentNames(ctx context.Context, namespace string) ([]string, error) {
+func (r *Registry) AgentNames(ctx context.Context, who principal.Principal) ([]string, error) {
 	seen := map[string]bool{}
 	var names []string
 	add := func(name string) {
@@ -117,7 +118,7 @@ func (r *Registry) AgentNames(ctx context.Context, namespace string) ([]string, 
 			}
 		}
 	}
-	listed, err := r.list(ctx, namespace)
+	listed, err := r.list(ctx, who)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +141,7 @@ func (r *Registry) ReservedNames(ctx context.Context) ([]string, error) {
 			names = append(names, set.AgentNames()...)
 		}
 	}
-	listed, err := r.list(ctx, "")
+	listed, err := r.list(ctx, principal.Principal{})
 	if err != nil {
 		return nil, err
 	}
@@ -182,8 +183,9 @@ func (r *Registry) Validate(ctx context.Context, cfg Config) error {
 // that does not resolve is left out of the graph and its edge pruned from the
 // snapshot's copy of the config; the agent still runs. It returns ErrNotFound
 // for a name the namespace cannot run. Code agents are never in a snapshot.
-func (r *Registry) Snapshot(ctx context.Context, namespace, name string) (*Snapshot, error) {
-	root, rootBuiltIn, err := r.get(ctx, namespace, name)
+func (r *Registry) Snapshot(ctx context.Context, who principal.Principal, name string) (*Snapshot, error) {
+	namespace := who.Namespace
+	root, rootBuiltIn, err := r.get(ctx, who, name)
 	if err != nil {
 		return nil, err
 	}
@@ -198,11 +200,12 @@ func (r *Registry) Snapshot(ctx context.Context, namespace, name string) (*Snaps
 			// way here. A built-in still may not reach a namespace's own.
 			return !builtIn[cfg.Name] || builtIn[target], nil
 		}
-		scope := namespace
+		// A built-in resolves its edges as no one, so only to other built-ins.
+		owner := who
 		if builtIn[cfg.Name] {
-			scope = ""
+			owner = principal.Principal{}
 		}
-		resolved, targetBuiltIn, err := r.get(ctx, scope, target)
+		resolved, targetBuiltIn, err := r.get(ctx, owner, target)
 		if errors.Is(err, ErrNotFound) {
 			slog.WarnContext(ctx, edge+" does not exist; the edge is left out of the run",
 				slog.String("namespace", namespace), slog.String("agent", cfg.Name), slog.String("target", target))
@@ -261,7 +264,8 @@ func checkScope(ctx context.Context, namespace string) error {
 // get resolves name for namespace: the built-in if there is one, else the
 // namespace's own. builtIn reports which. An empty namespace resolves
 // built-ins only.
-func (r *Registry) get(ctx context.Context, namespace, name string) (cfg Config, builtIn bool, err error) {
+func (r *Registry) get(ctx context.Context, who principal.Principal, name string) (cfg Config, builtIn bool, err error) {
+	namespace := who.Namespace
 	if err := checkScope(ctx, namespace); err != nil {
 		return Config{}, false, err
 	}
@@ -272,7 +276,7 @@ func (r *Registry) get(ctx context.Context, namespace, name string) (cfg Config,
 	if namespace == "" || r.store == nil {
 		return Config{}, false, ErrNotFound
 	}
-	cfg, err = r.store.Get(ctx, namespace, name)
+	cfg, err = r.store.Get(ctx, who, name)
 	if err != nil {
 		return Config{}, false, err
 	}
@@ -293,7 +297,8 @@ type listing struct {
 // list returns the built-ins and the namespace's own configs, each ordered by
 // name. A namespace's config with a built-in's name stays stored but never
 // runs, so it is left out.
-func (r *Registry) list(ctx context.Context, namespace string) (listing, error) {
+func (r *Registry) list(ctx context.Context, who principal.Principal) (listing, error) {
+	namespace := who.Namespace
 	if err := checkScope(ctx, namespace); err != nil {
 		return listing{}, err
 	}
@@ -305,7 +310,7 @@ func (r *Registry) list(ctx context.Context, namespace string) (listing, error) 
 	if namespace == "" || r.store == nil {
 		return listed, nil
 	}
-	own, err := r.store.List(ctx, namespace)
+	own, err := r.store.List(ctx, who)
 	if err != nil {
 		return listing{}, fmt.Errorf("list agents: %w", err)
 	}

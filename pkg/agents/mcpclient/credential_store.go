@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"golang.org/x/oauth2"
 )
 
@@ -21,9 +22,9 @@ var ErrCredentialNotFound = errors.New("MCP credential not found")
 // Namespace is the authenticated user's subject, not a conversation or session ID.
 // The key is an opaque OAuthCredentialKey; treat it as a string, never parse it.
 type CredentialStore interface {
-	Load(context.Context, string, string) (*oauth2.Token, error)
-	Save(context.Context, string, string, *oauth2.Token) error
-	Delete(context.Context, string, string) error
+	Load(ctx context.Context, who principal.Principal, key string) (*oauth2.Token, error)
+	Save(ctx context.Context, who principal.Principal, key string, token *oauth2.Token) error
+	Delete(ctx context.Context, who principal.Principal, key string) error
 }
 
 // OAuthClient is the OAuth client and endpoints an authorization resolved for
@@ -56,9 +57,9 @@ func (c *OAuthClient) oauth2Config(redirectURL string) oauth2.Config {
 // Servers whose OAuth endpoints are discovered need it; FileCredentialStore
 // implements it. LoadOAuthClient returns ErrCredentialNotFound when there is none.
 type OAuthClientStore interface {
-	LoadOAuthClient(ctx context.Context, namespace, key string) (*OAuthClient, error)
-	SaveOAuthClient(ctx context.Context, namespace, key string, client *OAuthClient) error
-	DeleteOAuthClient(ctx context.Context, namespace, key string) error
+	LoadOAuthClient(ctx context.Context, who principal.Principal, key string) (*OAuthClient, error)
+	SaveOAuthClient(ctx context.Context, who principal.Principal, key string, client *OAuthClient) error
+	DeleteOAuthClient(ctx context.Context, who principal.Principal, key string) error
 }
 
 var _ OAuthClientStore = (*FileCredentialStore)(nil)
@@ -104,7 +105,8 @@ func credentialKey(namespace, server string) (string, error) {
 }
 
 // Load returns the latest token without retaining credential values in a shared cache.
-func (s *FileCredentialStore) Load(ctx context.Context, namespace, server string) (*oauth2.Token, error) {
+func (s *FileCredentialStore) Load(ctx context.Context, who principal.Principal, server string) (*oauth2.Token, error) {
+	namespace := who.Namespace
 	data, err := s.read(ctx, namespace, server, ".json")
 	if err != nil {
 		return nil, err
@@ -117,7 +119,8 @@ func (s *FileCredentialStore) Load(ctx context.Context, namespace, server string
 }
 
 // Save publishes a complete token record atomically, preserving the old record on failure.
-func (s *FileCredentialStore) Save(ctx context.Context, namespace, server string, token *oauth2.Token) error {
+func (s *FileCredentialStore) Save(ctx context.Context, who principal.Principal, server string, token *oauth2.Token) error {
+	namespace := who.Namespace
 	if token == nil || token.AccessToken == "" {
 		return errors.New("MCP credential requires an access token")
 	}
@@ -129,12 +132,14 @@ func (s *FileCredentialStore) Save(ctx context.Context, namespace, server string
 }
 
 // Delete forgets only the selected namespace/server credential; remote revocation is separate.
-func (s *FileCredentialStore) Delete(ctx context.Context, namespace, server string) error {
+func (s *FileCredentialStore) Delete(ctx context.Context, who principal.Principal, server string) error {
+	namespace := who.Namespace
 	return s.remove(ctx, namespace, server, ".json")
 }
 
 // LoadOAuthClient implements OAuthClientStore.
-func (s *FileCredentialStore) LoadOAuthClient(ctx context.Context, namespace, server string) (*OAuthClient, error) {
+func (s *FileCredentialStore) LoadOAuthClient(ctx context.Context, who principal.Principal, server string) (*OAuthClient, error) {
+	namespace := who.Namespace
 	data, err := s.read(ctx, namespace, server, ".client.json")
 	if err != nil {
 		return nil, err
@@ -147,7 +152,8 @@ func (s *FileCredentialStore) LoadOAuthClient(ctx context.Context, namespace, se
 }
 
 // SaveOAuthClient implements OAuthClientStore.
-func (s *FileCredentialStore) SaveOAuthClient(ctx context.Context, namespace, server string, client *OAuthClient) error {
+func (s *FileCredentialStore) SaveOAuthClient(ctx context.Context, who principal.Principal, server string, client *OAuthClient) error {
+	namespace := who.Namespace
 	if client == nil || client.ClientID == "" || client.TokenURL == "" {
 		return errors.New("MCP OAuth client requires a client ID and token URL")
 	}
@@ -159,7 +165,8 @@ func (s *FileCredentialStore) SaveOAuthClient(ctx context.Context, namespace, se
 }
 
 // DeleteOAuthClient implements OAuthClientStore.
-func (s *FileCredentialStore) DeleteOAuthClient(ctx context.Context, namespace, server string) error {
+func (s *FileCredentialStore) DeleteOAuthClient(ctx context.Context, who principal.Principal, server string) error {
+	namespace := who.Namespace
 	return s.remove(ctx, namespace, server, ".client.json")
 }
 

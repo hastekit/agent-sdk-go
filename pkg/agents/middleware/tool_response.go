@@ -94,7 +94,7 @@ func (m *ToolResponseMiddleware) WrapToolCall(next agents.ToolCallFunc) agents.T
 			if call.FunctionCallMessage == nil || call.CallID == "" {
 				return nil, fmt.Errorf("offload tool response requires a tool call ID: %w", attachments.ErrInvalid)
 			}
-			ref, err := m.cfg.Store.Put(ctx, call.Principal.Namespace, call.ConversationID, attachments.Upload{
+			ref, err := m.cfg.Store.Put(ctx, call.Principal, call.ConversationID, attachments.Upload{
 				Filename:  "tool-response-" + url.PathEscape(call.CallID) + extension,
 				MediaType: mediaType, Content: bytes.NewReader(data),
 			})
@@ -107,7 +107,7 @@ func (m *ToolResponseMiddleware) WrapToolCall(next agents.ToolCallFunc) agents.T
 			}
 
 			// Read authorized metadata, including any configured model-visible mount path.
-			descriptor, err := m.cfg.Store.Lookup(ctx, call.Principal.Namespace, call.ConversationID, ref)
+			descriptor, err := m.cfg.Store.Lookup(ctx, call.Principal, call.ConversationID, ref)
 			if err != nil {
 				return nil, fmt.Errorf("uploaded tool response metadata: %w", err)
 			}

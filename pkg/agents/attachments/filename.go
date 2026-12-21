@@ -2,11 +2,12 @@ package attachments
 
 import (
 	"fmt"
-	"github.com/google/uuid"
 	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
 // originalFilename strips client-supplied directory components on all platforms.

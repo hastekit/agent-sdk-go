@@ -15,6 +15,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -900,7 +901,7 @@ func TestBackgroundTask_AnnouncesTheCompletionOnALiveRun(t *testing.T) {
 // that has just loaded would.
 func outstandingTasks(t *testing.T, agent *agents.Agent, namespace, threadID string) []agentstate.BackgroundTask {
 	t.Helper()
-	rows, err := agent.History().LoadTranscript(context.Background(), namespace, threadID)
+	rows, err := agent.History().LoadTranscript(context.Background(), principal.Principal{Namespace: namespace}, threadID)
 	require.NoError(t, err)
 	require.NotEmpty(t, rows)
 

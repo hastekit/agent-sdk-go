@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,8 +84,8 @@ func (p *hostTokens) signIn(namespace, token string) {
 	p.tokens[namespace] = token
 }
 
-func (p *hostTokens) Resolve(_ context.Context, scope agents.Scope, _ ServerConfig) (*Credential, error) {
-	namespace := scope.Principal.Namespace
+func (p *hostTokens) Resolve(_ context.Context, who agents.Principal, _ ServerConfig) (*Credential, error) {
+	namespace := who.Namespace
 	p.asked.Add(1)
 	p.mu.Lock()
 	token, ok := p.tokens[namespace]
@@ -92,7 +93,7 @@ func (p *hostTokens) Resolve(_ context.Context, scope agents.Scope, _ ServerConf
 	if !ok {
 		return nil, agents.NewToolsetError(agents.ToolsetErrorAuth, errors.New("not signed in"))
 	}
-	return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token}), Principal: namespace}, nil
+	return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token}), Identity: namespace}, nil
 }
 
 // A server takes its credentials from one source; its own credentials provider
@@ -126,7 +127,7 @@ func TestCredentialsProviderIsCodeOnly(t *testing.T) {
 	provider := &hostTokens{}
 	config := ServerConfig{Name: "planner", Endpoint: "https://mcp.example/planner/mcp", CredentialsProvider: provider}
 
-	resolved, err := NewClient(NewInlineStore(config)).listServerConfigs(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
+	resolved, err := NewClient(NewInlineStore(config)).listServerConfigs(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.NotNil(t, resolved.configs["planner"].CredentialsProvider, "a definition in code keeps its provider")
 
@@ -142,7 +143,7 @@ func TestCredentialsProviderIsCodeOnly(t *testing.T) {
 	require.Error(t, ValidateServerConfig(user), "a namespace's server never has a provider of its own")
 
 	users := &recordStore{records: []ServerConfig{{Name: "mine", Namespace: "alice", Endpoint: "https://mcp.example/mine", CredentialsProvider: provider}}}
-	resolved, err = NewClient(users).listServerConfigs(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
+	resolved, err = NewClient(users).listServerConfigs(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	assert.Error(t, resolved.invalid["mine"], "a user's server never has a provider of its own")
 	assert.NotContains(t, resolved.configs, "mine")
@@ -155,24 +156,24 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 	own := providerTestResource(t, "list_programs", "own-token", &bearers)
 	shared := providerTestResource(t, "list_reports", "shared-token", &bearers)
 	var ownAsked, sharedAsked atomic.Int32
-	ownProvider := CredentialProviderFn(func(_ context.Context, scope agents.Scope, connector ServerConfig) (*Credential, error) {
-		namespace := scope.Principal.Namespace
+	ownProvider := CredentialProviderFn(func(_ context.Context, who agents.Principal, connector ServerConfig) (*Credential, error) {
+		namespace := who.Namespace
 		ownAsked.Add(1)
 		assert.Equal(t, "planner", connector.Name)
-		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "own-token"}), Principal: namespace}, nil
+		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "own-token"}), Identity: namespace}, nil
 	})
-	sharedProvider := CredentialProviderFn(func(_ context.Context, scope agents.Scope, connector ServerConfig) (*Credential, error) {
-		namespace := scope.Principal.Namespace
+	sharedProvider := CredentialProviderFn(func(_ context.Context, who agents.Principal, connector ServerConfig) (*Credential, error) {
+		namespace := who.Namespace
 		sharedAsked.Add(1)
 		assert.Equal(t, "reports", connector.Name)
-		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "shared-token"}), Principal: namespace}, nil
+		return &Credential{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "shared-token"}), Identity: namespace}, nil
 	})
 	client := NewClient(NewInlineStore(
 		ServerConfig{Name: "planner", Endpoint: own.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: ownProvider},
 		ServerConfig{Name: "reports", Endpoint: shared.URL + "/mcp", Transport: TransportStreamableHTTP, UseCredentials: true},
 	), WithCredentials(sharedProvider))
 
-	statuses, tools, err := client.ListTools(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
+	statuses, tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.Len(t, statuses, 2)
 	for _, status := range statuses {
@@ -186,7 +187,7 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 
 	// A server with a provider of its own needs no client provider.
 	alone := NewClient(NewInlineStore(ServerConfig{Name: "planner", Endpoint: own.URL + "/mcp", Transport: TransportStreamableHTTP, CredentialsProvider: ownProvider}))
-	statuses, _, err = alone.ListTools(t.Context(), agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
+	statuses, _, err = alone.ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	assert.True(t, statuses[0].Connected, statuses[0].Detail)
 }
@@ -195,7 +196,7 @@ func TestCredentialsProviderIsUsedForItsServer(t *testing.T) {
 // rebuilt with another provider never gets a session the first one opened.
 func TestPoolKeyNamesTheProvider(t *testing.T) {
 	first, second := &hostTokens{}, &hostTokens{}
-	fn := CredentialProviderFn(func(context.Context, agents.Scope, ServerConfig) (*Credential, error) { return nil, nil })
+	fn := CredentialProviderFn(func(context.Context, agents.Principal, ServerConfig) (*Credential, error) { return nil, nil })
 	assert.Empty(t, authorizationDigest(nil, nil))
 	assert.Equal(t, authorizationDigest(nil, first), authorizationDigest(nil, first))
 	assert.NotEqual(t, authorizationDigest(nil, first), authorizationDigest(nil, second))
@@ -223,7 +224,7 @@ func TestClientMixesCredentialStrategies(t *testing.T) {
 	ctx := context.Background()
 	statuses := func() map[string]agents.ConnectorStatus {
 		t.Helper()
-		listed, _, err := client.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: "alice"}})
+		listed, _, err := client.ListTools(ctx, agents.Principal{Namespace: "alice"})
 		require.NoError(t, err)
 		byName := map[string]agents.ConnectorStatus{}
 		for _, status := range listed {
@@ -258,11 +259,11 @@ type updatingStore struct {
 	updates atomic.Int32
 }
 
-func (s *updatingStore) UpdateCredential(ctx context.Context, namespace, key string, update func(*oauth2.Token) (*oauth2.Token, error)) error {
+func (s *updatingStore) UpdateCredential(ctx context.Context, who principal.Principal, key string, update func(*oauth2.Token) (*oauth2.Token, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.updates.Add(1)
-	current, err := s.Load(ctx, namespace, key)
+	current, err := s.Load(ctx, who, key)
 	if errors.Is(err, ErrCredentialNotFound) {
 		current, err = nil, nil
 	}
@@ -274,9 +275,9 @@ func (s *updatingStore) UpdateCredential(ctx context.Context, namespace, key str
 	case err != nil:
 		return err
 	case next == nil && current != nil:
-		return s.Delete(ctx, namespace, key)
+		return s.Delete(ctx, who, key)
 	case next != nil && next != current:
-		return s.Save(ctx, namespace, key, next)
+		return s.Save(ctx, who, key, next)
 	}
 	return nil
 }
@@ -302,15 +303,15 @@ func TestOAuthRefreshesThroughCredentialUpdater(t *testing.T) {
 	connector := ServerConfig{Name: "gmail", Endpoint: "https://gmail.example/mcp", Authorization: oauthTestConfig(accounts.URL + "/token")}
 	ctx := context.Background()
 	key := OAuthCredentialKey(connector)
-	require.NoError(t, store.Save(ctx, "alice", key, &oauth2.Token{AccessToken: "old", RefreshToken: "old-refresh", Expiry: time.Now().Add(-time.Minute)}))
+	require.NoError(t, store.Save(ctx, principal.Principal{Namespace: "alice"}, key, &oauth2.Token{AccessToken: "old", RefreshToken: "old-refresh", Expiry: time.Now().Add(-time.Minute)}))
 
-	cred, err := provider.Resolve(ctx, agents.Scope{Principal: agents.Principal{Namespace: "alice"}}, connector)
+	cred, err := provider.Resolve(ctx, agents.Principal{Namespace: "alice"}, connector)
 	require.NoError(t, err)
 	token, err := cred.TokenSource.Token()
 	require.NoError(t, err)
 	assert.Equal(t, "refreshed-1", token.AccessToken)
 	assert.Equal(t, int32(1), store.updates.Load())
-	stored, err := store.Load(ctx, "alice", key)
+	stored, err := store.Load(ctx, principal.Principal{Namespace: "alice"}, key)
 	require.NoError(t, err)
 	assert.Equal(t, "rotated-1", stored.RefreshToken)
 

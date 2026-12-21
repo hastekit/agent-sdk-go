@@ -28,7 +28,7 @@ func TestSelectedRoutineTools(t *testing.T) {
 	if err := json.Unmarshal([]byte(*result.Output.OfString), &r); err != nil {
 		t.Fatal(err)
 	}
-	if r.ID == "" || r.Namespace != "tenant" || result.CallID != "call-1" {
+	if r.ID == "" || r.Principal.Namespace != "tenant" || result.CallID != "call-1" {
 		t.Fatalf("routine=%+v output=%+v", r, result)
 	}
 	call.Arguments = fmt.Sprintf(`{"id":%q}`, r.ID)
@@ -37,7 +37,7 @@ func TestSelectedRoutineTools(t *testing.T) {
 	if _, err := selected[1].Execute(ctx, call); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Get(ctx, "tenant", r.ID); err != nil {
+	if _, err := svc.Get(ctx, principal.Principal{Namespace: "tenant"}, r.ID); err != nil {
 		t.Fatal("read tool mutated the routine", err)
 	}
 	call.Principal.Namespace = "other"
@@ -48,7 +48,7 @@ func TestSelectedRoutineTools(t *testing.T) {
 	if _, err := selected[2].Execute(ctx, call); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Get(ctx, "tenant", r.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.Get(ctx, principal.Principal{Namespace: "tenant"}, r.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal("delete did not remove routine", err)
 	}
 }
@@ -167,7 +167,7 @@ func TestIndividualRoutineManagementTools(t *testing.T) {
 	ctx := context.Background()
 	svc := NewService(testStore(t), &fakeExecutor{})
 	factory := Tools(svc)
-	r, err := svc.Create(ctx, "tenant", principal.Principal{}, definition())
+	r, err := svc.Create(ctx, principal.Principal{Namespace: "tenant"}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestIndividualRoutineManagementTools(t *testing.T) {
 	if _, err := factory.UpdateRoutineTool().Execute(ctx, call); err != nil {
 		t.Fatal(err)
 	}
-	got, err := svc.Get(ctx, "tenant", r.ID)
+	got, err := svc.Get(ctx, principal.Principal{Namespace: "tenant"}, r.ID)
 	if err != nil || got.Name != d.Name {
 		t.Fatal(got, err)
 	}
@@ -186,14 +186,14 @@ func TestIndividualRoutineManagementTools(t *testing.T) {
 	if _, err := factory.PauseRoutineTool().Execute(ctx, call); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = svc.Get(ctx, "tenant", r.ID)
+	got, _ = svc.Get(ctx, principal.Principal{Namespace: "tenant"}, r.ID)
 	if got.Enabled {
 		t.Fatal("pause failed")
 	}
 	if _, err := factory.ResumeRoutineTool().Execute(ctx, call); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = svc.Get(ctx, "tenant", r.ID)
+	got, _ = svc.Get(ctx, principal.Principal{Namespace: "tenant"}, r.ID)
 	if !got.Enabled {
 		t.Fatal("resume failed")
 	}

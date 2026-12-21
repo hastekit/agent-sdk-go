@@ -9,6 +9,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	agenttools "github.com/hastekit/agent-sdk-go/pkg/agents/tools"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -19,9 +20,9 @@ type savedMeta struct {
 	metas []map[string]any
 }
 
-func (m *savedMeta) SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runID, previousRunID, threadID, conversationID string, messages []history.Message, meta map[string]any) error {
+func (m *savedMeta) SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string, hidden bool, runID, previousRunID, threadID, conversationID string, messages []history.Message, meta map[string]any) error {
 	m.metas = append(m.metas, meta)
-	return m.InMemoryConversationPersistence.SaveMessages(ctx, namespace, groupID, parentThreadID, hidden, runID, previousRunID, threadID, conversationID, messages, meta)
+	return m.InMemoryConversationPersistence.SaveMessages(ctx, who, groupID, parentThreadID, hidden, runID, previousRunID, threadID, conversationID, messages, meta)
 }
 
 // What each run's tool saw.

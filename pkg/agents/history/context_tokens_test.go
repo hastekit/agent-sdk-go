@@ -40,7 +40,7 @@ func TestNewRun_CarriesContextTokensAcrossTurns(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run1, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run1, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 1): %v", err)
 	}
@@ -51,7 +51,7 @@ func TestNewRun_CarriesContextTokensAcrossTurns(t *testing.T) {
 		t.Fatalf("SaveMessages (turn 1): %v", err)
 	}
 
-	run2, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run2, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 2): %v", err)
 	}
@@ -84,7 +84,7 @@ func TestGetMessages_FirstCallOfTurnSeesContextTokens(t *testing.T) {
 	rec := &recordingSummarizer{}
 	cm := NewConversationManager(p, WithSummarizer(rec))
 
-	run1, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run1, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 1): %v", err)
 	}
@@ -98,7 +98,7 @@ func TestGetMessages_FirstCallOfTurnSeesContextTokens(t *testing.T) {
 		t.Fatalf("SaveMessages (turn 1): %v", err)
 	}
 
-	run2, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run2, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 2): %v", err)
 	}

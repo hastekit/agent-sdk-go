@@ -241,7 +241,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 		// Uploads and downloads live under this handler's namespace, the same
 		// one every run it starts stores and reads attachments under.
 		h := o.withNamespace(attachments.NewHTTPHandler(o.attachmentStore, o.attachmentMaxBytes,
-			func(r *http.Request) (string, error) { return requestNamespace(r), nil }))
+			func(r *http.Request) (agents.Principal, error) { return requestPrincipal(r), nil }))
 		mux.Handle("/attachments", h)
 		mux.Handle("/attachments/", h)
 	} else {
@@ -250,7 +250,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 
 	if o.routineService != nil {
 		handleFunc("GET /routines/{id}/threads", func(w http.ResponseWriter, r *http.Request) {
-			routine, err := o.routineService.Get(r.Context(), requestNamespace(r), r.PathValue("id"))
+			routine, err := o.routineService.Get(r.Context(), requestPrincipal(r), r.PathValue("id"))
 			if err != nil {
 				if errors.Is(err, routines.ErrNotFound) {
 					writeJSONError(w, 404, "routine not found")
@@ -263,7 +263,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 			seen := map[string]bool{}
 			supported := false
 			// Try the current agent first for legacy rows without agent attribution.
-			known, err := registry.AgentNames(r.Context(), requestNamespace(r))
+			known, err := registry.AgentNames(r.Context(), requestPrincipal(r))
 			if err != nil {
 				writeJSONError(w, 500, "unable to list agents")
 				return
@@ -275,7 +275,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 					continue
 				}
 				visited[name] = true
-				agent, ok, err := registry.Agent(r.Context(), requestNamespace(r), name)
+				agent, ok, err := registry.Agent(r.Context(), requestPrincipal(r), name)
 				if err != nil {
 					writeJSONError(w, 500, "unable to load agent")
 					return
@@ -288,7 +288,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 					continue
 				}
 				supported = true
-				threads, err := lister.ListThreads(r.Context(), requestNamespace(r), routine.ID)
+				threads, err := lister.ListThreads(r.Context(), requestPrincipal(r), routine.ID)
 				if err != nil {
 					writeJSONError(w, 500, "unable to list routine conversations")
 					return
@@ -326,7 +326,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 	}
 
 	handleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) {
-		names, err := registry.AgentNames(r.Context(), requestNamespace(r))
+		names, err := registry.AgentNames(r.Context(), requestPrincipal(r))
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "unable to list agents")
 			return
@@ -431,7 +431,7 @@ func NewHandler(registry agents.Registry, opts ...Option) http.Handler {
 		case nil:
 			servers = []mcpclient.ListedServer{}
 		case mcpclient.ServerLister:
-			listed, err := client.ListServers(r.Context(), requestScope(r))
+			listed, err := client.ListServers(r.Context(), requestPrincipal(r))
 			if err != nil {
 				writeJSONError(w, http.StatusInternalServerError, "unable to list the agent's connectors")
 				return
@@ -467,7 +467,7 @@ func serveThreads(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o
 		return
 	}
 	group := history.NormalizeGroupID(r.URL.Query().Get("group_id"))
-	listed, err := lister.ListThreads(r.Context(), requestNamespace(r), group)
+	listed, err := lister.ListThreads(r.Context(), requestPrincipal(r), group)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "unable to list threads: "+err.Error())
 		return
@@ -497,13 +497,13 @@ func serveThreadMessages(w http.ResponseWriter, r *http.Request, agent *agents.A
 		return
 	}
 
-	namespace := requestNamespace(r)
-	opts, err := messagePageOptions(r, namespace, threadID)
+	who := requestPrincipal(r)
+	opts, err := messagePageOptions(r, who.Namespace, threadID)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	page, err := history.LoadTranscriptPage(r.Context(), manager.ConversationPersistenceAdapter, namespace, threadID, opts)
+	page, err := history.LoadTranscriptPage(r.Context(), manager.ConversationPersistenceAdapter, who, threadID, opts)
 	if err != nil {
 		if errors.Is(err, history.ErrInvalidTranscriptCursor) {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -523,7 +523,7 @@ func serveThreadMessages(w http.ResponseWriter, r *http.Request, agent *agents.A
 		"messages":   HistoryToMessages(page.Rows),
 		"run":        threadRunState(latest),
 		"context":    threadContextUsage(latest, agent),
-		"nextCursor": nextMessageCursor(namespace, threadID, page.NextBeforeRunID),
+		"nextCursor": nextMessageCursor(who.Namespace, threadID, page.NextBeforeRunID),
 		"hasMore":    page.NextBeforeRunID != "",
 	})
 }
@@ -759,7 +759,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 	// out of the trace: see untraced.
 	conversationID := input.ThreadID
 	if hasAttachments(input.Messages) {
-		resolved, err := attachmentSessionID(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID)
+		resolved, err := attachmentSessionID(untraced(r.Context()), agent, requestPrincipal(r), input.ThreadID)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "agui: resolving the thread's session", slog.String("thread_id", input.ThreadID), slog.Any("error", err))
 			writeJSONError(w, http.StatusInternalServerError, "unable to resolve conversation")
@@ -767,7 +767,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 		}
 		conversationID = resolved
 	}
-	if err := validateMessageAttachments(r.Context(), requestNamespace(r), conversationID, input.Messages, o.attachmentStore); err != nil {
+	if err := validateMessageAttachments(r.Context(), requestPrincipal(r), conversationID, input.Messages, o.attachmentStore); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid or inaccessible message attachments")
 		return
 	}
@@ -796,7 +796,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 
 	// A client returning its tools' results: see answeringToolOutputs.
 	if !o.fullHistory && onlyToolOutputs(sdkMessages) {
-		kept, err := answeringToolOutputs(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID, streamID, sdkMessages)
+		kept, err := answeringToolOutputs(untraced(r.Context()), agent, requestPrincipal(r), input.ThreadID, streamID, sdkMessages)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "unable to check the thread's paused tools: "+err.Error())
 			return
@@ -835,7 +835,7 @@ func serveRun(w http.ResponseWriter, r *http.Request, agent *agents.Agent, o opt
 	// This request starts the run, so the thread is settled: tool messages
 	// answering the client tools it is paused on become the resolutions that
 	// resume them. See resolveClientTools.
-	resolved, err := resolveClientTools(untraced(r.Context()), agent, requestNamespace(r), input.ThreadID, turn.Messages)
+	resolved, err := resolveClientTools(untraced(r.Context()), agent, requestPrincipal(r), input.ThreadID, turn.Messages)
 	if err != nil {
 		// Give back the claim, or the thread would look busy with no run on it.
 		_ = agent.StreamBroker().Close(context.WithoutCancel(r.Context()), streamID)
@@ -926,7 +926,7 @@ type AgentSkill struct {
 // agentSkills splits the skills the agent has in the request's namespace into
 // those always on and those a run may turn off.
 func agentSkills(r *http.Request, agent *agents.Agent) (always, optional []AgentSkill, err error) {
-	catalog, err := agent.ListSkills(r.Context(), requestScope(r), agents.SkillSelection{})
+	catalog, err := agent.ListSkills(r.Context(), requestPrincipal(r), agents.SkillSelection{})
 	if err != nil {
 		return nil, nil, err
 	}

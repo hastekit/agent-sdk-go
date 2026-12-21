@@ -40,7 +40,7 @@ func testStopRun(t *testing.T, makeScheduler func(*Service) Scheduler) {
 	ctx := context.Background()
 	executor := &stoppingExecutor{started: make(chan Run, 1), stops: make(chan Run, 1)}
 	service := NewService(testStore(t), executor)
-	routine, err := service.Create(ctx, "tenant", principal.Principal{}, definition())
+	routine, err := service.Create(ctx, principal.Principal{Namespace: "tenant"}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,14 +55,14 @@ func testStopRun(t *testing.T, makeScheduler func(*Service) Scheduler) {
 	}
 	stop := startScheduler(t, scheduler)
 	defer stop()
-	await(t, func() bool { _, err := scheduler.Status(ctx, routine.Namespace, routine.ID); return err == nil })
+	await(t, func() bool { _, err := scheduler.Status(ctx, routine.Principal, routine.ID); return err == nil })
 	if code := stopRequest(); code != 409 {
 		t.Fatalf("stop with nothing running: %d", code)
 	}
 	before := state(t, scheduler, routine)
 
 	var queued Run
-	await(t, func() bool { queued, err = scheduler.RunNow(ctx, routine.Namespace, routine.ID); return err == nil })
+	await(t, func() bool { queued, err = scheduler.RunNow(ctx, routine.Principal, routine.ID); return err == nil })
 	select {
 	case <-executor.started:
 	case <-time.After(5 * time.Second):
@@ -80,7 +80,7 @@ func testStopRun(t *testing.T, makeScheduler func(*Service) Scheduler) {
 	if after.Pending != nil || after.Paused || !after.NextRunAt.Equal(before.NextRunAt) {
 		t.Fatalf("stopping one run changed the schedule: %+v", after)
 	}
-	if _, err := scheduler.StopRun(ctx, routine.Namespace, routine.ID); !errors.Is(err, ErrNotRunning) {
+	if _, err := scheduler.StopRun(ctx, routine.Principal, routine.ID); !errors.Is(err, ErrNotRunning) {
 		t.Fatalf("stop after the run ended: %v", err)
 	}
 }
@@ -127,7 +127,7 @@ func TestAgentExecutorStopsTheOccurrence(t *testing.T) {
 		}
 	})})
 	ex := &AgentExecutor{Registry: static(agent)}
-	r := Routine{Definition: definition(), ID: "routine", Namespace: "tenant"}
+	r := Routine{Definition: definition(), ID: "routine", Principal: principal.Principal{Namespace: "tenant"}}
 	run := Run{ID: "occurrence", AgentRunID: "attempt"}
 	done := make(chan error, 1)
 	go func() { done <- ex.Execute(context.Background(), r, run) }()

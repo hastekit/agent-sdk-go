@@ -17,6 +17,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/attachments"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // AttachmentMiddlewareConfig configures the middleware in both directions: Store is
@@ -99,14 +100,15 @@ func NewAttachmentMiddleware(cfg AttachmentMiddlewareConfig) *AttachmentMiddlewa
 // generated images always requires Store.
 func (h *AttachmentMiddleware) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallFunc {
 	return func(ctx context.Context, call *agents.ModelCall, request *responses.Request) (*responses.Response, error) {
-		namespace, sessionID := "", ""
+		var who principal.Principal
+		sessionID := ""
 		if call != nil {
-			namespace, sessionID = call.Principal.Namespace, call.ConversationID
+			who, sessionID = call.Principal, call.ConversationID
 		}
 		if request != nil {
-			prepared, err := h.prepareAttachmentReferences(ctx, namespace, sessionID, request)
+			prepared, err := h.prepareAttachmentReferences(ctx, who, sessionID, request)
 			if err == nil && (h.inlineImages || h.cfg.InlineAttachments) {
-				prepared, err = PrepareAttachments(ctx, namespace, sessionID, prepared, h.resolver, h.cfg.MaxInlineBytes)
+				prepared, err = PrepareAttachments(ctx, who, sessionID, prepared, h.resolver, h.cfg.MaxInlineBytes)
 			}
 			if err != nil {
 				return nil, err
@@ -115,7 +117,7 @@ func (h *AttachmentMiddleware) WrapModelCall(next agents.ModelCallFunc) agents.M
 		}
 		images := &generatedImageExternalizer{
 			middleware: h,
-			namespace:  namespace,
+			who:        who,
 			sessionID:  sessionID,
 			uploaded:   make(map[[32]byte]attachments.Ref),
 		}
@@ -133,7 +135,7 @@ func (h *AttachmentMiddleware) WrapModelCall(next agents.ModelCallFunc) agents.M
 // payload is stored once even when a provider repeats it at every layer.
 type generatedImageExternalizer struct {
 	middleware *AttachmentMiddleware
-	namespace  string
+	who        principal.Principal
 	sessionID  string
 	uploaded   map[[32]byte]attachments.Ref
 }
@@ -243,7 +245,7 @@ func (x *generatedImageExternalizer) externalizeResult(ctx context.Context, resu
 	key := sha256.Sum256(data)
 	ref, ok := x.uploaded[key]
 	if !ok {
-		ref, err = x.middleware.cfg.Store.Put(ctx, x.namespace, x.sessionID, attachments.Upload{
+		ref, err = x.middleware.cfg.Store.Put(ctx, x.who, x.sessionID, attachments.Upload{
 			Filename:  generatedImageFilename(mediaType),
 			MediaType: mediaType,
 			Content:   bytes.NewReader(data),
@@ -331,18 +333,19 @@ func (h *AttachmentMiddleware) WrapToolCall(next agents.ToolCallFunc) agents.Too
 		if err != nil {
 			return nil, err
 		}
-		namespace, sessionID := "", ""
+		var who principal.Principal
+		sessionID := ""
 		if call != nil {
-			namespace, sessionID = call.Principal.Namespace, call.ConversationID
+			who, sessionID = call.Principal, call.ConversationID
 		}
-		return h.externalize(ctx, namespace, sessionID, result)
+		return h.externalize(ctx, who, sessionID, result)
 	}
 }
 
 // externalize uploads every inline image/file part of a result into namespace
 // and replaces it with a reference, on a copy. A result with nothing inline is
 // returned as it was.
-func (h *AttachmentMiddleware) externalize(ctx context.Context, namespace, sessionID string, result *agents.ToolCallResponse) (*agents.ToolCallResponse, error) {
+func (h *AttachmentMiddleware) externalize(ctx context.Context, who principal.Principal, sessionID string, result *agents.ToolCallResponse) (*agents.ToolCallResponse, error) {
 	if result == nil || result.FunctionCallOutputMessage == nil || len(result.Output.OfList) == 0 {
 		return result, nil
 	}
@@ -435,7 +438,7 @@ func (h *AttachmentMiddleware) externalize(ctx context.Context, namespace, sessi
 		key := uploadKey{sha256.Sum256(data), filename, media}
 		ref, ok := uploaded[key]
 		if !ok {
-			ref, err = h.cfg.Store.Put(ctx, namespace, sessionID, attachments.Upload{Filename: filename, MediaType: media, Content: bytes.NewReader(data)})
+			ref, err = h.cfg.Store.Put(ctx, who, sessionID, attachments.Upload{Filename: filename, MediaType: media, Content: bytes.NewReader(data)})
 			if err != nil {
 				return nil, fmt.Errorf("upload tool output part %d: %w", i, err)
 			}
@@ -548,7 +551,7 @@ func mapInputContent(in []responses.InputMessageUnion, fn func(responses.InputCo
 
 // prepareAttachmentReferences reads metadata only. References remain usable by
 // tools, while the original structured media stays intact for durable history.
-func (h *AttachmentMiddleware) prepareAttachmentReferences(ctx context.Context, namespace, sessionID string, in *responses.Request) (*responses.Request, error) {
+func (h *AttachmentMiddleware) prepareAttachmentReferences(ctx context.Context, who principal.Principal, sessionID string, in *responses.Request) (*responses.Request, error) {
 	changed := false
 	// Repeated references share one authorized metadata lookup within this call.
 	texts := make(map[string]string)
@@ -563,9 +566,9 @@ func (h *AttachmentMiddleware) prepareAttachmentReferences(ctx context.Context, 
 		var descriptor attachments.Descriptor
 		switch {
 		case h.resolver != nil:
-			descriptor, err = h.resolver.Lookup(ctx, namespace, sessionID, ref)
+			descriptor, err = h.resolver.Lookup(ctx, who, sessionID, ref)
 		case h.cfg.Store != nil:
-			descriptor, err = h.cfg.Store.Lookup(ctx, namespace, sessionID, ref)
+			descriptor, err = h.cfg.Store.Lookup(ctx, who, sessionID, ref)
 		}
 		if err != nil {
 			return "", fmt.Errorf("attachment metadata %q: %w", id, err)
@@ -660,7 +663,7 @@ func (h *AttachmentMiddleware) prepareAttachmentReferences(ctx context.Context, 
 // carrying no references is returned as it was, so the common case costs no
 // copy. maxInlineBytes limits encoded attachment content across all occurrences
 // in the request (zero: 32 MiB). Provider-specific request limits still apply.
-func PrepareAttachments(ctx context.Context, namespace, sessionID string, in *responses.Request, resolver *attachments.Resolver, maxInlineBytes int64) (*responses.Request, error) {
+func PrepareAttachments(ctx context.Context, who principal.Principal, sessionID string, in *responses.Request, resolver *attachments.Resolver, maxInlineBytes int64) (*responses.Request, error) {
 	if maxInlineBytes <= 0 {
 		maxInlineBytes = 32 << 20
 	}
@@ -677,7 +680,7 @@ func PrepareAttachments(ctx context.Context, namespace, sessionID string, in *re
 		if v, ok := resolvedFiles[ref]; ok {
 			return v, nil
 		}
-		blob, err := resolver.Resolve(ctx, namespace, sessionID, ref)
+		blob, err := resolver.Resolve(ctx, who, sessionID, ref)
 		if err != nil {
 			return resolved{}, err
 		}

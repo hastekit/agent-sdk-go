@@ -20,7 +20,7 @@ type annotatedToolset struct{ tools []agents.Tool }
 
 func (s *annotatedToolset) GetName() string { return "annotated" }
 
-func (s *annotatedToolset) ListTools(ctx context.Context, scope agents.Scope) ([]agents.Tool, error) {
+func (s *annotatedToolset) ListTools(ctx context.Context, who agents.Principal) ([]agents.Tool, error) {
 	return s.tools, nil
 }
 

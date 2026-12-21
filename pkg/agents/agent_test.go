@@ -22,6 +22,7 @@ import (
 	agenttools "github.com/hastekit/agent-sdk-go/pkg/agents/tools"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
@@ -988,7 +989,7 @@ func TestAgentLoop_HandoffToolApprovalPausesRun(t *testing.T) {
 
 	// The paused run records the handoff target as the last active
 	// agent, which is how a host routes the resume.
-	saved, err := persistence.LoadMessages(context.Background(), "test", "thread-handoff", out.RunID)
+	saved, err := persistence.LoadMessages(context.Background(), principal.Principal{Namespace: "test"}, "thread-handoff", out.RunID)
 	if err != nil || len(saved) == 0 {
 		t.Fatalf("failed to load persisted run: %v", err)
 	}
@@ -1237,7 +1238,7 @@ func TestAgentLoop_NestedHandoffToolApprovalPausesRun(t *testing.T) {
 		t.Fatalf("nested handoff tool executed %d times before approval, want 0", cDanger.callCount())
 	}
 
-	saved, err := persistence.LoadMessages(context.Background(), "test", "thread-nested-handoff", out.RunID)
+	saved, err := persistence.LoadMessages(context.Background(), principal.Principal{Namespace: "test"}, "thread-nested-handoff", out.RunID)
 	if err != nil || len(saved) == 0 {
 		t.Fatalf("failed to load persisted run: %v", err)
 	}
@@ -1507,7 +1508,7 @@ func TestRepliesAndToolResultsKeepWhenTheyWereProduced(t *testing.T) {
 	before := time.Now()
 	runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-stamped", Message: userMessage("look it up")})
 
-	rows, err := history.LoadTranscript(context.Background(), store, "test", "thread-stamped")
+	rows, err := history.LoadTranscript(context.Background(), store, principal.Principal{Namespace: "test"}, "thread-stamped")
 	require.NoError(t, err)
 	var asked, answered time.Time
 	for _, bundle := range rows[0].Messages {
@@ -1565,7 +1566,7 @@ func TestAgentLoop_SubAgentRejectionResumesTheSharedThread(t *testing.T) {
 	require.Contains(t, text, "Thread ID: ")
 	require.Contains(t, text, "parent finished")
 
-	all, err := persistence.ListThreads(context.Background(), "test", "")
+	all, err := persistence.ListThreads(context.Background(), principal.Principal{Namespace: "test"}, "")
 	require.NoError(t, err)
 	var threads []history.ThreadInfo
 	for _, thread := range all {
@@ -1576,7 +1577,7 @@ func TestAgentLoop_SubAgentRejectionResumesTheSharedThread(t *testing.T) {
 	require.Len(t, threads, 1, "the pause and the resume are one sub-agent thread")
 	require.True(t, threads[0].Hidden)
 	require.Equal(t, "thread-reject", threads[0].ParentThreadID)
-	rows, err := history.LoadTranscript(context.Background(), persistence, "test", threads[0].ThreadID)
+	rows, err := history.LoadTranscript(context.Background(), persistence, principal.Principal{Namespace: "test"}, threads[0].ThreadID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1, "the resume continued the paused run rather than starting another")
 }

@@ -92,7 +92,7 @@ func TestRedisInterruptedRunRecoversAndFencesOldOwner(t *testing.T) {
 		t.Fatalf("%+v", second)
 	}
 	row, _ := newScheduled(r, time.Now())
-	if err := first.backend.Save(context.Background(), key(r.Namespace, r.ID), row); !errors.Is(err, ErrSchedulerLeaseLost) {
+	if err := first.backend.Save(context.Background(), key(r.Principal.Namespace, r.ID), row); !errors.Is(err, ErrSchedulerLeaseLost) {
 		t.Fatal("stale owner wrote state", err)
 	}
 	stop()
@@ -152,13 +152,13 @@ func TestRedisRunNowFromAnotherProcess(t *testing.T) {
 			return ctx.Err()
 		}
 	}})
-	routine, err := service.Create(ctx, "tenant", principal.Principal{}, definition())
+	routine, err := service.Create(ctx, principal.Principal{Namespace: "tenant"}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
 	config := RedisSchedulerConfig{Prefix: prefix, SchedulerConfig: SchedulerConfig{PollInterval: time.Millisecond}}
 	other := NewRedisScheduler(service, client, config)
-	queued, err := other.RunNow(ctx, routine.Namespace, routine.ID)
+	queued, err := other.RunNow(ctx, routine.Principal, routine.ID)
 	if err != nil || !queued.Manual || queued.Status != "queued" {
 		t.Fatalf("queue before the scheduler runs: %+v %v", queued, err)
 	}
@@ -174,7 +174,7 @@ func TestRedisRunNowFromAnotherProcess(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the queued run was not taken up")
 	}
-	if _, err := other.RunNow(ctx, routine.Namespace, routine.ID); !errors.Is(err, ErrConflict) {
+	if _, err := other.RunNow(ctx, routine.Principal, routine.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second run while one is pending: %v", err)
 	}
 	release <- struct{}{}
@@ -183,7 +183,7 @@ func TestRedisRunNowFromAnotherProcess(t *testing.T) {
 		t.Fatalf("%+v", last)
 	}
 
-	again, err := other.RunNow(ctx, routine.Namespace, routine.ID)
+	again, err := other.RunNow(ctx, routine.Principal, routine.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

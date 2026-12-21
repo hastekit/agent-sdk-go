@@ -22,15 +22,15 @@ func NewTemporalSkillClient(client agents.SkillClient, broker agents.StreamBroke
 	return &TemporalSkillClient{client: client, broker: broker, middlewares: middlewares}
 }
 
-func (c *TemporalSkillClient) ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error) {
-	return c.client.ListSkills(ctx, scope)
+func (c *TemporalSkillClient) ListSkills(ctx context.Context, who agents.Principal) ([]agents.Skill, error) {
+	return c.client.ListSkills(ctx, who)
 }
 
 // ExecuteSkillTool runs the client's skill tool the call names, built for the
 // run's enabled skills, with tracing and middleware, inside the activity and
 // never during replay.
-func (c *TemporalSkillClient) ExecuteSkillTool(ctx context.Context, scope agents.Scope, skills []agents.Skill, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
-	tool := FindSkillTool(c.client.GetSkillTools(scope, skills), call.Name)
+func (c *TemporalSkillClient) ExecuteSkillTool(ctx context.Context, who agents.Principal, skills []agents.Skill, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
+	tool := FindSkillTool(c.client.GetSkillTools(who, skills), call.Name)
 	if tool == nil {
 		return nil, fmt.Errorf("skill client has no tool %q", call.Name)
 	}
@@ -64,16 +64,16 @@ var _ agents.SkillClient = (*temporalSkillClientProxy)(nil)
 // GetSkillHint is the agent's client's own hint.
 func (s *temporalSkillClientProxy) GetSkillHint() string { return s.client.GetSkillHint() }
 
-func (s *temporalSkillClientProxy) ListSkills(_ context.Context, scope agents.Scope) ([]agents.Skill, error) {
+func (s *temporalSkillClientProxy) ListSkills(_ context.Context, who agents.Principal) ([]agents.Skill, error) {
 	var skills []agents.Skill
-	err := workflow.ExecuteActivity(s.ctx, s.prefix+"_ListSkills", scope).Get(s.ctx, &skills)
+	err := workflow.ExecuteActivity(s.ctx, s.prefix+"_ListSkills", who).Get(s.ctx, &skills)
 	return skills, err
 }
 
-func (s *temporalSkillClientProxy) GetSkillTools(scope agents.Scope, skills []agents.Skill) []agents.Tool {
-	return NewTemporalSkillToolProxies(s.client.GetSkillTools(scope, skills), func(call *agents.ToolCall) (*agents.ToolCallResponse, error) {
+func (s *temporalSkillClientProxy) GetSkillTools(who agents.Principal, skills []agents.Skill) []agents.Tool {
+	return NewTemporalSkillToolProxies(s.client.GetSkillTools(who, skills), func(call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 		var out *agents.ToolCallResponse
-		err := workflow.ExecuteActivity(s.ctx, s.prefix+"_ExecuteSkillTool", scope, skills, call).Get(s.ctx, &out)
+		err := workflow.ExecuteActivity(s.ctx, s.prefix+"_ExecuteSkillTool", who, skills, call).Get(s.ctx, &out)
 		return out, err
 	})
 }

@@ -69,8 +69,8 @@ type catalog struct {
 // listServerConfigs resolves one catalog before doing network I/O. A store
 // failure is an error; an invalid or duplicate definition fails only its own
 // connector.
-func (c *Client) listServerConfigs(ctx context.Context, scope agents.Scope) (catalog, error) {
-	namespace := scope.Principal.Namespace
+func (c *Client) listServerConfigs(ctx context.Context, who agents.Principal) (catalog, error) {
+	namespace := who.Namespace
 	if err := ctx.Err(); err != nil {
 		return catalog{}, err
 	}
@@ -78,7 +78,7 @@ func (c *Client) listServerConfigs(ctx context.Context, scope agents.Scope) (cat
 	if c.store == nil {
 		return result, nil
 	}
-	listed, err := c.store.ListServerConfigs(ctx, scope)
+	listed, err := c.store.ListServerConfigs(ctx, who)
 	if err != nil {
 		return catalog{}, fmt.Errorf("list MCP server configurations: %w", err)
 	}
@@ -119,14 +119,14 @@ type ListedServer struct {
 // ServerLister is an MCP client that can list the servers it has for a
 // namespace without connecting to any. Client implements it.
 type ServerLister interface {
-	ListServers(ctx context.Context, scope agents.Scope) ([]ListedServer, error)
+	ListServers(ctx context.Context, who agents.Principal) ([]ListedServer, error)
 }
 
 // ListServers lists the servers the client has for namespace — the same ones
 // ListTools would connect to with no selection, unusable ones included — in
 // the store's order, without connecting.
-func (c *Client) ListServers(ctx context.Context, scope agents.Scope) ([]ListedServer, error) {
-	resolved, err := c.listServerConfigs(ctx, scope)
+func (c *Client) ListServers(ctx context.Context, who agents.Principal) ([]ListedServer, error) {
+	resolved, err := c.listServerConfigs(ctx, who)
 	if err != nil {
 		return nil, err
 	}
@@ -182,8 +182,8 @@ func (c *Client) build(ctx context.Context, config ServerConfig) (*server, error
 
 // ListTools returns statuses and tools only for connectors enabled for this run.
 // A store failure aborts listing; an individual connector failure does not.
-func (c *Client) ListTools(ctx context.Context, scope agents.Scope, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
-	namespace := scope.Principal.Namespace
+func (c *Client) ListTools(ctx context.Context, who agents.Principal, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+	namespace := who.Namespace
 	// Selection is optional for direct callers and explicit for agent runs.
 	var selected agents.MCPSelection
 	if len(selection) > 1 {
@@ -192,7 +192,7 @@ func (c *Client) ListTools(ctx context.Context, scope agents.Scope, selection ..
 	if len(selection) == 1 {
 		selected = selection[0]
 	}
-	resolved, err := c.listServerConfigs(ctx, scope)
+	resolved, err := c.listServerConfigs(ctx, who)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -230,7 +230,7 @@ func (c *Client) ListTools(ctx context.Context, scope agents.Scope, selection ..
 		}
 
 		// Preserve per-connector failures as status while other connectors continue.
-		listed, err := server.ListTools(ctx, scope)
+		listed, err := server.ListTools(ctx, who)
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
@@ -309,7 +309,7 @@ func (c *Client) CallTool(ctx context.Context, descriptor *agents.BaseTool, call
 	}
 
 	// Resolve the current configuration for the authoritative execution namespace.
-	resolved, err := c.listServerConfigs(ctx, call.Scope())
+	resolved, err := c.listServerConfigs(ctx, call.Principal)
 	if err != nil {
 		return nil, err
 	}

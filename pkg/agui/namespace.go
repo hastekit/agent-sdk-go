@@ -28,11 +28,6 @@ func routePrincipal(r *http.Request) (agents.Principal, error) {
 	return requestPrincipal(r), nil
 }
 
-// requestScope is what a listing made outside any run is scoped to.
-func requestScope(r *http.Request) agents.Scope {
-	return agents.Scope{Principal: requestPrincipal(r)}
-}
-
 // Each route installs this wrapper after matching, before looking up agents,
 // touching persistence, reading attachments or emitting streaming headers.
 func (o options) withNamespace(next http.Handler) http.Handler {

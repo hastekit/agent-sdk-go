@@ -16,6 +16,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -50,7 +51,7 @@ func TestResumeEveryEventFromInitialStreamAndCompletedReplay(t *testing.T) {
 	initial := httptest.NewRecorder()
 	h.ServeHTTP(initial, httptest.NewRequest("POST", "/agents/Helper/run", strings.NewReader(`{"threadId":"thread","runId":"client-run","messages":[{"id":"m","role":"user","content":"hello"}]}`)))
 	require.Equal(t, 200, initial.Code)
-	rows, err := a.History().LoadTranscript(context.Background(), "default", "thread")
+	rows, err := a.History().LoadTranscript(context.Background(), principal.Principal{Namespace: "default"}, "thread")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "client-run", rows[0].RunID)
@@ -241,7 +242,7 @@ func TestFailedRunPersistsAndReplays(t *testing.T) {
 			require.NoError(t, json.Unmarshal(page.Body.Bytes(), &body))
 			require.Equal(t, "error", body.Run.Status)
 			require.Contains(t, body.Run.Error, "scripted LLM exhausted")
-			rows, err := store.LoadMessages(t.Context(), "default", "failed-thread", "")
+			rows, err := store.LoadMessages(t.Context(), principal.Principal{Namespace: "default"}, "failed-thread", "")
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			require.Contains(t, rows[0].Meta, agentstate.CompletedAtMetaKey)
@@ -251,7 +252,7 @@ func TestFailedRunPersistsAndReplays(t *testing.T) {
 			model.steps = []scriptedStep{{response: assistantTextResponse("recovered")}}
 			success := start()
 			require.Contains(t, success.Body.String(), `"type":"RUN_FINISHED"`)
-			rows, err = store.LoadMessages(t.Context(), "default", "failed-thread", "")
+			rows, err = store.LoadMessages(t.Context(), principal.Principal{Namespace: "default"}, "failed-thread", "")
 			require.NoError(t, err)
 			require.Len(t, rows, 2)
 			require.NotEqual(t, failedID, rows[1].RunID)

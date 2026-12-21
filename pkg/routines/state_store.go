@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // StateKey identifies a routine without copying its definition into state storage.
@@ -70,13 +72,13 @@ func (b *localStateBackend) Load(ctx context.Context) (map[string]scheduledRouti
 	if err != nil {
 		return nil, err
 	}
-	definitions, err := b.definitions.List(ctx, "")
+	definitions, err := b.definitions.List(ctx, principal.Principal{})
 	if err != nil {
 		return nil, err
 	}
 	byID := map[string]Routine{}
 	for _, r := range definitions {
-		byID[key(r.Namespace, r.ID)] = r
+		byID[key(r.Principal.Namespace, r.ID)] = r
 	}
 	out := map[string]scheduledRoutine{}
 	for _, rec := range states {
@@ -86,7 +88,7 @@ func (b *localStateBackend) Load(ctx context.Context) (map[string]scheduledRouti
 		k := key(rec.Namespace, rec.RoutineID)
 		r, ok := byID[k]
 		if !ok {
-			r = Routine{Namespace: rec.Namespace, ID: rec.RoutineID}
+			r = Routine{Principal: principal.Principal{Namespace: rec.Namespace}, ID: rec.RoutineID}
 		}
 		// Retain the saved version so reconciliation detects definition edits made
 		// while this scheduler was offline, including deleted definitions.
@@ -96,7 +98,7 @@ func (b *localStateBackend) Load(ctx context.Context) (map[string]scheduledRouti
 	return out, nil
 }
 func (b *localStateBackend) Save(ctx context.Context, _ string, r scheduledRoutine) error {
-	return b.store.Save(ctx, StateRecord{StateKey: StateKey{Namespace: r.Routine.Namespace, RoutineID: r.Routine.ID}, State: copyState(r.State)})
+	return b.store.Save(ctx, StateRecord{StateKey: StateKey{Namespace: r.Routine.Principal.Namespace, RoutineID: r.Routine.ID}, State: copyState(r.State)})
 }
 func (b *localStateBackend) Delete(ctx context.Context, k string) error {
 	i := strings.LastIndexByte(k, 0)

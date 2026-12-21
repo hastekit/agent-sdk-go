@@ -9,6 +9,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 var ErrPaused = errors.New("agent paused awaiting input; resume through the application's agent API")
@@ -16,7 +17,7 @@ var ErrPaused = errors.New("agent paused awaiting input; resume through the appl
 // AgentLister is an Executor that can list the agents a namespace's routines
 // may target, for the routes and tools that offer them.
 type AgentLister interface {
-	AgentNames(ctx context.Context, namespace string) ([]string, error)
+	AgentNames(ctx context.Context, who principal.Principal) ([]string, error)
 }
 
 // AgentExecutor dispatches to registered agents using their configured runtime.
@@ -46,34 +47,34 @@ func (e *AgentExecutor) StopRun(ctx context.Context, r Routine, run Run) error {
 	if e == nil || e.Registry == nil {
 		return errors.New("no agent registry")
 	}
-	agent, ok, err := e.Registry.Agent(ctx, r.Namespace, r.Agent)
+	agent, ok, err := e.Registry.Agent(ctx, r.Principal, r.Agent)
 	if err != nil {
 		return fmt.Errorf("load agent %q: %w", r.Agent, err)
 	}
 	if !ok {
 		return fmt.Errorf("agent %q no longer available", r.Agent)
 	}
-	return agent.Stop(ctx, agents.StreamIDForThread(r.Namespace, run.ID))
+	return agent.Stop(ctx, agents.StreamIDForThread(r.Principal.Namespace, run.ID))
 }
 
-func (e *AgentExecutor) HasAgent(ctx context.Context, namespace, name string) (bool, error) {
+func (e *AgentExecutor) HasAgent(ctx context.Context, who principal.Principal, name string) (bool, error) {
 	if e == nil || e.Registry == nil {
 		return false, nil
 	}
-	_, ok, err := e.Registry.Agent(ctx, namespace, name)
+	_, ok, err := e.Registry.Agent(ctx, who, name)
 	return ok, err
 }
-func (e *AgentExecutor) AgentNames(ctx context.Context, namespace string) ([]string, error) {
+func (e *AgentExecutor) AgentNames(ctx context.Context, who principal.Principal) ([]string, error) {
 	if e == nil || e.Registry == nil {
 		return nil, nil
 	}
-	return e.Registry.AgentNames(ctx, namespace)
+	return e.Registry.AgentNames(ctx, who)
 }
 func (e *AgentExecutor) Execute(ctx context.Context, r Routine, run Run) error {
 	if e == nil || e.Registry == nil {
 		return errors.New("no agent registry")
 	}
-	agent, ok, err := e.Registry.Agent(ctx, r.Namespace, r.Agent)
+	agent, ok, err := e.Registry.Agent(ctx, r.Principal, r.Agent)
 	if err != nil {
 		return fmt.Errorf("load agent %q: %w", r.Agent, err)
 	}
@@ -98,12 +99,12 @@ func (e *AgentExecutor) Execute(ctx context.Context, r Routine, run Run) error {
 	// The run is the routine's namespace's, whoever it acts for.
 	switch {
 	case who.Namespace == "":
-		who.Namespace = r.Namespace
-	case who.Namespace != r.Namespace:
-		return fmt.Errorf("routine %q in namespace %q cannot act for a principal in namespace %q", r.ID, r.Namespace, who.Namespace)
+		who.Namespace = r.Principal.Namespace
+	case who.Namespace != r.Principal.Namespace:
+		return fmt.Errorf("routine %q in namespace %q cannot act for a principal in namespace %q", r.ID, r.Principal.Namespace, who.Namespace)
 	}
 	// The thread's own stream, so StopRun can reach the occurrence.
-	stream := agents.StreamIDForThread(r.Namespace, run.ID)
+	stream := agents.StreamIDForThread(r.Principal.Namespace, run.ID)
 	result, err := agent.Run(ctx, &agents.AgentInput{
 		GroupID: r.ID, ThreadID: run.ID, ConversationID: run.ID, RunID: run.AgentRunID,
 		Message:        history.Message{ID: run.ID, SenderID: "routine:" + r.ID, Messages: []responses.InputMessageUnion{responses.UserMessage(r.Instruction)}},

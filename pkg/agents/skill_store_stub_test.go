@@ -9,22 +9,22 @@ import (
 )
 
 type stubSkillStore struct {
-	List func(context.Context, Scope) ([]Skill, error)
-	Read func(context.Context, Scope, string, string) (string, error)
+	List func(context.Context, Principal) ([]Skill, error)
+	Read func(context.Context, Principal, string, string) (string, error)
 }
 
-func (s stubSkillStore) ListSkills(ctx context.Context, scope Scope) ([]Skill, error) {
+func (s stubSkillStore) ListSkills(ctx context.Context, who Principal) ([]Skill, error) {
 	if s.List == nil {
 		return nil, fmt.Errorf("skill store has no list function")
 	}
-	return s.List(ctx, scope)
+	return s.List(ctx, who)
 }
 
-func (s stubSkillStore) ReadSkill(ctx context.Context, scope Scope, name, file string) (string, error) {
+func (s stubSkillStore) ReadSkill(ctx context.Context, who Principal, name, file string) (string, error) {
 	if s.Read == nil {
 		return "", fmt.Errorf("skill store has no reader")
 	}
-	return s.Read(ctx, scope, name, file)
+	return s.Read(ctx, who, name, file)
 }
 
 // readSkillToolName and testSkillHint stand in for the skills package's tool
@@ -42,20 +42,20 @@ func newTestSkillClient(store stubSkillStore) SkillClient {
 
 type testSkillClient struct{ store stubSkillStore }
 
-func (c testSkillClient) ListSkills(ctx context.Context, scope Scope) ([]Skill, error) {
-	return c.store.ListSkills(ctx, scope)
+func (c testSkillClient) ListSkills(ctx context.Context, who Principal) ([]Skill, error) {
+	return c.store.ListSkills(ctx, who)
 }
 
 func (c testSkillClient) GetSkillHint() string { return testSkillHint }
 
-func (c testSkillClient) GetSkillTools(scope Scope, skills []Skill) []Tool {
+func (c testSkillClient) GetSkillTools(who Principal, skills []Skill) []Tool {
 	enabled := map[string]bool{}
 	for _, skill := range skills {
 		enabled[skill.Name] = true
 	}
 	return []Tool{&stubReadTool{
 		BaseTool: &BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{Name: readSkillToolName}}},
-		store:    c.store, scope: scope, enabled: enabled,
+		store:    c.store, who: who, enabled: enabled,
 	}}
 }
 
@@ -63,7 +63,7 @@ func (c testSkillClient) GetSkillTools(scope Scope, skills []Skill) []Tool {
 type stubReadTool struct {
 	*BaseTool
 	store   stubSkillStore
-	scope   Scope
+	who     Principal
 	enabled map[string]bool
 }
 
@@ -75,7 +75,7 @@ func (t *stubReadTool) Execute(ctx context.Context, call *ToolCall) (*ToolCallRe
 	if !t.enabled[in.Name] {
 		return nil, fmt.Errorf("skill %q is not enabled for this run", in.Name)
 	}
-	content, err := t.store.ReadSkill(ctx, t.scope, in.Name, in.File)
+	content, err := t.store.ReadSkill(ctx, t.who, in.Name, in.File)
 	if err != nil {
 		return nil, err
 	}

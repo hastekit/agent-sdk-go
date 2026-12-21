@@ -39,22 +39,22 @@ type runSkillClient struct {
 	lists, reads int
 }
 
-func (s *runSkillClient) ListSkills(context.Context, agents.Scope) ([]agents.Skill, error) {
+func (s *runSkillClient) ListSkills(context.Context, agents.Principal) ([]agents.Skill, error) {
 	s.lists++
 	return []agents.Skill{{Name: "review", Description: "Review releases"}, {Name: "secret", Description: "Hidden by the run's selection"}}, nil
 }
 
-func (s *runSkillClient) GetSkillTools(scope agents.Scope, enabled []agents.Skill) []agents.Tool {
+func (s *runSkillClient) GetSkillTools(who agents.Principal, enabled []agents.Skill) []agents.Tool {
 	// The run's selection disabled "secret", so the reader is never given it.
 	require.Len(s.t, enabled, 1)
 	require.Equal(s.t, "review", enabled[0].Name)
-	return skills.NewClient(s).GetSkillTools(agents.Scope{Principal: agents.Principal{Namespace: "test"}}, enabled)
+	return skills.NewClient(s).GetSkillTools(agents.Principal{Namespace: "test"}, enabled)
 }
 
 func (s *runSkillClient) GetSkillHint() string { return skills.NewClient(s).GetSkillHint() }
 
 // ReadSkill makes runSkillClient its own store too.
-func (s *runSkillClient) ReadSkill(_ context.Context, scope agents.Scope, name, _ string) (string, error) {
+func (s *runSkillClient) ReadSkill(_ context.Context, who agents.Principal, name, _ string) (string, error) {
 	s.reads++
 	require.Equal(s.t, "review", name)
 	return "review instructions", nil

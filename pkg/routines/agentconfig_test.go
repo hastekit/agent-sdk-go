@@ -33,15 +33,15 @@ func TestRoutinesTargetANamespacesOwnAgents(t *testing.T) {
 		Name: "daily summary", Agent: testutil.FixtureAgent, Instruction: "summarise yesterday",
 		Schedule: routines.Schedule{Cron: "0 9 * * *", Timezone: "UTC"},
 	}
-	routine, err := service.Create(ctx, testutil.FixtureNamespace, principal.Principal{}, definition)
+	routine, err := service.Create(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, definition)
 	require.NoError(t, err)
-	_, err = service.Create(ctx, "tenant-b", principal.Principal{}, definition)
+	_, err = service.Create(ctx, principal.Principal{Namespace: "tenant-b"}, definition)
 	require.ErrorIs(t, err, routines.ErrInvalid, "another namespace cannot target the agent")
 
-	names, err := executor.AgentNames(ctx, testutil.FixtureNamespace)
+	names, err := executor.AgentNames(ctx, principal.Principal{Namespace: testutil.FixtureNamespace})
 	require.NoError(t, err)
 	assert.Contains(t, names, testutil.FixtureAgent)
-	names, err = executor.AgentNames(ctx, "tenant-b")
+	names, err = executor.AgentNames(ctx, principal.Principal{Namespace: "tenant-b"})
 	require.NoError(t, err)
 	assert.NotContains(t, names, testutil.FixtureAgent)
 
@@ -52,7 +52,7 @@ func TestRoutinesTargetANamespacesOwnAgents(t *testing.T) {
 
 	// Deleting the config leaves the routine pointing at nothing, which fails
 	// the occurrence rather than running something else.
-	require.NoError(t, f.Store.Delete(ctx, testutil.FixtureNamespace, testutil.FixtureAgent))
+	require.NoError(t, f.Store.Delete(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent))
 	require.ErrorContains(t, executor.Execute(ctx, routine, routines.Run{ID: "occurrence-2"}), "no longer available")
 }
 

@@ -53,7 +53,7 @@ func NewFileStore(path string) (*FileStore, error) {
 
 // ListServerConfigs reads the file again and returns its servers, whatever
 // the namespace.
-func (s *FileStore) ListServerConfigs(ctx context.Context, _ agents.Scope) ([]ServerConfig, error) {
+func (s *FileStore) ListServerConfigs(ctx context.Context, _ agents.Principal) ([]ServerConfig, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

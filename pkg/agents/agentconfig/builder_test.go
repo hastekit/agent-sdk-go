@@ -14,6 +14,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,11 +44,11 @@ func TestBuilderRunsAConfigAddedAtRunTime(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, nil, testutil.FixtureSteps()...)
 	ctx := context.Background()
 
-	_, err := f.Agent(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
+	_, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.ErrorIs(t, err, agentconfig.ErrNotFound, "nothing is stored yet")
 
 	f.AddConfig(t)
-	agent, err := f.Agent(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
+	agent, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, Message: userTurn("go")})
 	require.NoError(t, err)
@@ -62,7 +63,7 @@ func TestBuilderNeverFindsAnotherNamespacesAgent(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, nil)
 	f.AddConfig(t)
 	for _, namespace := range []string{"tenant-b", ""} {
-		_, err := f.Agent(context.Background(), namespace, testutil.FixtureAgent)
+		_, err := f.Agent(context.Background(), agents.Principal{Namespace: namespace}, testutil.FixtureAgent)
 		require.ErrorIs(t, err, agentconfig.ErrNotFound, "namespace %q", namespace)
 	}
 }
@@ -91,14 +92,14 @@ func TestRegistryBuildsTheConfigAsStoredNow(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, nil, testutil.Step{Text: "done"})
 	f.AddConfig(t)
 	ctx := context.Background()
-	_, err := f.Agent(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
+	_, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 
 	edited := f.Config
 	edited.Instruction = "You research questions carefully."
-	_, err = f.Store.Put(ctx, testutil.FixtureNamespace, edited)
+	_, err = f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, edited)
 	require.NoError(t, err)
-	agent, err := f.Agent(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
+	agent, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, Message: userTurn("go")})
 	require.NoError(t, err)
@@ -116,11 +117,11 @@ func TestBuilderWiresHandoffsWithinTheSnapshot(t *testing.T) {
 	specialist := agentconfig.Config{Name: "specialist", Model: testutil.FixtureModel, Handoffs: []agentconfig.Handoff{{Name: "triage"}}}
 	triage := agentconfig.Config{Name: "triage", Model: testutil.FixtureModel, Handoffs: []agentconfig.Handoff{{Name: "specialist", Description: "answers"}, {Name: "missing"}}}
 	for _, cfg := range []agentconfig.Config{specialist, triage} {
-		_, err := f.Store.Put(ctx, testutil.FixtureNamespace, cfg)
+		_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, cfg)
 		require.NoError(t, err)
 	}
 
-	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, "triage")
+	snapshot, err := f.Registry.Snapshot(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, "triage")
 	require.NoError(t, err)
 	require.Len(t, snapshot.Agents, 2, "a missing target is left out")
 	require.Len(t, snapshot.Agents["triage"].Handoffs, 1, "and so is its edge")
@@ -187,9 +188,9 @@ func TestBuilderRunsBackgroundToolsLocally(t *testing.T) {
 		testutil.Step{Text: "indexing finished"},
 	)
 	ctx := context.Background()
-	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{Name: "indexer", Model: testutil.FixtureModel, Tools: []string{testutil.FixtureBackgroundTool}})
+	_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{Name: "indexer", Model: testutil.FixtureModel, Tools: []string{testutil.FixtureBackgroundTool}})
 	require.NoError(t, err)
-	agent, err := f.Agent(ctx, testutil.FixtureNamespace, "indexer")
+	agent, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, "indexer")
 	require.NoError(t, err)
 
 	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "thread-bg", Message: userTurn("index the docs")})
@@ -219,13 +220,13 @@ func TestSubAgentsAreToolsThatRunInTheCallersNamespace(t *testing.T) {
 	)
 	f.AddConfig(t)
 	ctx := context.Background()
-	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{
+	_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{
 		Name: "orchestrator", Model: testutil.FixtureModel,
 		SubAgents: []agentconfig.SubAgent{{Name: testutil.FixtureAgent}, {Name: "missing"}},
 	})
 	require.NoError(t, err)
 
-	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, "orchestrator")
+	snapshot, err := f.Registry.Snapshot(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, "orchestrator")
 	require.NoError(t, err)
 	require.Len(t, snapshot.Agents, 2, "the sub-agent is part of the run's graph; a missing one is not")
 	require.Len(t, snapshot.Agents["orchestrator"].SubAgents, 1)
@@ -249,7 +250,7 @@ func TestSubAgentsAreToolsThatRunInTheCallersNamespace(t *testing.T) {
 	assert.NotContains(t, strings.Join(seen[1].Texts, "\n"), "what is it?", "the sub-agent does not see the caller's conversation")
 
 	lister := f.Builder.History().ConversationPersistenceAdapter.(history.ThreadLister)
-	threads, err := lister.ListThreads(ctx, testutil.FixtureNamespace, history.DefaultGroupID)
+	threads, err := lister.ListThreads(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, history.DefaultGroupID)
 	require.NoError(t, err)
 	var chats, subs []history.ThreadInfo
 	for _, thread := range threads {
@@ -283,12 +284,12 @@ func TestAsyncSubAgentsAnswerLater(t *testing.T) {
 	)
 	f.AddConfig(t)
 	ctx := context.Background()
-	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{
+	_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{
 		Name: "orchestrator", Model: testutil.FixtureModel,
 		SubAgents: []agentconfig.SubAgent{{Name: testutil.FixtureAgent, Async: true}},
 	})
 	require.NoError(t, err)
-	agent, err := f.Agent(ctx, testutil.FixtureNamespace, "orchestrator")
+	agent, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, "orchestrator")
 	require.NoError(t, err)
 
 	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "main-thread", Message: userTurn("what is it?")})
@@ -307,7 +308,7 @@ func TestAsyncSubAgentsAnswerLater(t *testing.T) {
 	assert.Contains(t, strings.Join(seen[3].Texts, "\n"), answer, "the sub-agent's answer reaches the caller")
 
 	lister := f.Builder.History().ConversationPersistenceAdapter.(history.ThreadLister)
-	threads, err := lister.ListThreads(ctx, testutil.FixtureNamespace, history.DefaultGroupID)
+	threads, err := lister.ListThreads(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, history.DefaultGroupID)
 	require.NoError(t, err)
 	var caller, sub *history.ThreadInfo
 	for i := range threads {

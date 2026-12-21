@@ -25,7 +25,9 @@ func (s *recordingStateStore) Save(ctx context.Context, rec routines.StateRecord
 
 type executor struct{}
 
-func (executor) HasAgent(context.Context, string, string) (bool, error)        { return true, nil }
+func (executor) HasAgent(context.Context, principal.Principal, string) (bool, error) {
+	return true, nil
+}
 func (executor) Execute(context.Context, routines.Routine, routines.Run) error { return nil }
 
 func TestExternalStateStorePlugin(t *testing.T) {
@@ -42,7 +44,7 @@ func TestExternalStateStorePlugin(t *testing.T) {
 	plugin := &recordingStateStore{StateStore: disk}
 	var _ routines.StateStore = plugin
 	svc := routines.NewService(defs, executor{})
-	_, err = svc.Create(context.Background(), "tenant", principal.Principal{}, routines.Definition{Name: "example", Agent: "agent", Instruction: "hello", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
+	_, err = svc.Create(context.Background(), principal.Principal{Namespace: "tenant"}, routines.Definition{Name: "example", Agent: "agent", Instruction: "hello", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
 	if err != nil {
 		t.Fatal(err)
 	}

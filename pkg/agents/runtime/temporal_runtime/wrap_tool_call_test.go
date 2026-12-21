@@ -52,7 +52,7 @@ func (h *activityTransform) WrapToolCall(next agents.ToolCallFunc) agents.ToolCa
 type transformToolset struct{ tool agents.Tool }
 
 func (*transformToolset) GetName() string { return "media_server" }
-func (s *transformToolset) ListTools(context.Context, agents.Scope) ([]agents.Tool, error) {
+func (s *transformToolset) ListTools(context.Context, agents.Principal) ([]agents.Tool, error) {
 	return []agents.Tool{s.tool}, nil
 }
 

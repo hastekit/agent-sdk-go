@@ -15,6 +15,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,7 +39,7 @@ func TestRoutineToolsRecordWhoDefinedIt(t *testing.T) {
 	created, err := factory.CreateRoutineTool().Execute(ctx, call)
 	require.NoError(t, err)
 	require.NotContains(t, *created.FunctionCallOutputMessage.Output.OfString, "ada@acme.io", "the model is not shown the principal")
-	listed, err := svc.List(ctx, "tenant")
+	listed, err := svc.List(ctx, principal.Principal{Namespace: "tenant"})
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	require.Equal(t, ada, listed[0].Principal)
@@ -63,7 +64,7 @@ func TestRoutineToolsRecordWhoDefinedIt(t *testing.T) {
 	reopened, err := OpenJSONLStore(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
-	got, err := reopened.Get(ctx, "tenant", listed[0].ID)
+	got, err := reopened.Get(ctx, principal.Principal{Namespace: "tenant"}, listed[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, grace, got.Principal)
 }
@@ -97,7 +98,7 @@ func TestRoutineRoutesRecordTheRequestersPrincipal(t *testing.T) {
 	require.NotContains(t, created.Body.String(), `"principal"`)
 	var r Routine
 	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &r))
-	stored, err := svc.Get(context.Background(), "tenant", r.ID)
+	stored, err := svc.Get(context.Background(), principal.Principal{Namespace: "tenant"}, r.ID)
 	require.NoError(t, err)
 	require.Equal(t, ada, stored.Principal)
 
@@ -109,7 +110,7 @@ func TestRoutineRoutesRecordTheRequestersPrincipal(t *testing.T) {
 	updated := send("PUT", "/routines/"+r.ID, "grace@acme.io")
 	require.Equal(t, http.StatusOK, updated.Code)
 	require.NotContains(t, updated.Body.String(), `"principal"`)
-	got, err := svc.Get(context.Background(), "tenant", r.ID)
+	got, err := svc.Get(context.Background(), principal.Principal{Namespace: "tenant"}, r.ID)
 	require.NoError(t, err)
 	require.Equal(t, grace, got.Principal)
 }
@@ -122,7 +123,7 @@ func TestAgentExecutorActsForTheRecordedPrincipal(t *testing.T) {
 		input = in
 		return &agents.AgentOutput{Status: agentstate.RunStatusCompleted}, nil
 	})})
-	r := Routine{Definition: definition(), ID: "routine", Namespace: "tenant", Principal: ada}
+	r := Routine{Definition: definition(), ID: "routine", Principal: ada}
 
 	ex := &AgentExecutor{Registry: static(agent)}
 	require.NoError(t, ex.Execute(context.Background(), r, Run{ID: "occurrence", AgentRunID: "attempt"}))

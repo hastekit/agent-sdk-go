@@ -64,8 +64,8 @@ func (s *memoryStore) Delete(_ context.Context, namespace, name string) error {
 
 // ListServerConfigs lists the developer's servers, then namespace's own that
 // none of them shadows, each by name.
-func (s *memoryStore) ListServerConfigs(ctx context.Context, scope agents.Scope) ([]ServerConfig, error) {
-	namespace := scope.Principal.Namespace
+func (s *memoryStore) ListServerConfigs(ctx context.Context, who agents.Principal) ([]ServerConfig, error) {
+	namespace := who.Namespace
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	scopes := []string{""}
@@ -104,7 +104,7 @@ type namespaceStore struct {
 	as    string
 }
 
-func (s namespaceStore) ListServerConfigs(ctx context.Context, scope agents.Scope) ([]ServerConfig, error) {
-	scope.Principal.Namespace = s.as
-	return s.store.ListServerConfigs(ctx, scope)
+func (s namespaceStore) ListServerConfigs(ctx context.Context, who agents.Principal) ([]ServerConfig, error) {
+	who.Namespace = s.as
+	return s.store.ListServerConfigs(ctx, who)
 }

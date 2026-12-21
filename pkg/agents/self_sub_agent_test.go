@@ -12,6 +12,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 func offeredTools(req *responses.Request) []string {
@@ -52,7 +53,7 @@ func TestAgentSpawnsACopyOfItself(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(input), "X is 7", "the copy's answer is the tool's result")
 
-	threads, err := persistence.ListThreads(t.Context(), "test", "")
+	threads, err := persistence.ListThreads(t.Context(), principal.Principal{Namespace: "test"}, "")
 	require.NoError(t, err)
 	i := slices.IndexFunc(threads, func(thread history.ThreadInfo) bool { return thread.Hidden })
 	require.GreaterOrEqual(t, i, 0, "the copy works on a hidden thread")

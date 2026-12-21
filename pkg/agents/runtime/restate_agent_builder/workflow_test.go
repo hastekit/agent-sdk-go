@@ -11,6 +11,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/runtime/restate_runtime"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	restate "github.com/restatedev/sdk-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,18 +24,18 @@ func TestBuildAgentWrapsOnlyThePicks(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, broker)
 	f.AddConfig(t)
 	ctx := context.Background()
-	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
+	snapshot, err := f.Registry.Snapshot(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 
 	real, err := f.Builder.AgentOptions(snapshot.Agents[testutil.FixtureAgent])
 	require.NoError(t, err)
 	require.Len(t, real.Tools, 1)
 	assert.Equal(t, testutil.FixturePickedTool, real.Tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
-	skills, err := real.SkillClient.ListSkills(ctx, agents.Scope{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}})
+	skills, err := real.SkillClient.ListSkills(ctx, agents.Principal{Namespace: testutil.FixtureNamespace})
 	require.NoError(t, err)
 	require.Len(t, skills, 1)
 	assert.Equal(t, testutil.FixturePickedSkill, skills[0].Name)
-	_, tools, err := real.MCPClient.ListTools(ctx, agents.Scope{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}})
+	_, tools, err := real.MCPClient.ListTools(ctx, agents.Principal{Namespace: testutil.FixtureNamespace})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	assert.Equal(t, testutil.FixturePickedMCP, tools[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
@@ -52,7 +53,7 @@ func TestRunRefusesSnapshotsTerminally(t *testing.T) {
 	broker := streambroker.NewMemoryStreamBroker()
 	f := testutil.NewAgentFixture(t, nil, broker)
 	f.AddConfig(t)
-	snapshot, err := f.Registry.Snapshot(context.Background(), testutil.FixtureNamespace, testutil.FixtureAgent)
+	snapshot, err := f.Registry.Snapshot(context.Background(), principal.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 	builder := New(f.Builder, broker)
 
@@ -72,7 +73,7 @@ func TestRuntimeIsAnAgentConfigRuntime(t *testing.T) {
 	broker := streambroker.NewMemoryStreamBroker()
 	f := testutil.NewAgentFixture(t, NewRuntime("http://127.0.0.1:1", broker), nil)
 	f.AddConfig(t)
-	agent, err := f.Agent(context.Background(), testutil.FixtureNamespace, testutil.FixtureAgent)
+	agent, err := f.Agent(context.Background(), agents.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 	require.Same(t, broker, agent.StreamBroker())
 	_, err = agent.Run(context.Background(), &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}})
@@ -88,12 +89,12 @@ func TestAsyncSubAgentIsWaitedOnByTheBackgroundService(t *testing.T) {
 	f := testutil.NewAgentFixture(t, nil, broker, testutil.Step{Text: "it is 42"})
 	f.AddConfig(t)
 	ctx := context.Background()
-	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{
+	_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{
 		Name: "orchestrator", Model: testutil.FixtureModel,
 		SubAgents: []agentconfig.SubAgent{{Name: testutil.FixtureAgent, Async: true}},
 	})
 	require.NoError(t, err)
-	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, "orchestrator")
+	snapshot, err := f.Registry.Snapshot(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, "orchestrator")
 	require.NoError(t, err)
 
 	var proxy *backgroundTool

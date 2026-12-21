@@ -33,12 +33,12 @@ func (t *recordingTool) Execute(_ context.Context, call *agents.ToolCall) (*agen
 // recordingServer keeps the scope it lists for.
 type recordingServer struct {
 	tool   agents.Tool
-	scopes chan agents.Scope
+	scopes chan agents.Principal
 }
 
 func (recordingServer) GetName() string { return "demo" }
-func (s recordingServer) ListTools(_ context.Context, scope agents.Scope, _ ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
-	s.scopes <- scope
+func (s recordingServer) ListTools(_ context.Context, who agents.Principal, _ ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+	s.scopes <- who
 	return nil, []agents.Tool{s.tool}, nil
 }
 func (s recordingServer) CallTool(ctx context.Context, _ *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -50,7 +50,7 @@ func (s recordingServer) CallTool(ctx context.Context, _ *agents.BaseTool, call 
 func TestWorkflowStepsActForTheCaller(t *testing.T) {
 	agent := recordingAgent{inputs: make(chan *agents.AgentInput, 8)}
 	tool := &recordingTool{BaseTool: agents.BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{Name: "record"}}}, calls: make(chan *agents.ToolCall, 8)}
-	server := recordingServer{tool: tool, scopes: make(chan agents.Scope, 8)}
+	server := recordingServer{tool: tool, scopes: make(chan agents.Principal, 8)}
 	graph := workflow.NewGraph("steps")
 	n, err := workflow.NewAgentNode("agent", workflow.AgentNodeConfig{Agent: agent, Message: "hello"})
 	graph.AddNode("agent", mustNode(t, n, err))
@@ -72,6 +72,6 @@ func TestWorkflowStepsActForTheCaller(t *testing.T) {
 	in := <-agent.inputs
 	require.Equal(t, ada, in.Principal)
 	require.Equal(t, "acme-ada", in.Principal.Namespace)
-	require.Equal(t, ada, (<-server.scopes).Principal)
+	require.Equal(t, ada, <-server.scopes)
 	require.Equal(t, ada, (<-tool.calls).Principal)
 }

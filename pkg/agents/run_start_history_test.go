@@ -11,6 +11,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,12 +43,12 @@ func TestOpeningMessageIsStoredBeforeRunStart(t *testing.T) {
 			broker.onStart = func(event agents.RunEvent) {
 				require.Equal(t, starts, llm.callCount(), "persist before calling the model")
 				starts++
-				threads, err := store.(history.ThreadLister).ListThreads(ctx, "tenant", "default")
+				threads, err := store.(history.ThreadLister).ListThreads(ctx, principal.Principal{Namespace: "tenant"}, "default")
 				require.NoError(t, err)
 				require.Len(t, threads, 1)
 				require.Equal(t, "Plan my trip", threads[0].Title)
 				require.Equal(t, event.RunID, threads[0].LastRunID)
-				rows, err := store.LoadMessages(ctx, "tenant", "thread", "")
+				rows, err := store.LoadMessages(ctx, principal.Principal{Namespace: "tenant"}, "thread", "")
 				require.NoError(t, err)
 				require.Len(t, rows, starts)
 				latest := rows[len(rows)-1]
@@ -61,7 +62,7 @@ func TestOpeningMessageIsStoredBeforeRunStart(t *testing.T) {
 				out, err := a.ExecuteLocal(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "tenant"}, ThreadID: "thread", Message: userMessage(prompt)})
 				require.NoError(t, err)
 				require.Equal(t, agentstate.RunStatusCompleted, out.Status)
-				rows, err := store.LoadMessages(ctx, "tenant", "thread", "")
+				rows, err := store.LoadMessages(ctx, principal.Principal{Namespace: "tenant"}, "thread", "")
 				require.NoError(t, err)
 				require.Len(t, rows, i+1)
 				require.Len(t, rows[i].Messages, 2, "completion appends without duplicating the opening message")
@@ -77,7 +78,7 @@ type failedOpeningSave struct {
 	err error
 }
 
-func (p *failedOpeningSave) SaveMessages(context.Context, string, string, string, bool, string, string, string, string, []history.Message, map[string]any) error {
+func (p *failedOpeningSave) SaveMessages(context.Context, agents.Principal, string, string, bool, string, string, string, string, []history.Message, map[string]any) error {
 	return p.err
 }
 
@@ -111,7 +112,7 @@ func TestFailedRunErrorIsExcludedFromFollowUpModelInput(t *testing.T) {
 			agent := newScriptedAgent("test", model, history.NewConversationManager(store), streambroker.NewMemoryStreamBroker(), nil, nil)
 			failed, failure := agent.ExecuteLocal(t.Context(), &agents.AgentInput{Principal: agents.Principal{Namespace: "default"}, ThreadID: "thread", Message: userMessage("original question")})
 			require.Error(t, failure)
-			rows, err := store.LoadMessages(t.Context(), "default", "thread", "")
+			rows, err := store.LoadMessages(t.Context(), principal.Principal{Namespace: "default"}, "thread", "")
 			require.NoError(t, err)
 			require.Equal(t, failure.Error(), agentstate.LoadRunStateFromMeta(rows[0].Meta).Error)
 

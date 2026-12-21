@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // JSONLStore is a single-process append-only journal. Open obtains an exclusive
@@ -82,10 +84,10 @@ func OpenJSONLStore(path string) (_ *JSONLStore, err error) {
 		switch {
 		case rec.Routine != nil && rec.Deleted == "":
 			r := rec.Routine
-			if r.ID == "" || r.Namespace == "" || r.Version == 0 {
+			if r.ID == "" || r.Principal.Namespace == "" || r.Version == 0 {
 				return nil, fmt.Errorf("invalid routine record at byte %d", offset)
 			}
-			s.rows[key(r.Namespace, r.ID)] = *r
+			s.rows[key(r.Principal.Namespace, r.ID)] = *r
 		case rec.Routine == nil && rec.Deleted != "" && rec.Namespace != "":
 			delete(s.rows, key(rec.Namespace, rec.Deleted))
 		default:
@@ -127,7 +129,8 @@ func (s *JSONLStore) check(ctx context.Context) error {
 	}
 	return nil
 }
-func (s *JSONLStore) List(ctx context.Context, ns string) ([]Routine, error) {
+func (s *JSONLStore) List(ctx context.Context, who principal.Principal) ([]Routine, error) {
+	ns := who.Namespace
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.check(ctx); err != nil {
@@ -135,14 +138,15 @@ func (s *JSONLStore) List(ctx context.Context, ns string) ([]Routine, error) {
 	}
 	out := []Routine{}
 	for _, r := range s.rows {
-		if ns == "" || r.Namespace == ns {
+		if ns == "" || r.Principal.Namespace == ns {
 			out = append(out, clone(r))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
-func (s *JSONLStore) Get(ctx context.Context, ns, id string) (Routine, error) {
+func (s *JSONLStore) Get(ctx context.Context, who principal.Principal, id string) (Routine, error) {
+	ns := who.Namespace
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.check(ctx); err != nil {
@@ -189,10 +193,10 @@ func (s *JSONLStore) Save(ctx context.Context, r Routine, expected uint64) (Rout
 	if err := s.check(ctx); err != nil {
 		return Routine{}, err
 	}
-	if r.ID == "" || r.Namespace == "" {
+	if r.ID == "" || r.Principal.Namespace == "" {
 		return Routine{}, ErrInvalid
 	}
-	old, ok := s.rows[key(r.Namespace, r.ID)]
+	old, ok := s.rows[key(r.Principal.Namespace, r.ID)]
 	if (expected == 0 && ok) || (expected != 0 && (!ok || old.Version != expected)) {
 		return Routine{}, ErrConflict
 	}
@@ -201,10 +205,11 @@ func (s *JSONLStore) Save(ctx context.Context, r Routine, expected uint64) (Rout
 	if err := s.append(record{Routine: &r}); err != nil {
 		return Routine{}, err
 	}
-	s.rows[key(r.Namespace, r.ID)] = r
+	s.rows[key(r.Principal.Namespace, r.ID)] = r
 	return clone(r), nil
 }
-func (s *JSONLStore) Delete(ctx context.Context, ns, id string, expected uint64) error {
+func (s *JSONLStore) Delete(ctx context.Context, who principal.Principal, id string, expected uint64) error {
+	ns := who.Namespace
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.check(ctx); err != nil {

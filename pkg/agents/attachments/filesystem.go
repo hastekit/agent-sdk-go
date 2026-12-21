@@ -7,13 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
 	"io"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // FileStore implements private, immutable attachment storage on local disk,
@@ -31,7 +33,7 @@ type FileStore struct {
 // implementations can implement both Store and UploadStore.
 type UploadStore interface {
 	Store
-	Put(ctx context.Context, namespace, sessionID string, upload Upload) (Ref, error)
+	Put(ctx context.Context, who principal.Principal, sessionID string, upload Upload) (Ref, error)
 }
 
 type Upload struct {
@@ -96,6 +98,8 @@ func validScopePart(value string) bool {
 // SessionDir returns the directory to bind-mount into a sandbox, containing only
 // this session's files under their sanitized, collision-safe names. Mount it read-only to preserve
 // immutable attachments. Namespace/thread authorization belongs to the caller.
+// It takes a namespace, not a principal, because a sandbox session is keyed by
+// namespace alone (sandbox.Session).
 func (s *FileStore) SessionDir(ctx context.Context, namespace, sessionID string) (string, error) {
 	dir, err := s.dir(ctx, namespace, sessionID)
 	if err != nil {
@@ -107,7 +111,8 @@ func (s *FileStore) SessionDir(ctx context.Context, namespace, sessionID string)
 	return filepath.Join(s.identity, dir), nil
 }
 
-func (s *FileStore) Put(ctx context.Context, namespace, sessionID string, in Upload) (Ref, error) {
+func (s *FileStore) Put(ctx context.Context, who principal.Principal, sessionID string, in Upload) (Ref, error) {
+	namespace := who.Namespace
 	ns, err := s.dir(ctx, namespace, sessionID)
 	if err != nil {
 		return Ref{}, err
@@ -213,14 +218,15 @@ func (s *FileStore) Put(ctx context.Context, namespace, sessionID string, in Upl
 	return Ref{ID: uuidID, SessionID: sessionID, Version: meta.SHA256}, nil
 }
 
-func (s *FileStore) Lookup(ctx context.Context, namespace, sessionID string, ref Ref) (Descriptor, error) {
+func (s *FileStore) Lookup(ctx context.Context, who principal.Principal, sessionID string, ref Ref) (Descriptor, error) {
+	namespace := who.Namespace
 	if _, err := s.dir(ctx, namespace, sessionID); err != nil {
 		return Descriptor{}, err
 	}
 	if ref.SessionID != "" && ref.SessionID != sessionID {
 		return Descriptor{}, ErrDenied
 	}
-	d, err := s.LookupReference(ctx, namespace, ref)
+	d, err := s.LookupReference(ctx, who, ref)
 	if err != nil {
 		return Descriptor{}, err
 	}
@@ -230,7 +236,8 @@ func (s *FileStore) Lookup(ctx context.Context, namespace, sessionID string, ref
 	return d, nil
 }
 
-func (s *FileStore) LookupReference(ctx context.Context, namespace string, ref Ref) (Descriptor, error) {
+func (s *FileStore) LookupReference(ctx context.Context, who principal.Principal, ref Ref) (Descriptor, error) {
+	namespace := who.Namespace
 	if err := ctx.Err(); err != nil {
 		return Descriptor{}, err
 	}

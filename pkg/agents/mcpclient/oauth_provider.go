@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"golang.org/x/oauth2"
 )
 
@@ -109,39 +110,38 @@ func oauthCredentialKey(namespaceOwned bool, name, clientID, tokenURL string, re
 // server. Tokens stay out of serializable run state. A namespace that has not
 // connected an account gets an auth error, which the connector's status
 // reports as needing authorization.
-func (p *OAuthCredentialProvider) Resolve(ctx context.Context, scope agents.Scope, config ServerConfig) (*Credential, error) {
+func (p *OAuthCredentialProvider) Resolve(ctx context.Context, who agents.Principal, config ServerConfig) (*Credential, error) {
 	if p == nil {
 		return nil, errors.New("MCP OAuth credential provider is nil")
 	}
-	namespace := scope.Principal.Namespace
 	server, err := newOAuthServer(config)
 	if err != nil {
 		return nil, err
 	}
 	// A namespace's own server only ever serves that namespace.
-	if config.Namespace != "" && config.Namespace != namespace {
+	if config.Namespace != "" && config.Namespace != who.Namespace {
 		return nil, agents.NewToolsetError(agents.ToolsetErrorAuth, errors.New("MCP server belongs to another namespace"))
 	}
-	if _, err := credentialKey(namespace, server.grantKey); err != nil {
+	if _, err := credentialKey(who.Namespace, server.grantKey); err != nil {
 		return nil, agents.NewToolsetError(agents.ToolsetErrorAuth, err)
 	}
 
 	// Find a disconnected account before opening a session or serving a cached listing.
-	if _, err := p.store.Load(ctx, namespace, server.grantKey); err != nil {
+	if _, err := p.store.Load(ctx, who, server.grantKey); err != nil {
 		if errors.Is(err, ErrCredentialNotFound) {
 			return nil, agents.NewToolsetError(agents.ToolsetErrorAuth, err)
 		}
 		return nil, err
 	}
-	if server, err = p.withStoredClient(ctx, namespace, server); err != nil {
+	if server, err = p.withStoredClient(ctx, who, server); err != nil {
 		if errors.Is(err, ErrCredentialNotFound) {
 			return nil, agents.NewToolsetError(agents.ToolsetErrorAuth, err)
 		}
 		return nil, err
 	}
 	return &Credential{
-		Principal:   namespace,
-		TokenSource: &persistedTokenSource{provider: p, namespace: namespace, server: server},
+		Identity:    who.Namespace,
+		TokenSource: &persistedTokenSource{provider: p, who: who, server: server},
 	}, nil
 }
 
@@ -149,19 +149,19 @@ func (p *OAuthCredentialProvider) Resolve(ctx context.Context, scope agents.Scop
 // registered for it when the server's metadata was discovered. A host removing
 // one of a namespace's servers calls it first, so no orphaned token remains.
 // A config without Authorization has nothing to forget.
-func (p *OAuthCredentialProvider) Disconnect(ctx context.Context, namespace string, config ServerConfig) error {
+func (p *OAuthCredentialProvider) Disconnect(ctx context.Context, who principal.Principal, config ServerConfig) error {
 	if config.Authorization == nil {
 		return nil
 	}
 	key := OAuthCredentialKey(config)
-	lock := p.grantLock(namespace, key)
+	lock := p.grantLock(who, key)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := p.store.Delete(ctx, namespace, key); err != nil {
+	if err := p.store.Delete(ctx, who, key); err != nil {
 		return err
 	}
 	if clients, ok := p.store.(OAuthClientStore); ok {
-		return clients.DeleteOAuthClient(ctx, namespace, key)
+		return clients.DeleteOAuthClient(ctx, who, key)
 	}
 	return nil
 }
@@ -179,7 +179,7 @@ func (p *OAuthCredentialProvider) clientStore() (OAuthClientStore, error) {
 // withStoredClient fills in, for a server that requires discovery, the client
 // and endpoints its grant was issued through, as the authorization stored
 // them. Any other server is returned as it is.
-func (p *OAuthCredentialProvider) withStoredClient(ctx context.Context, namespace string, server oauthServer) (oauthServer, error) {
+func (p *OAuthCredentialProvider) withStoredClient(ctx context.Context, who principal.Principal, server oauthServer) (oauthServer, error) {
 	if !server.requiresDiscovery {
 		return server, nil
 	}
@@ -187,7 +187,7 @@ func (p *OAuthCredentialProvider) withStoredClient(ctx context.Context, namespac
 	if err != nil {
 		return server, err
 	}
-	client, err := clients.LoadOAuthClient(ctx, namespace, server.grantKey)
+	client, err := clients.LoadOAuthClient(ctx, who, server.grantKey)
 	if err != nil {
 		return server, err
 	}
@@ -216,9 +216,9 @@ func (p *OAuthCredentialProvider) tokenContext(parent context.Context, server oa
 // persistedTokenSource reads namespace's stored grant on every request, so a
 // reconnect or another process's refresh applies at once.
 type persistedTokenSource struct {
-	provider  *OAuthCredentialProvider
-	namespace string
-	server    oauthServer
+	provider *OAuthCredentialProvider
+	who      principal.Principal
+	server   oauthServer
 }
 
 // Token returns the stored token while it is valid. An expired one is
@@ -230,7 +230,7 @@ func (s *persistedTokenSource) Token() (*oauth2.Token, error) {
 	p := s.provider
 	ctx, cancel := p.tokenContext(context.Background(), s.server)
 	defer cancel()
-	return p.renew(ctx, s.namespace, s.server.grantKey, (*oauth2.Token).Valid, func(token *oauth2.Token) (*oauth2.Token, error) {
+	return p.renew(ctx, s.who, s.server.grantKey, (*oauth2.Token).Valid, func(token *oauth2.Token) (*oauth2.Token, error) {
 		if token.RefreshToken == "" {
 			return nil, errors.New("MCP OAuth token expired; reconnect this account")
 		}

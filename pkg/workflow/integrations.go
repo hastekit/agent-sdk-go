@@ -102,7 +102,7 @@ func NewMCPNode(id string, cfg MCPNodeConfig) (Node, error) {
 		if call.FunctionCallMessage == nil {
 			return nil, "", fmt.Errorf("missing MCP continuation call")
 		}
-		_, listed, err := server.ListTools(ctx, call.Scope())
+		_, listed, err := server.ListTools(ctx, call.Principal)
 		if err != nil {
 			return nil, "", err
 		}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
@@ -63,9 +64,9 @@ type countingStore struct {
 	puts int
 }
 
-func (s *countingStore) Put(ctx context.Context, namespace, threadID string, upload attachments.Upload) (attachments.Ref, error) {
+func (s *countingStore) Put(ctx context.Context, who principal.Principal, threadID string, upload attachments.Upload) (attachments.Ref, error) {
 	s.puts++
-	return s.UploadStore.Put(ctx, namespace, threadID, upload)
+	return s.UploadStore.Put(ctx, who, threadID, upload)
 }
 
 type recordingBroker struct {
@@ -107,7 +108,7 @@ func referencedRequest(t *testing.T, store attachments.UploadStore) *responses.R
 	t.Helper()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xkAAAAASUVORK5CYII=")
 	require.NoError(t, err)
-	ref, err := store.Put(t.Context(), "test", "thread", attachments.Upload{Filename: "pixel.png", MediaType: "image/png", Content: bytes.NewReader(png)})
+	ref, err := store.Put(t.Context(), principal.Principal{Namespace: "test"}, "thread", attachments.Upload{Filename: "pixel.png", MediaType: "image/png", Content: bytes.NewReader(png)})
 	require.NoError(t, err)
 	return &responses.Request{Input: responses.InputUnion{OfInputMessageList: []responses.InputMessageUnion{{
 		OfInputMessage: &responses.InputMessage{Role: constants.RoleUser, Content: responses.InputContent{
@@ -205,7 +206,7 @@ func TestTemporalLLMActivityReturnsOnlyGeneratedImageReference(t *testing.T) {
 
 	ref, err := attachments.RefFromFileID(result)
 	require.NoError(t, err)
-	blob, err := attachments.NewResolver(base, attachments.Config{}).Resolve(t.Context(), "tenant", "thread", ref)
+	blob, err := attachments.NewResolver(base, attachments.Config{}).Resolve(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", ref)
 	require.NoError(t, err)
 	var persisted bytes.Buffer
 	_, err = blob.WriteTo(&persisted)

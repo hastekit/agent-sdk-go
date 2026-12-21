@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/attachments"
 	agentmiddleware "github.com/hastekit/agent-sdk-go/pkg/agents/middleware"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,7 +29,7 @@ func (*transformMediaTool) Execute(context.Context, *agents.ToolCall) (*agents.T
 type transformMediaToolset struct{ tool agents.Tool }
 
 func (*transformMediaToolset) GetName() string { return "media" }
-func (t *transformMediaToolset) ListTools(context.Context, agents.Scope) ([]agents.Tool, error) {
+func (t *transformMediaToolset) ListTools(context.Context, agents.Principal) ([]agents.Tool, error) {
 	return []agents.Tool{t.tool}, nil
 }
 
@@ -58,7 +59,7 @@ func TestRestateRunBodiesReturnReferences(t *testing.T) {
 		require.NotContains(t, string(bytes), "base64")
 		ref, err := attachments.RefFromFileID(*result.Output.OfList[0].OfInputImage.FileID)
 		require.NoError(t, err)
-		_, err = store.Lookup(ctx, "tenant", "thread", ref)
+		_, err = store.Lookup(ctx, principal.Principal{Namespace: "tenant"}, "thread", ref)
 		require.NoError(t, err)
 		_, err = execute(ctx, &homeless)
 		require.Error(t, err)

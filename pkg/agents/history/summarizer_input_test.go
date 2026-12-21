@@ -46,7 +46,7 @@ func TestSummarizerSeesInFlightMessages(t *testing.T) {
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
 	// Turn 1 leaves one saved message behind.
-	run1, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run1, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 1): %v", err)
 	}
@@ -57,7 +57,7 @@ func TestSummarizerSeesInFlightMessages(t *testing.T) {
 	}
 
 	// Turn 2: a tool loop appends three more messages before any save.
-	run2, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run2, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 2): %v", err)
 	}
@@ -84,7 +84,7 @@ func TestInFlightMessagesCarryRunID(t *testing.T) {
 	cap := &capturingSummarizer{}
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestQueuedMessagesReachTheModel(t *testing.T) {
 	cap := &capturingSummarizer{}
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestSummarizationPreservesSaveBuffer(t *testing.T) {
 	}}
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestSummarizationPreservesSaveBuffer(t *testing.T) {
 		t.Fatalf("SaveMessages: %v", err)
 	}
 
-	loaded, err := p.LoadMessages(ctx, "ns", "thread-1", "")
+	loaded, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("LoadMessages: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestSummaryBoundaryNeverNamesInFlightRun(t *testing.T) {
 	cap := &capturingSummarizer{}
 	cm := NewConversationManager(p, WithSummarizer(cap))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -236,7 +236,7 @@ func TestGetMessagesDoesNotAliasHistory(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}

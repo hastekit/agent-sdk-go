@@ -45,7 +45,7 @@ import (
 const fcNS = "fc-tenant"
 
 var (
-	fcAda     = agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme", "plan": "pro"}}
+	fcAda     = agents.Principal{ID: "ada@acme.io", Namespace: fcNS, Attributes: map[string]string{"tenant": "acme", "plan": "pro"}}
 	fcProps   = map[string]any{"request": "r1"}
 	fcContext = []agents.ContextItem{{Description: "page", Value: "/schedule"}}
 )
@@ -171,7 +171,7 @@ func (l *fcLog) add(ctx context.Context, name string, call *agents.ToolCall) {
 	if l.seen == nil {
 		l.seen = map[string][]fcSeen{}
 	}
-	s := fcSeen{CallID: call.CallID, ThreadID: call.ThreadID, Namespace: call.Namespace, Principal: call.Principal,
+	s := fcSeen{CallID: call.CallID, ThreadID: call.ThreadID, Namespace: call.Principal.Namespace, Principal: call.Principal,
 		Props: maps.Clone(call.ForwardedProps), App: maps.Clone(call.AppState), Context: slices.Clone(call.Context)}
 	if call.RunState != nil {
 		s.ToolState = maps.Clone(call.RunState.ToolState)
@@ -268,7 +268,7 @@ func (m *fcModelCalls) calls() []agents.ModelCall {
 func fcTexts(r testutil.SeenRequest) string { return strings.Join(r.Texts, "\n") }
 
 func fcInput(thread, text string) *agents.AgentInput {
-	return &agents.AgentInput{Namespace: fcNS, ThreadID: thread, Message: UserTurn(text),
+	return &agents.AgentInput{ThreadID: thread, Message: UserTurn(text),
 		Principal: fcAda, ForwardedProps: maps.Clone(fcProps), Context: slices.Clone(fcContext)}
 }
 
@@ -333,7 +333,7 @@ func TestFeatureCheck_RestateHandoffKeepsRunStateAndPrincipal(t *testing.T) {
 	}
 
 	// Turn 2: AppState and ToolState persist; ForwardedProps do not.
-	in2 := &agents.AgentInput{Namespace: fcNS, ThreadID: "fc-thread-handoff", Message: UserTurn("again"), Principal: fcAda,
+	in2 := &agents.AgentInput{ThreadID: "fc-thread-handoff", Message: UserTurn("again"), Principal: fcAda,
 		AppState: map[string]any{"page": "/schedule"}}
 	out, err = agentA.Run(env.runCtx(90*time.Second), in2)
 	require.NoError(t, err)
@@ -580,7 +580,7 @@ func TestFeatureCheck_RestateSubAgentApprovalBubblesAndResumes(t *testing.T) {
 	assert.Equal(t, "call_1", out.Interrupts[0].FunctionCallMessage.CallID)
 	assert.Empty(t, log.of("gated"))
 
-	resume := &agents.AgentInput{Namespace: fcNS, ThreadID: "fc-thread-approval", PreviousRunID: out.RunID,
+	resume := &agents.AgentInput{ThreadID: "fc-thread-approval", PreviousRunID: out.RunID,
 		Message: testutil.ApprovalTurn("call_1"), Principal: fcAda, ForwardedProps: map[string]any{"request": "r2"}}
 	out, err = parent.Run(env.runCtx(90*time.Second), resume)
 	require.NoError(t, err)
@@ -660,7 +660,7 @@ func TestFeatureCheck_RestateSubAgentMCPElicitationBubblesAndResolves(t *testing
 				Content: json.RawMessage(`{"full_name":"Ada Lovelace"}`)}},
 		},
 	}}}
-	out, err = parent.Run(env.runCtx(90*time.Second), &agents.AgentInput{Namespace: fcNS, ThreadID: "fc-thread-elicit",
+	out, err = parent.Run(env.runCtx(90*time.Second), &agents.AgentInput{ThreadID: "fc-thread-elicit",
 		PreviousRunID: out.RunID, Message: resolution, Principal: fcAda})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
@@ -945,10 +945,7 @@ func TestFeatureCheck_RestateSummarizationGetsThePrincipal(t *testing.T) {
 	}
 	p := log.of("probe")
 	require.Len(t, p, 1)
-	assert.Equal(t, "fc-acme-ada", p[0].Namespace, "an empty namespace takes the principal's")
-
-	_, err = agent.Run(env.runCtx(30*time.Second), &agents.AgentInput{Namespace: "elsewhere", ThreadID: "fc-thread-summary-2", Message: UserTurn("hi"), Principal: who})
-	require.ErrorContains(t, err, "not its principal's namespace")
+	assert.Equal(t, "fc-acme-ada", p[0].Namespace, "the run is in its principal's namespace")
 }
 
 // ---- 11: deferred tool activation persists across turns ----

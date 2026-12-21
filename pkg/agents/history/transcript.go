@@ -1,6 +1,10 @@
 package history
 
-import "context"
+import (
+	"context"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
+)
 
 // TranscriptReader is an optional capability of persistence adapters that can
 // return a thread exactly as it was written — every turn, in order, with no
@@ -14,7 +18,7 @@ import "context"
 // early part replaced by a machine-written paragraph — and the turns are still
 // on disk, so nothing signals that anything is missing.
 type TranscriptReader interface {
-	LoadTranscript(ctx context.Context, namespace, threadID string) ([]ConversationMessage, error)
+	LoadTranscript(ctx context.Context, who principal.Principal, threadID string) ([]ConversationMessage, error)
 }
 
 // LoadTranscript returns a thread as written, for display.
@@ -23,25 +27,26 @@ type TranscriptReader interface {
 // asking, but a summarized thread will read as summarized. If your UI shows
 // history, implementing TranscriptReader on your adapter is what makes the
 // early turns come back.
-func LoadTranscript(ctx context.Context, adapter ConversationPersistenceAdapter, namespace, threadID string) ([]ConversationMessage, error) {
+func LoadTranscript(ctx context.Context, adapter ConversationPersistenceAdapter, who principal.Principal, threadID string) ([]ConversationMessage, error) {
 	if reader, ok := adapter.(TranscriptReader); ok {
-		return reader.LoadTranscript(ctx, namespace, threadID)
+		return reader.LoadTranscript(ctx, who, threadID)
 	}
-	return adapter.LoadMessages(ctx, namespace, threadID, "")
+	return adapter.LoadMessages(ctx, who, threadID, "")
 }
 
 // LoadTranscript returns the thread as written, for display. See the package
 // function of the same name for what "as written" is protecting against.
-func (cm *CommonConversationManager) LoadTranscript(ctx context.Context, namespace, threadID string) ([]ConversationMessage, error) {
+func (cm *CommonConversationManager) LoadTranscript(ctx context.Context, who principal.Principal, threadID string) ([]ConversationMessage, error) {
 	if cm.ConversationPersistenceAdapter == nil {
 		return nil, nil
 	}
-	return LoadTranscript(ctx, cm.ConversationPersistenceAdapter, namespace, threadID)
+	return LoadTranscript(ctx, cm.ConversationPersistenceAdapter, who, threadID)
 }
 
 // LoadTranscript returns every turn stored for the thread, in order. Summaries
 // live in their own store and are not turns, so they simply never appear here.
-func (p *InMemoryConversationPersistence) LoadTranscript(ctx context.Context, namespace, threadID string) ([]ConversationMessage, error) {
+func (p *InMemoryConversationPersistence) LoadTranscript(ctx context.Context, who principal.Principal, threadID string) ([]ConversationMessage, error) {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "InMemoryConversationPersistence.LoadTranscript")
 	defer span.End()
 
@@ -79,6 +84,6 @@ func (p *InMemoryConversationPersistence) LoadTranscript(ctx context.Context, na
 }
 
 // LoadTranscript returns every turn stored for the thread, in order.
-func (p *FileConversationPersistence) LoadTranscript(ctx context.Context, namespace, threadID string) ([]ConversationMessage, error) {
-	return p.mem.LoadTranscript(ctx, namespace, threadID)
+func (p *FileConversationPersistence) LoadTranscript(ctx context.Context, who principal.Principal, threadID string) ([]ConversationMessage, error) {
+	return p.mem.LoadTranscript(ctx, who, threadID)
 }

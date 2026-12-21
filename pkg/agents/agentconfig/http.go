@@ -22,7 +22,7 @@ type HandlerOption func(*handlerOptions)
 type handlerOptions struct {
 	principal func(*http.Request) (principal.Principal, error)
 	validate  func(context.Context, Config) error
-	choices   func(context.Context, string) (Choices, error)
+	choices   func(context.Context, principal.Principal) (Choices, error)
 }
 
 // WithPrincipalResolver names who a request acts for; the routes manage the
@@ -41,7 +41,7 @@ func WithValidator(validate func(context.Context, Config) error) HandlerOption {
 
 // WithChoices serves GET /agent-choices: what the requester's configs may
 // pick from, for a UI building one. Pass Registry.Choices.
-func WithChoices(choices func(ctx context.Context, namespace string) (Choices, error)) HandlerOption {
+func WithChoices(choices func(ctx context.Context, who principal.Principal) (Choices, error)) HandlerOption {
 	return func(o *handlerOptions) { o.choices = choices }
 }
 
@@ -66,7 +66,7 @@ func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
 		}
 	}
 	mux := http.NewServeMux()
-	route := func(pattern string, fn func(http.ResponseWriter, *http.Request, string)) {
+	route := func(pattern string, fn func(http.ResponseWriter, *http.Request, principal.Principal)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			if settings.principal == nil {
@@ -83,12 +83,12 @@ func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
 				http.Error(w, "agent config store unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			fn(w, r, ns)
+			fn(w, r, who)
 		})
 	}
 
-	route("GET /agent-configs", func(w http.ResponseWriter, r *http.Request, ns string) {
-		configs, err := store.List(r.Context(), ns)
+	route("GET /agent-configs", func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+		configs, err := store.List(r.Context(), who)
 		if err != nil {
 			fail(w, err)
 			return
@@ -99,7 +99,7 @@ func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
 		respond(w, http.StatusOK, listResponse{Agents: configs})
 	})
 
-	save := func(w http.ResponseWriter, r *http.Request, ns string) {
+	save := func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
 		cfg, err := readConfig(w, r)
 		if err != nil {
 			fail(w, err)
@@ -124,7 +124,7 @@ func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
 				return
 			}
 		}
-		stored, err := store.Put(r.Context(), ns, cfg)
+		stored, err := store.Put(r.Context(), who, cfg)
 		if err != nil {
 			fail(w, err)
 			return
@@ -134,28 +134,28 @@ func NewHandler(store MutableStore, options ...HandlerOption) http.Handler {
 	route("POST /agent-configs", save)
 	route("PUT /agent-configs/{name}", save)
 
-	route("GET /agent-choices", func(w http.ResponseWriter, r *http.Request, ns string) {
+	route("GET /agent-choices", func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
 		if settings.choices == nil {
 			fail(w, ErrNotFound)
 			return
 		}
-		choices, err := settings.choices(r.Context(), ns)
+		choices, err := settings.choices(r.Context(), who)
 		if err != nil {
 			fail(w, err)
 			return
 		}
 		respond(w, http.StatusOK, choices)
 	})
-	route("GET /agent-configs/{name}", func(w http.ResponseWriter, r *http.Request, ns string) {
-		cfg, err := store.Get(r.Context(), ns, r.PathValue("name"))
+	route("GET /agent-configs/{name}", func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+		cfg, err := store.Get(r.Context(), who, r.PathValue("name"))
 		if err != nil {
 			fail(w, err)
 			return
 		}
 		respond(w, http.StatusOK, cfg)
 	})
-	route("DELETE /agent-configs/{name}", func(w http.ResponseWriter, r *http.Request, ns string) {
-		if err := store.Delete(r.Context(), ns, r.PathValue("name")); err != nil {
+	route("DELETE /agent-configs/{name}", func(w http.ResponseWriter, r *http.Request, who principal.Principal) {
+		if err := store.Delete(r.Context(), who, r.PathValue("name")); err != nil {
 			fail(w, err)
 			return
 		}

@@ -8,6 +8,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,7 +52,7 @@ func TestRepliesRecordTheirGeneration(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	rows, err := persistence.LoadTranscript(ctx, "ns", "thread")
+	rows, err := persistence.LoadTranscript(ctx, principal.Principal{Namespace: "ns"}, "thread")
 	require.NoError(t, err)
 	var gens []*history.Message
 	for _, row := range rows {
@@ -85,7 +86,7 @@ func TestReplyReasoningNamesItsProvider(t *testing.T) {
 	_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", Message: userMessage("hi")})
 	require.NoError(t, err)
 
-	rows, err := persistence.LoadTranscript(ctx, "ns", "thread")
+	rows, err := persistence.LoadTranscript(ctx, principal.Principal{Namespace: "ns"}, "thread")
 	require.NoError(t, err)
 	var tagged []string
 	for _, row := range rows {

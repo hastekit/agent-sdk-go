@@ -3,10 +3,12 @@ package routines
 import (
 	"context"
 	"errors"
+	"testing"
+
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/runtime/local_runtime"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
-	"testing"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
@@ -33,12 +35,12 @@ func TestAgentExecutorDispatchesUserMessageAndTrustedContext(t *testing.T) {
 	})})
 	trusted := map[string]any{"credential": "trusted"}
 	ex := &AgentExecutor{Registry: static(agent), ForwardedPropsResolver: func(_ context.Context, r Routine) (map[string]any, error) {
-		if r.Namespace != "tenant" {
+		if r.Principal.Namespace != "tenant" {
 			t.Fatal("wrong namespace")
 		}
 		return trusted, nil
 	}}
-	r := Routine{Definition: definition(), ID: "routine", Namespace: "tenant"}
+	r := Routine{Definition: definition(), ID: "routine", Principal: principal.Principal{Namespace: "tenant"}}
 	run := Run{ID: "occurrence", AgentRunID: "attempt"}
 	if err := ex.Execute(context.Background(), r, run); err != nil {
 		t.Fatal(err)
@@ -56,10 +58,10 @@ func TestAgentExecutorDispatchesUserMessageAndTrustedContext(t *testing.T) {
 	if len(trusted) != 1 {
 		t.Fatal("mutated trusted context")
 	}
-	if ok, _ := ex.HasAgent(context.Background(), "default", "assistant"); !ok {
+	if ok, _ := ex.HasAgent(context.Background(), principal.Principal{Namespace: "default"}, "assistant"); !ok {
 		t.Fatal("assistant should be available")
 	}
-	if ok, _ := ex.HasAgent(context.Background(), "default", "missing"); ok {
+	if ok, _ := ex.HasAgent(context.Background(), principal.Principal{Namespace: "default"}, "missing"); ok {
 		t.Fatal("agent validation")
 	}
 	r.Agent = "missing"
@@ -95,7 +97,7 @@ func TestRoutineExecutionPersistsGroup(t *testing.T) {
 	}
 	defer store.Close()
 	// Match stores containing legacy records with an empty run ID.
-	if err := store.SaveMessages(ctx, "tenant", history.DefaultGroupID, "", false, "", "", "legacy-thread", "legacy-conversation", nil, nil); err != nil {
+	if err := store.SaveMessages(ctx, principal.Principal{Namespace: "tenant"}, history.DefaultGroupID, "", false, "", "", "legacy-thread", "legacy-conversation", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	broker := streambroker.NewMemoryStreamBroker()
@@ -105,18 +107,18 @@ func TestRoutineExecutionPersistsGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	routine := Routine{Definition: definition(), ID: "routine-1", Namespace: "tenant"}
+	routine := Routine{Definition: definition(), ID: "routine-1", Principal: principal.Principal{Namespace: "tenant"}}
 	if err := executor.Execute(ctx, routine, Run{ID: "occurrence-1", AgentRunID: "attempt-1"}); err != nil {
 		t.Fatal(err)
 	}
-	normal, err := store.ListThreads(ctx, "tenant", "default")
+	normal, err := store.ListThreads(ctx, principal.Principal{Namespace: "tenant"}, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(normal) != 1 || normal[0].ThreadID != "legacy-thread" {
 		t.Fatalf("routine leaked into normal conversations: %+v", normal)
 	}
-	grouped, err := store.ListThreads(ctx, "tenant", routine.ID)
+	grouped, err := store.ListThreads(ctx, principal.Principal{Namespace: "tenant"}, routine.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,11 +148,11 @@ func TestRoutineExecutionPersistsGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	normal, err = reopened.ListThreads(ctx, "tenant", history.DefaultGroupID)
+	normal, err = reopened.ListThreads(ctx, principal.Principal{Namespace: "tenant"}, history.DefaultGroupID)
 	if err != nil || len(normal) != 1 || normal[0].ThreadID != "legacy-thread" {
 		t.Fatalf("routine appeared in Recents after restart: %+v, %v", normal, err)
 	}
-	grouped, err = reopened.ListThreads(ctx, "tenant", routine.ID)
+	grouped, err = reopened.ListThreads(ctx, principal.Principal{Namespace: "tenant"}, routine.ID)
 	if err != nil || len(grouped) != 1 {
 		t.Fatalf("routine history missing after restart: %+v, %v", grouped, err)
 	}
@@ -164,9 +166,9 @@ func TestAgentExecutorNamesThePrincipal(t *testing.T) {
 		return &agents.AgentOutput{Status: agentstate.RunStatusCompleted}, nil
 	})})
 	ex := &AgentExecutor{Registry: static(agent), PrincipalResolver: func(_ context.Context, r Routine) (agents.Principal, error) {
-		return agents.Principal{ID: "routine:" + r.ID, Attributes: map[string]string{"tenant": r.Namespace}}, nil
+		return agents.Principal{ID: "routine:" + r.ID, Attributes: map[string]string{"tenant": r.Principal.Namespace}}, nil
 	}}
-	r := Routine{Definition: definition(), ID: "routine", Namespace: "tenant"}
+	r := Routine{Definition: definition(), ID: "routine", Principal: principal.Principal{Namespace: "tenant"}}
 	if err := ex.Execute(context.Background(), r, Run{ID: "occurrence", AgentRunID: "attempt"}); err != nil {
 		t.Fatal(err)
 	}
