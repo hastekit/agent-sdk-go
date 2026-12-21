@@ -11,6 +11,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -68,7 +69,8 @@ func (p *ExternalConversationPersistence) Now(ctx context.Context) time.Time {
 }
 
 // LoadMessages implements core.ChatHistory
-func (p *ExternalConversationPersistence) LoadMessages(ctx context.Context, namespace string, threadId string, previousRunId string) ([]history.ConversationMessage, error) {
+func (p *ExternalConversationPersistence) LoadMessages(ctx context.Context, who principal.Principal, threadId string, previousRunId string) ([]history.ConversationMessage, error) {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "ExternalConversationPersistence.LoadMessages")
 	defer span.End()
 
@@ -111,7 +113,8 @@ func (p *ExternalConversationPersistence) LoadMessages(ctx context.Context, name
 // chat UI lose its own early turns. Note that endpoint fills an empty
 // previous_run_id with the thread's last run, so asking it for "the
 // whole thread" is exactly when the substitution kicks in.
-func (p *ExternalConversationPersistence) LoadTranscript(ctx context.Context, namespace, threadID string) ([]history.ConversationMessage, error) {
+func (p *ExternalConversationPersistence) LoadTranscript(ctx context.Context, who principal.Principal, threadID string) ([]history.ConversationMessage, error) {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "ExternalConversationPersistence.LoadTranscript")
 	defer span.End()
 
@@ -159,7 +162,8 @@ type AddMessageRequest struct {
 }
 
 // SaveMessages implements core.ChatHistory
-func (p *ExternalConversationPersistence) SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId string, conversationId string, messages []history.Message, meta map[string]any) error {
+func (p *ExternalConversationPersistence) SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId string, conversationId string, messages []history.Message, meta map[string]any) error {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "ExternalConversationPersistence.SaveMessages")
 	defer span.End()
 
@@ -218,7 +222,8 @@ func (p *ExternalConversationPersistence) SaveMessages(ctx context.Context, name
 }
 
 // SaveSummary
-func (p *ExternalConversationPersistence) SaveSummary(ctx context.Context, namespace string, summary history.Summary) error {
+func (p *ExternalConversationPersistence) SaveSummary(ctx context.Context, who principal.Principal, summary history.Summary) error {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "ExternalConversationPersistence.SaveSummary")
 	defer span.End()
 

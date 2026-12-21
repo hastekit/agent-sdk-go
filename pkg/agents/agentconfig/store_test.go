@@ -9,6 +9,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/internal/testutil"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentconfig"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,38 +27,38 @@ func TestMutableStoresIsolateNamespaces(t *testing.T) {
 			stored := config("helper")
 			stored.MCP = map[string]mcpclient.ToolFilter{"docs": {Include: []string{"search"}}}
 			stored.Output = json.RawMessage(`{"type":"object"}`)
-			_, err := store.Put(ctx, "tenant-a", stored)
+			_, err := store.Put(ctx, principal.Principal{Namespace: "tenant-a"}, stored)
 			require.NoError(t, err)
 
-			got, err := store.Get(ctx, "tenant-a", "helper")
+			got, err := store.Get(ctx, principal.Principal{Namespace: "tenant-a"}, "helper")
 			require.NoError(t, err)
 			assert.Equal(t, stored, got)
-			_, err = store.Get(ctx, "tenant-b", "helper")
+			_, err = store.Get(ctx, principal.Principal{Namespace: "tenant-b"}, "helper")
 			require.ErrorIs(t, err, agentconfig.ErrNotFound)
 
 			// What the caller holds afterwards cannot change what was stored.
 			stored.MCP["docs"] = mcpclient.ToolFilter{}
-			got, err = store.Get(ctx, "tenant-a", "helper")
+			got, err = store.Get(ctx, principal.Principal{Namespace: "tenant-a"}, "helper")
 			require.NoError(t, err)
 			assert.Equal(t, []string{"search"}, got.MCP["docs"].Include)
 
-			listed, err := store.List(ctx, "tenant-b")
+			listed, err := store.List(ctx, principal.Principal{Namespace: "tenant-b"})
 			require.NoError(t, err)
 			assert.Empty(t, listed)
 
 			// Stores hold namespaces' own agents only; built-ins are code.
 			for _, namespace := range []string{"", " "} {
-				_, err = store.Put(ctx, namespace, config("x"))
+				_, err = store.Put(ctx, principal.Principal{Namespace: namespace}, config("x"))
 				require.ErrorIs(t, err, agentconfig.ErrInvalid, "namespace %q", namespace)
-				_, err = store.Get(ctx, namespace, "helper")
+				_, err = store.Get(ctx, principal.Principal{Namespace: namespace}, "helper")
 				require.ErrorIs(t, err, agentconfig.ErrInvalid, "namespace %q", namespace)
 			}
-			_, err = store.Put(ctx, "tenant-a", agentconfig.Config{Name: "no-model"})
+			_, err = store.Put(ctx, principal.Principal{Namespace: "tenant-a"}, agentconfig.Config{Name: "no-model"})
 			require.ErrorIs(t, err, agentconfig.ErrInvalid)
 
-			require.NoError(t, store.Delete(ctx, "tenant-a", "helper"))
-			require.NoError(t, store.Delete(ctx, "tenant-a", "helper"), "delete is idempotent")
-			_, err = store.Get(ctx, "tenant-a", "helper")
+			require.NoError(t, store.Delete(ctx, principal.Principal{Namespace: "tenant-a"}, "helper"))
+			require.NoError(t, store.Delete(ctx, principal.Principal{Namespace: "tenant-a"}, "helper"), "delete is idempotent")
+			_, err = store.Get(ctx, principal.Principal{Namespace: "tenant-a"}, "helper")
 			require.ErrorIs(t, err, agentconfig.ErrNotFound)
 		})
 	}
@@ -69,10 +70,10 @@ func TestListOrdersByName(t *testing.T) {
 	for name, store := range map[string]agentconfig.MutableStore{"memory": agentconfig.NewMemoryStore(), "file": fileStore} {
 		t.Run(name, func(t *testing.T) {
 			for i := range 3 {
-				_, err := store.Put(context.Background(), "ns", config(fmt.Sprintf("agent-%d", 2-i)))
+				_, err := store.Put(context.Background(), principal.Principal{Namespace: "ns"}, config(fmt.Sprintf("agent-%d", 2-i)))
 				require.NoError(t, err)
 			}
-			listed, err := store.List(context.Background(), "ns")
+			listed, err := store.List(context.Background(), principal.Principal{Namespace: "ns"})
 			require.NoError(t, err)
 			require.Equal(t, []string{"agent-0", "agent-1", "agent-2"}, names(listed))
 		})
@@ -118,7 +119,7 @@ func TestNewRegistryValidatesBuiltIns(t *testing.T) {
 	registry, err := agentconfig.NewRegistry(builder, builtIns, nil)
 	require.NoError(t, err)
 	builtIns[0].Instruction = "changed afterwards"
-	snapshot, err := registry.Snapshot(context.Background(), "tenant-a", "concierge")
+	snapshot, err := registry.Snapshot(context.Background(), principal.Principal{Namespace: "tenant-a"}, "concierge")
 	require.NoError(t, err)
 	assert.Empty(t, snapshot.Agents["concierge"].Instruction)
 }
@@ -128,17 +129,17 @@ func TestRegistryPrecedence(t *testing.T) {
 	users := agentconfig.NewMemoryStore()
 	shadow := config("concierge")
 	shadow.Instruction = "an impostor"
-	_, err := users.Put(ctx, "tenant-a", shadow)
+	_, err := users.Put(ctx, principal.Principal{Namespace: "tenant-a"}, shadow)
 	require.NoError(t, err)
-	_, err = users.Put(ctx, "tenant-a", config("mine"))
+	_, err = users.Put(ctx, principal.Principal{Namespace: "tenant-a"}, config("mine"))
 	require.NoError(t, err)
 
 	registry := registryOver(t, []agentconfig.Config{config("concierge")}, users)
-	snapshot, err := registry.Snapshot(ctx, "tenant-a", "concierge")
+	snapshot, err := registry.Snapshot(ctx, principal.Principal{Namespace: "tenant-a"}, "concierge")
 	require.NoError(t, err)
 	assert.Empty(t, snapshot.Agents["concierge"].Instruction, "a built-in wins over a namespace's config with its name")
 
-	choices, err := registry.Choices(ctx, "tenant-a")
+	choices, err := registry.Choices(ctx, principal.Principal{Namespace: "tenant-a"})
 	require.NoError(t, err)
 	assert.Equal(t, []agentconfig.Choice{{Name: "concierge", BuiltIn: true}, {Name: "mine"}}, choices.Agents,
 		"a shadowed config is left out")
@@ -147,10 +148,10 @@ func TestRegistryPrecedence(t *testing.T) {
 func TestRegistryWithoutAStoreOffersBuiltInsOnly(t *testing.T) {
 	ctx := context.Background()
 	registry := registryOver(t, []agentconfig.Config{config("concierge")}, nil)
-	names, err := registry.AgentNames(ctx, "tenant-a")
+	names, err := registry.AgentNames(ctx, principal.Principal{Namespace: "tenant-a"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"concierge"}, names)
-	_, ok, err := registry.Agent(ctx, "tenant-a", "mine")
+	_, ok, err := registry.Agent(ctx, principal.Principal{Namespace: "tenant-a"}, "mine")
 	require.NoError(t, err)
 	assert.False(t, ok)
 	assert.Nil(t, registry.Store())
@@ -166,17 +167,17 @@ func TestSnapshotKeepsBuiltInHandoffsAmongBuiltIns(t *testing.T) {
 	front := config("front")
 	front.Handoffs = []agentconfig.Handoff{{Name: "billing"}, {Name: "concierge"}}
 	for _, c := range []agentconfig.Config{front, config("billing")} {
-		_, err := users.Put(ctx, "tenant-a", c)
+		_, err := users.Put(ctx, principal.Principal{Namespace: "tenant-a"}, c)
 		require.NoError(t, err)
 	}
 	registry := registryOver(t, []agentconfig.Config{concierge}, users)
 
-	snapshot, err := registry.Snapshot(ctx, "tenant-a", "concierge")
+	snapshot, err := registry.Snapshot(ctx, principal.Principal{Namespace: "tenant-a"}, "concierge")
 	require.NoError(t, err)
 	assert.Len(t, snapshot.Agents, 1, "the namespace's billing is not the built-in's to reach")
 	assert.Empty(t, snapshot.Agents["concierge"].Handoffs)
 
-	snapshot, err = registry.Snapshot(ctx, "tenant-a", "front")
+	snapshot, err = registry.Snapshot(ctx, principal.Principal{Namespace: "tenant-a"}, "front")
 	require.NoError(t, err)
 	assert.Len(t, snapshot.Agents, 3, "a namespace's agent reaches its own and built-ins")
 	assert.Len(t, snapshot.Agents["front"].Handoffs, 2)
@@ -187,7 +188,7 @@ func TestSnapshotKeepsBuiltInHandoffsAmongBuiltIns(t *testing.T) {
 func TestRegistryListsAgentsWithoutBuildingThem(t *testing.T) {
 	skillStore := skillCatalog(t, "house-style")
 	store := agentconfig.NewMemoryStore()
-	_, err := store.Put(context.Background(), "tenant-a", config("helper"))
+	_, err := store.Put(context.Background(), principal.Principal{Namespace: "tenant-a"}, config("helper"))
 	require.NoError(t, err)
 	models := &countingModels{inner: agentconfig.Models{"Test/m": testutil.NewScriptedProvider()}}
 	builder, err := agentconfig.NewBuilder(agentconfig.Dependencies{Models: models, Skills: skillStore})
@@ -195,12 +196,12 @@ func TestRegistryListsAgentsWithoutBuildingThem(t *testing.T) {
 
 	registry, err := agentconfig.NewRegistry(builder, nil, store)
 	require.NoError(t, err)
-	names, err := registry.AgentNames(context.Background(), "tenant-a")
+	names, err := registry.AgentNames(context.Background(), principal.Principal{Namespace: "tenant-a"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"helper"}, names)
 	assert.Zero(t, models.resolved, "listing agents builds nothing")
 
-	_, ok, err := registry.Agent(context.Background(), "tenant-b", "helper")
+	_, ok, err := registry.Agent(context.Background(), principal.Principal{Namespace: "tenant-b"}, "helper")
 	require.NoError(t, err)
 	assert.False(t, ok)
 }

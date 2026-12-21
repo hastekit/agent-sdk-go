@@ -30,7 +30,7 @@ func testRunNow(t *testing.T, stoppedCode int, makeScheduler func(*Service) Sche
 			return ctx.Err()
 		}
 	}})
-	routine, err := service.Create(ctx, "tenant", principal.Principal{}, definition())
+	routine, err := service.Create(ctx, principal.Principal{Namespace: "tenant"}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func testRunNow(t *testing.T, stoppedCode int, makeScheduler func(*Service) Sche
 	}
 	stop := startScheduler(t, scheduler)
 	defer stop()
-	await(t, func() bool { _, err := scheduler.Status(ctx, routine.Namespace, routine.ID); return err == nil })
+	await(t, func() bool { _, err := scheduler.Status(ctx, routine.Principal, routine.ID); return err == nil })
 	before := state(t, scheduler, routine)
 	if res := request("other"); res.Code != 404 {
 		t.Fatalf("tenant isolation: %d", res.Code)
@@ -86,11 +86,11 @@ func testRunNow(t *testing.T, stoppedCode int, makeScheduler func(*Service) Sche
 	if !after.NextRunAt.Equal(before.NextRunAt) || after.LastRun.ID != queued.ID {
 		t.Fatalf("schedule changed: before=%+v after=%+v", before, after)
 	}
-	saved, err := service.Get(ctx, routine.Namespace, routine.ID)
+	saved, err := service.Get(ctx, principal.Principal{Namespace: routine.Principal.Namespace}, routine.ID)
 	if err != nil || saved.Version != routine.Version {
 		t.Fatal("manual run changed definition", saved, err)
 	}
-	if _, err := service.SetEnabled(ctx, routine.Namespace, routine.ID, false); err != nil {
+	if _, err := service.SetEnabled(ctx, principal.Principal{Namespace: routine.Principal.Namespace}, routine.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if res := request("tenant"); res.Code != 409 {
@@ -132,7 +132,7 @@ func TestManualRunRecoversAfterRestart(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}})
-	routine, err := service.Create(ctx, "tenant", principal.Principal{}, definition())
+	routine, err := service.Create(ctx, principal.Principal{Namespace: "tenant"}, definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestManualRunRecoversAfterRestart(t *testing.T) {
 	stop := startScheduler(t, first)
 	var queued Run
 	await(t, func() bool {
-		queued, err = first.RunNow(ctx, routine.Namespace, routine.ID)
+		queued, err = first.RunNow(ctx, routine.Principal, routine.ID)
 		return !errors.Is(err, ErrSchedulerNotRunning)
 	})
 	if err != nil {

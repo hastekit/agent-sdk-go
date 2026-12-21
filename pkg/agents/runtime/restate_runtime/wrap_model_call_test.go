@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
@@ -56,9 +57,9 @@ type countingStore struct {
 	puts int
 }
 
-func (s *countingStore) Put(ctx context.Context, namespace, threadID string, upload attachments.Upload) (attachments.Ref, error) {
+func (s *countingStore) Put(ctx context.Context, who agents.Principal, threadID string, upload attachments.Upload) (attachments.Ref, error) {
 	s.puts++
-	return s.UploadStore.Put(ctx, namespace, threadID, upload)
+	return s.UploadStore.Put(ctx, who, threadID, upload)
 }
 
 func (p *capturingProvider) NewStreamingResponses(_ context.Context, in *responses.Request) (chan *responses.ResponseChunk, error) {
@@ -78,7 +79,7 @@ func TestRestateLLMStepResolvesReferencesUnderTheTrustedScope(t *testing.T) {
 	defer store.Close()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xkAAAAASUVORK5CYII=")
 	require.NoError(t, err)
-	ref, err := store.Put(t.Context(), "tenant", "thread", attachments.Upload{Filename: "pixel.png", MediaType: "image/png", Content: bytes.NewReader(png)})
+	ref, err := store.Put(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", attachments.Upload{Filename: "pixel.png", MediaType: "image/png", Content: bytes.NewReader(png)})
 	require.NoError(t, err)
 	request := &responses.Request{Input: responses.InputUnion{OfInputMessageList: []responses.InputMessageUnion{{
 		OfInputMessage: &responses.InputMessage{Role: constants.RoleUser, Content: responses.InputContent{
@@ -90,7 +91,7 @@ func TestRestateLLMStepResolvesReferencesUnderTheTrustedScope(t *testing.T) {
 	provider := &capturingProvider{}
 	step := NewRestateLLM(nil, provider, nil, "stream", middleware).(*RestateLLM)
 	// The namespace comes from the call the loop hands the step.
-	_, err = step.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Namespace: "tenant"}, request, func(*responses.ResponseChunk) {})
+	_, err = step.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Principal: agents.Principal{Namespace: "tenant"}}, request, func(*responses.ResponseChunk) {})
 	require.NoError(t, err)
 
 	sent, err := json.Marshal(provider.seen)
@@ -105,7 +106,7 @@ func TestRestateLLMStepResolvesReferencesUnderTheTrustedScope(t *testing.T) {
 
 	other := &capturingProvider{}
 	stranger := NewRestateLLM(nil, other, nil, "stream", middleware).(*RestateLLM)
-	_, err = stranger.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Namespace: "other-tenant"}, request, func(*responses.ResponseChunk) {})
+	_, err = stranger.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Principal: agents.Principal{Namespace: "other-tenant"}}, request, func(*responses.ResponseChunk) {})
 	require.Error(t, err)
 	require.Nil(t, other.seen, "the provider is never contacted for a reference the step may not read")
 }
@@ -123,7 +124,7 @@ func TestRestateLLMStepReturnsOnlyGeneratedImageReference(t *testing.T) {
 	step := NewRestateLLM(nil, provider, nil, "stream", middleware).(*RestateLLM)
 
 	var published []*responses.ResponseChunk
-	got, err := step.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Namespace: "tenant"}, &responses.Request{}, func(chunk *responses.ResponseChunk) {
+	got, err := step.invoke(context.Background(), &agents.ModelCall{ThreadID: "thread", ConversationID: "thread", Principal: agents.Principal{Namespace: "tenant"}}, &responses.Request{}, func(chunk *responses.ResponseChunk) {
 		published = append(published, chunk)
 	})
 	require.NoError(t, err)
@@ -149,7 +150,7 @@ func TestRestateLLMStepReturnsOnlyGeneratedImageReference(t *testing.T) {
 
 	ref, err := attachments.RefFromFileID(result)
 	require.NoError(t, err)
-	blob, err := attachments.NewResolver(base, attachments.Config{}).Resolve(t.Context(), "tenant", "thread", ref)
+	blob, err := attachments.NewResolver(base, attachments.Config{}).Resolve(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", ref)
 	require.NoError(t, err)
 	var persisted bytes.Buffer
 	_, err = blob.WriteTo(&persisted)

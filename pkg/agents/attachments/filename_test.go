@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,13 +50,13 @@ func TestFilenameCollisionsAndResolution(t *testing.T) {
 	for _, store := range []UploadStore{fs, s3} {
 		for i, filename := range []string{"report.pdf", "report_2.pdf", "report_3.pdf"} {
 			content := fmt.Sprintf("content %d", i)
-			ref, err := store.Put(t.Context(), "tenant", "thread", Upload{Filename: "report.pdf", MediaType: "text/plain", Content: strings.NewReader(content)})
+			ref, err := store.Put(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", Upload{Filename: "report.pdf", MediaType: "text/plain", Content: strings.NewReader(content)})
 			require.NoError(t, err)
 			require.True(t, validID(ref.ID))
 			// A tool can resolve the exact short name shown to the model.
 			plain, err := ParseRef(FileID(ref))
 			require.NoError(t, err)
-			descriptor, err := store.Lookup(t.Context(), "tenant", "thread", plain)
+			descriptor, err := store.Lookup(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", plain)
 			require.NoError(t, err)
 			require.Equal(t, "report.pdf", descriptor.Filename)
 			require.Equal(t, filename, descriptor.StoredFilename)
@@ -66,9 +67,9 @@ func TestFilenameCollisionsAndResolution(t *testing.T) {
 			require.NoError(t, reader.Close())
 			require.Equal(t, content, string(data))
 		}
-		ref, err := store.Put(t.Context(), "tenant", "other-thread", Upload{Filename: "report.pdf", MediaType: "text/plain", Content: strings.NewReader("other")})
+		ref, err := store.Put(t.Context(), principal.Principal{Namespace: "tenant"}, "other-thread", Upload{Filename: "report.pdf", MediaType: "text/plain", Content: strings.NewReader("other")})
 		require.NoError(t, err)
-		d, err := store.Lookup(t.Context(), "tenant", "other-thread", ref)
+		d, err := store.Lookup(t.Context(), principal.Principal{Namespace: "tenant"}, "other-thread", ref)
 		require.NoError(t, err)
 		require.Equal(t, "report.pdf", d.StoredFilename)
 	}
@@ -97,7 +98,7 @@ func TestConcurrentFilenameReservationSurvivesRestart(t *testing.T) {
 				store = second
 			}
 			content := fmt.Sprintf("file %d", i)
-			ref, err := store.Put(t.Context(), "tenant", "thread", Upload{Filename: "notes.txt", MediaType: "text/plain", Content: bytes.NewBufferString(content)})
+			ref, err := store.Put(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", Upload{Filename: "notes.txt", MediaType: "text/plain", Content: bytes.NewBufferString(content)})
 			results <- result{ref, err, content}
 		}(i)
 	}
@@ -106,7 +107,7 @@ func TestConcurrentFilenameReservationSurvivesRestart(t *testing.T) {
 	seen := map[string]bool{}
 	for result := range results {
 		require.NoError(t, result.err)
-		d, err := first.Lookup(t.Context(), "tenant", "thread", result.ref)
+		d, err := first.Lookup(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", result.ref)
 		require.NoError(t, err)
 		require.False(t, seen[d.StoredFilename])
 		seen[d.StoredFilename] = true
@@ -121,9 +122,9 @@ func TestConcurrentFilenameReservationSurvivesRestart(t *testing.T) {
 	reopened, err := NewFileStore(root, FileStoreConfig{})
 	require.NoError(t, err)
 	defer reopened.Close()
-	ref, err := reopened.Put(t.Context(), "tenant", "thread", Upload{Filename: "notes.txt", MediaType: "text/plain", Content: strings.NewReader("later")})
+	ref, err := reopened.Put(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", Upload{Filename: "notes.txt", MediaType: "text/plain", Content: strings.NewReader("later")})
 	require.NoError(t, err)
-	d, err := reopened.Lookup(t.Context(), "tenant", "thread", ref)
+	d, err := reopened.Lookup(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", ref)
 	require.NoError(t, err)
 	require.Equal(t, "notes_13.txt", d.StoredFilename)
 }
@@ -137,13 +138,13 @@ func TestUUIDReferenceAndOptionalMountPath(t *testing.T) {
 		require.NoError(t, err)
 		for _, store := range []UploadStore{local, remote} {
 			for i := 1; i <= 2; i++ {
-				ref, err := store.Put(t.Context(), "tenant", "thread", Upload{Filename: "../report.json", MediaType: "application/json", Content: strings.NewReader(`{"ok":true}`)})
+				ref, err := store.Put(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", Upload{Filename: "../report.json", MediaType: "application/json", Content: strings.NewReader(`{"ok":true}`)})
 				require.NoError(t, err)
 				require.True(t, validID(ref.ID))
 				require.Equal(t, "attachment://"+ref.ID, FileID(ref))
 				parsed, err := ParseRef(FileID(ref))
 				require.NoError(t, err)
-				d, err := store.Lookup(t.Context(), "tenant", "thread", parsed)
+				d, err := store.Lookup(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", parsed)
 				require.NoError(t, err)
 				name := numberedFilename("report.json", i)
 				require.Equal(t, name, d.StoredFilename)
@@ -152,11 +153,11 @@ func TestUUIDReferenceAndOptionalMountPath(t *testing.T) {
 				} else {
 					require.Equal(t, "/mnt/user-data/uploads/"+name, d.MountPath)
 				}
-				_, err = store.Lookup(t.Context(), "tenant", "other-thread", parsed)
+				_, err = store.Lookup(t.Context(), principal.Principal{Namespace: "tenant"}, "other-thread", parsed)
 				require.ErrorIs(t, err, ErrDenied)
-				_, err = store.Lookup(t.Context(), "other-tenant", "thread", parsed)
+				_, err = store.Lookup(t.Context(), principal.Principal{Namespace: "other-tenant"}, "thread", parsed)
 				require.ErrorIs(t, err, ErrNotFound)
-				downloaded, err := store.(ReferenceStore).LookupReference(t.Context(), "tenant", parsed)
+				downloaded, err := store.(ReferenceStore).LookupReference(t.Context(), principal.Principal{Namespace: "tenant"}, parsed)
 				require.NoError(t, err)
 				require.Equal(t, d, downloaded)
 			}

@@ -269,7 +269,7 @@ func TestNewBackgroundTool_DeliversItsResultToTheAgent(t *testing.T) {
 	}).WithLLM(llm)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-helper", Message: history.Message{
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-helper", Message: history.Message{
 			Messages: []responses.InputMessageUnion{responses.UserMessage("index the docs")},
 		},
 	})

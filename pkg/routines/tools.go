@@ -21,7 +21,7 @@ type RoutineTools struct {
 }
 
 // Tools returns a factory so callers can select only the operations an agent
-// needs. Tools use ToolCall.Namespace, never a namespace supplied by the model.
+// needs. Tools use the call principal's Namespace, never a namespace supplied by the model.
 // The first optional scheduler is used by GetRoutineStatusTool.
 func Tools(service *Service, schedulers ...Scheduler) *RoutineTools {
 	factory := &RoutineTools{service: service}
@@ -72,7 +72,7 @@ func (t *createRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 		return nil, fmt.Errorf("routine is required")
 	}
 
-	value, err := t.service.Create(ctx, call.Namespace, call.Principal, *args.Routine)
+	value, err := t.service.Create(ctx, call.Principal, *args.Routine)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (t *listRoutinesTool) Execute(ctx context.Context, call *agents.ToolCall) (
 		return nil, fmt.Errorf("expected one JSON object")
 	}
 
-	value, err := t.service.List(ctx, call.Namespace)
+	value, err := t.service.List(ctx, call.Principal)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ func (t *getRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) (*a
 		return nil, fmt.Errorf("id is required")
 	}
 
-	value, err := t.service.Get(ctx, call.Namespace, args.ID)
+	value, err := t.service.Get(ctx, call.Principal, args.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (t *updateRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 		return nil, fmt.Errorf("routine is required")
 	}
 
-	value, err := t.service.Update(ctx, call.Namespace, args.ID, call.Principal, *args.Routine)
+	value, err := t.service.Update(ctx, call.Principal, args.ID, *args.Routine)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +292,7 @@ func (t *deleteRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 		return nil, fmt.Errorf("id is required")
 	}
 
-	if err := t.service.Delete(ctx, call.Namespace, args.ID); err != nil {
+	if err := t.service.Delete(ctx, call.Principal, args.ID); err != nil {
 		return nil, err
 	}
 	value := map[string]bool{"deleted": true}
@@ -347,7 +347,7 @@ func (t *pauseRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) (
 		return nil, fmt.Errorf("id is required")
 	}
 
-	value, err := t.service.SetEnabled(ctx, call.Namespace, args.ID, false)
+	value, err := t.service.SetEnabled(ctx, call.Principal, args.ID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +402,7 @@ func (t *resumeRoutineTool) Execute(ctx context.Context, call *agents.ToolCall) 
 		return nil, fmt.Errorf("id is required")
 	}
 
-	value, err := t.service.SetEnabled(ctx, call.Namespace, args.ID, true)
+	value, err := t.service.SetEnabled(ctx, call.Principal, args.ID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -455,7 +455,7 @@ func (t *listAgentsTool) Execute(ctx context.Context, call *agents.ToolCall) (*a
 
 	value := []string{}
 	if lister, ok := t.service.executor.(AgentLister); ok {
-		listed, err := lister.AgentNames(ctx, namespace(call.Namespace))
+		listed, err := lister.AgentNames(ctx, owner(call.Principal))
 		if err != nil {
 			return nil, err
 		}
@@ -517,10 +517,10 @@ func (t *getRoutineStatusTool) Execute(ctx context.Context, call *agents.ToolCal
 	if t.scheduler == nil {
 		return nil, fmt.Errorf("routine status requires a scheduler supplied to Tools")
 	}
-	if _, err := t.service.Get(ctx, call.Namespace, args.ID); err != nil {
+	if _, err := t.service.Get(ctx, call.Principal, args.ID); err != nil {
 		return nil, err
 	}
-	value, err := t.scheduler.Status(ctx, call.Namespace, args.ID)
+	value, err := t.scheduler.Status(ctx, call.Principal, args.ID)
 	if err != nil {
 		return nil, err
 	}

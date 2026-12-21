@@ -158,7 +158,6 @@ func (w *BackgroundTaskWorkflow) Execute(ctx workflow.Context, in *BackgroundTas
 		ParentClosePolicy: enums.PARENT_CLOSE_POLICY_ABANDON,
 	})
 	run := workflow.ExecuteChildWorkflow(runCtx, in.AgentName+"_AgentWorkflow", &agents.AgentInput{
-		Namespace:      in.Ref.Namespace,
 		ThreadID:       in.Ref.ThreadID,
 		ConversationID: in.Ref.ConversationID,
 		StreamID:       in.Ref.ThreadStreamID,

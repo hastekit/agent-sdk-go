@@ -73,9 +73,9 @@ func TestPublicListingIsSharedAcrossPrincipals(t *testing.T) {
 	client := cachingClient(t, url, cache, withCredentials(keyed(&stubProvider{tokens: map[string]string{"cached/ada": "a", "cached/grace": "g"}})))
 
 	ctx := context.Background()
-	_, err := client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
+	_, err := client.ListTools(ctx, agents.Principal{ID: "ada", Namespace: "default"})
 	require.NoError(t, err)
-	_, err = client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "grace"}})
+	_, err = client.ListTools(ctx, agents.Principal{ID: "grace", Namespace: "default"})
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, lists(), "the second user reads the first user's entry")
@@ -94,7 +94,7 @@ func TestPrivateListingIsKeyedPerPrincipal(t *testing.T) {
 
 	ctx := context.Background()
 	for _, user := range []string{"ada", "grace", "ada"} {
-		_, err := client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: user}})
+		_, err := client.ListTools(ctx, agents.Principal{ID: user, Namespace: "default"})
 		require.NoError(t, err)
 	}
 
@@ -116,9 +116,9 @@ func TestAServerThatSaysNothingIsTreatedAsPrivate(t *testing.T) {
 			tokens: map[string]string{"cached/ada": "a", "cached/grace": "g"}})))
 
 	ctx := context.Background()
-	_, err := client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
+	_, err := client.ListTools(ctx, agents.Principal{ID: "ada", Namespace: "default"})
 	require.NoError(t, err)
-	_, err = client.ListTools(ctx, agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "grace"}})
+	_, err = client.ListTools(ctx, agents.Principal{ID: "grace", Namespace: "default"})
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, lists(), "one user's listing is not served to another")
@@ -131,13 +131,13 @@ func TestServerTTLIsStoredAndHonoured(t *testing.T) {
 	client := cachingClient(t, url, cache)
 
 	ctx := context.Background()
-	_, err := client.ListTools(ctx, agents.Scope{Namespace: "default"})
+	_, err := client.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 
 	key := cache.keys()[0]
 	assert.Equal(t, 40*time.Millisecond, cache.ttl(key), "the server's ttlMs reaches the store")
 
-	_, err = client.ListTools(ctx, agents.Scope{Namespace: "default"})
+	_, err = client.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	assert.Equal(t, 1, lists(), "still fresh")
 
@@ -152,7 +152,7 @@ func TestServerTTLIsStoredAndHonoured(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, cache.Set(context.Background(), cache.keys()[0], data, time.Minute))
 
-	_, err = client.ListTools(ctx, agents.Scope{Namespace: "default"})
+	_, err = client.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	assert.Equal(t, 2, lists(), "a stale entry is refetched, not served")
 }
@@ -164,7 +164,7 @@ func TestConfiguredTTLCapsTheServers(t *testing.T) {
 	cache := newMemCache()
 	client := cachingClient(t, url, cache, withCacheTTL(time.Minute))
 
-	_, err := client.ListTools(context.Background(), agents.Scope{Namespace: "default"})
+	_, err := client.ListTools(context.Background(), agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 
 	assert.Equal(t, time.Minute, cache.ttl(cache.keys()[0]))
@@ -177,7 +177,7 @@ func TestInvalidateDropsBothKeys(t *testing.T) {
 	client := cachingClient(t, url, cache, withCredentials(keyed(&stubProvider{tokens: map[string]string{"cached/ada": "a"}})))
 
 	ctx := context.Background()
-	run := agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}}
+	run := agents.Principal{ID: "ada", Namespace: "default"}
 	_, err := client.ListTools(ctx, run)
 	require.NoError(t, err)
 	require.Equal(t, 1, lists())
@@ -200,9 +200,9 @@ func TestPrivateListingFallsBackToHeadersWithoutAPrincipal(t *testing.T) {
 	grace := cachingClient(t, url, cache, withHeaders(map[string]string{"X-User": "grace"}))
 
 	ctx := context.Background()
-	_, err := ada.ListTools(ctx, agents.Scope{Namespace: "default"})
+	_, err := ada.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
-	_, err = grace.ListTools(ctx, agents.Scope{Namespace: "default"})
+	_, err = grace.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 
 	assert.Len(t, cache.keys(), 2)
@@ -220,16 +220,16 @@ func TestFilterAndPrefixShareOneCacheEntry(t *testing.T) {
 	filtered := cachingClient(t, url, cache, withToolFilter(ToolFilter{Include: []string{"nothing-matches"}}))
 	prefixed := cachingClient(t, url, cache, withToolPrefix("xyz__"))
 
-	all, err := unfiltered.ListTools(ctx, agents.Scope{Namespace: "default"})
+	all, err := unfiltered.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	require.Len(t, all, 1)
 	assert.Equal(t, "echo", all[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
 
-	none, err := filtered.ListTools(ctx, agents.Scope{Namespace: "default"})
+	none, err := filtered.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	assert.Empty(t, none, "the filter still applies — it just applies after the cache")
 
-	renamed, err := prefixed.ListTools(ctx, agents.Scope{Namespace: "default"})
+	renamed, err := prefixed.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	require.Len(t, renamed, 1)
 	assert.Equal(t, "xyz__echo", renamed[0].GetToolDescriptor().ToolUnion.OfFunction.Name)
@@ -245,7 +245,7 @@ func TestCacheKeyFollowsTheConnectorName(t *testing.T) {
 	cache := newMemCache()
 
 	client := cachingClient(t, url, cache)
-	_, err := client.ListTools(context.Background(), agents.Scope{Namespace: "default"})
+	_, err := client.ListTools(context.Background(), agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{`mcp:schema:"":"cached"`}, cache.keys())
@@ -259,7 +259,7 @@ func TestZeroServerTTLUsesLocalOverrideOrBypassesCache(t *testing.T) {
 				cache := newMemCache()
 				client := cachingClient(t, url, cache, withCacheTTL(ttl))
 				for range 2 {
-					tools, err := client.ListTools(context.Background(), agents.Scope{Namespace: "default"})
+					tools, err := client.ListTools(context.Background(), agents.Principal{Namespace: "default"})
 					require.NoError(t, err)
 					require.Len(t, tools, 1)
 				}
@@ -277,7 +277,7 @@ func TestZeroServerTTLUsesLocalOverrideOrBypassesCache(t *testing.T) {
 					data, err = json.Marshal(entry)
 					require.NoError(t, err)
 					require.NoError(t, cache.Set(context.Background(), cache.keys()[0], data, time.Minute))
-					_, err = client.ListTools(context.Background(), agents.Scope{Namespace: "default"})
+					_, err = client.ListTools(context.Background(), agents.Principal{Namespace: "default"})
 					require.NoError(t, err)
 					assert.Equal(t, 2, lists(), "local TTL override must still expire")
 				} else {
@@ -296,7 +296,7 @@ func TestLegacyServerRetainsCacheTTLFallback(t *testing.T) {
 			cache := newMemCache()
 			client := cachingClient(t, url, cache, withCacheTTL(ttl))
 			for range 2 {
-				_, err := client.ListTools(context.Background(), agents.Scope{Namespace: "default"})
+				_, err := client.ListTools(context.Background(), agents.Principal{Namespace: "default"})
 				require.NoError(t, err)
 			}
 			if ttl > 0 {
@@ -322,15 +322,15 @@ func TestSchemaCacheSharesKVWithOtherUsers(t *testing.T) {
 	client := cachingClient(t, url, shared)
 	var err error
 	for range 2 {
-		_, err = client.ListTools(ctx, agents.Scope{Namespace: "default"})
+		_, err = client.ListTools(ctx, agents.Principal{Namespace: "default"})
 		require.NoError(t, err)
 	}
 	require.Equal(t, 1, lists())
-	require.NoError(t, client.InvalidateToolCache(ctx, agents.Scope{Namespace: "default"}))
+	require.NoError(t, client.InvalidateToolCache(ctx, agents.Principal{Namespace: "default"}))
 	require.Equal(t, otherKeys, shared.keys())
 	// Malformed data is treated as a miss and replaced with a serialized entry.
 	require.NoError(t, shared.Set(ctx, `mcp:schema:"":"cached"`, []byte("broken JSON"), time.Minute))
-	_, err = client.ListTools(ctx, agents.Scope{Namespace: "default"})
+	_, err = client.ListTools(ctx, agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	require.Equal(t, 2, lists())
 	data, found, err := shared.Get(ctx, `mcp:schema:"":"cached"`)
@@ -364,7 +364,7 @@ func TestDefaultCacheScope(t *testing.T) {
 				withDefaultCacheScope(tc.fallback), withCacheTTL(time.Minute),
 				withCredentials(keyed(&stubProvider{tokens: map[string]string{"cached/ada": "a", "cached/grace": "g"}})))
 			for _, user := range []string{"ada", "grace", "ada"} {
-				_, err := client.ListTools(t.Context(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: user}})
+				_, err := client.ListTools(t.Context(), agents.Principal{ID: user, Namespace: "default"})
 				require.NoError(t, err)
 			}
 			require.Equal(t, tc.wantFetches, lists())
@@ -381,11 +381,11 @@ func TestDefaultCacheScopeDoesNotTrustAnotherClientsFallback(t *testing.T) {
 			withCredentials(keyed(&stubProvider{tokens: map[string]string{"cached/ada": "a", "cached/grace": "g"}})))
 	}
 	public := makeClient(CacheScopePublic)
-	_, err := public.ListTools(t.Context(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "ada"}})
+	_, err := public.ListTools(t.Context(), agents.Principal{ID: "ada", Namespace: "default"})
 	require.NoError(t, err)
 	private := makeClient(CacheScopePrivate)
 	for range 2 {
-		_, err = private.ListTools(t.Context(), agents.Scope{Namespace: "default", Principal: agents.Principal{ID: "grace"}})
+		_, err = private.ListTools(t.Context(), agents.Principal{ID: "grace", Namespace: "default"})
 		require.NoError(t, err)
 	}
 	require.Equal(t, 2, lists(), "private client must fetch its own list, then reuse its private entry")
@@ -405,7 +405,7 @@ func TestPublicDefaultCacheScopeStillNeedsTTL(t *testing.T) {
 	cache := newMemCache()
 	client := cachingClient(t, url, cache, withDefaultCacheScope(CacheScopePublic))
 	for range 2 {
-		_, err := client.ListTools(t.Context(), agents.Scope{Namespace: "default"})
+		_, err := client.ListTools(t.Context(), agents.Principal{Namespace: "default"})
 		require.NoError(t, err)
 	}
 	require.Equal(t, 2, lists())

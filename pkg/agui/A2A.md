@@ -179,7 +179,7 @@ support, err := agents.NewRemoteAgent(agents.RemoteAgentOptions{
     Name: "support",
     URL:  "https://support.example.com", // serves /.well-known/agent-card.json
     Headers: func(ctx context.Context, call *agents.ToolCall) (map[string]string, error) {
-        return map[string]string{"Authorization": "Bearer " + supportKey, "X-Tenant": call.Namespace}, nil
+        return map[string]string{"Authorization": "Bearer " + supportKey, "X-Tenant": call.Principal.Namespace}, nil
     },
 })
 

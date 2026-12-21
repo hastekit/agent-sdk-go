@@ -6,6 +6,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,8 +46,8 @@ func TestRestateHistoryAndPromptBindMiddlewareToRunBodies(t *testing.T) {
 	h := NewRestateConversationPersistence(nil, store, m)
 	p := NewRestatePrompt(nil, nil, m).(*RestatePrompt)
 	require.Empty(t, operations)
-	require.NoError(t, h.wrappedPersistence.SaveMessages(t.Context(), "tenant", "default", "", false, "run", "", "thread", "conversation", nil, nil))
-	rows, err := h.wrappedPersistence.LoadMessages(t.Context(), "tenant", "thread", "")
+	require.NoError(t, h.wrappedPersistence.SaveMessages(t.Context(), principal.Principal{Namespace: "tenant"}, "default", "", false, "run", "", "thread", "conversation", nil, nil))
+	rows, err := h.wrappedPersistence.LoadMessages(t.Context(), principal.Principal{Namespace: "tenant"}, "thread", "")
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	require.Equal(t, "from middleware", rows[1].ThreadID)

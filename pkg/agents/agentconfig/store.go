@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // Store lists and reads the agents namespaces create at run time. Built-in
@@ -25,8 +27,8 @@ import (
 // ErrNotFound for a name the namespace lacks. Implementations must be safe for
 // concurrent callers and honor cancellation.
 type Store interface {
-	Get(ctx context.Context, namespace, name string) (Config, error)
-	List(ctx context.Context, namespace string) ([]Config, error)
+	Get(ctx context.Context, who principal.Principal, name string) (Config, error)
+	List(ctx context.Context, who principal.Principal) ([]Config, error)
 }
 
 // MutableStore is a Store that also saves configs. Implementations must
@@ -34,8 +36,8 @@ type Store interface {
 // be safe for concurrent callers. Put returns the config as stored.
 type MutableStore interface {
 	Store
-	Put(ctx context.Context, namespace string, config Config) (Config, error)
-	Delete(ctx context.Context, namespace, name string) error
+	Put(ctx context.Context, who principal.Principal, config Config) (Config, error)
+	Delete(ctx context.Context, who principal.Principal, name string) error
 }
 
 // checkNamespace rejects an empty or blank namespace: stores hold namespaces'
@@ -76,7 +78,8 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{namespaces: map[string]map[string]Config{}}
 }
 
-func (s *MemoryStore) Put(ctx context.Context, namespace string, c Config) (Config, error) {
+func (s *MemoryStore) Put(ctx context.Context, who principal.Principal, c Config) (Config, error) {
+	namespace := who.Namespace
 	if err := checkNamespace(ctx, namespace); err != nil {
 		return Config{}, err
 	}
@@ -96,7 +99,8 @@ func (s *MemoryStore) Put(ctx context.Context, namespace string, c Config) (Conf
 	return clone(stored)
 }
 
-func (s *MemoryStore) Get(ctx context.Context, namespace, name string) (Config, error) {
+func (s *MemoryStore) Get(ctx context.Context, who principal.Principal, name string) (Config, error) {
+	namespace := who.Namespace
 	if err := checkNamespace(ctx, namespace); err != nil {
 		return Config{}, err
 	}
@@ -109,7 +113,8 @@ func (s *MemoryStore) Get(ctx context.Context, namespace, name string) (Config, 
 	return clone(c)
 }
 
-func (s *MemoryStore) Delete(ctx context.Context, namespace, name string) error {
+func (s *MemoryStore) Delete(ctx context.Context, who principal.Principal, name string) error {
+	namespace := who.Namespace
 	if err := checkNamespace(ctx, namespace); err != nil {
 		return err
 	}
@@ -119,7 +124,8 @@ func (s *MemoryStore) Delete(ctx context.Context, namespace, name string) error 
 	return nil
 }
 
-func (s *MemoryStore) List(ctx context.Context, namespace string) ([]Config, error) {
+func (s *MemoryStore) List(ctx context.Context, who principal.Principal) ([]Config, error) {
+	namespace := who.Namespace
 	if err := checkNamespace(ctx, namespace); err != nil {
 		return nil, err
 	}
@@ -178,7 +184,8 @@ func (s *FileStore) path(ctx context.Context, namespace, name string) (string, e
 	return filepath.Join(dir, hashed(name)+".json"), nil
 }
 
-func (s *FileStore) Put(ctx context.Context, namespace string, c Config) (Config, error) {
+func (s *FileStore) Put(ctx context.Context, who principal.Principal, c Config) (Config, error) {
+	namespace := who.Namespace
 	if err := Validate(c); err != nil {
 		return Config{}, err
 	}
@@ -218,7 +225,8 @@ func (s *FileStore) Put(ctx context.Context, namespace string, c Config) (Config
 	return decode(data)
 }
 
-func (s *FileStore) Get(ctx context.Context, namespace, name string) (Config, error) {
+func (s *FileStore) Get(ctx context.Context, who principal.Principal, name string) (Config, error) {
+	namespace := who.Namespace
 	target, err := s.path(ctx, namespace, name)
 	if errors.Is(err, ErrInvalid) && !validName(name) {
 		return Config{}, ErrNotFound // no stored config can have this name
@@ -248,7 +256,8 @@ func readConfigFile(path string) (Config, error) {
 	return decode(data)
 }
 
-func (s *FileStore) Delete(ctx context.Context, namespace, name string) error {
+func (s *FileStore) Delete(ctx context.Context, who principal.Principal, name string) error {
+	namespace := who.Namespace
 	target, err := s.path(ctx, namespace, name)
 	if err != nil {
 		return err
@@ -261,7 +270,8 @@ func (s *FileStore) Delete(ctx context.Context, namespace, name string) error {
 
 // List reads the namespace's directory whole and orders it by name, since file
 // names are hashes.
-func (s *FileStore) List(ctx context.Context, namespace string) ([]Config, error) {
+func (s *FileStore) List(ctx context.Context, who principal.Principal) ([]Config, error) {
+	namespace := who.Namespace
 	dir, err := s.dir(ctx, namespace)
 	if err != nil {
 		return nil, err

@@ -2,11 +2,12 @@ package mcpclient_test
 
 import (
 	"context"
-	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents/mcpclient"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"

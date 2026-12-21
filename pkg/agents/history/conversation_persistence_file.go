@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -112,17 +113,18 @@ func (p *FileConversationPersistence) NewRunID(ctx context.Context) string {
 }
 
 // LoadMessages retrieves all messages up to and including the previousRunID
-func (p *FileConversationPersistence) LoadMessages(ctx context.Context, namespace string, threadID string, previousRunId string) ([]ConversationMessage, error) {
+func (p *FileConversationPersistence) LoadMessages(ctx context.Context, who principal.Principal, threadID string, previousRunId string) ([]ConversationMessage, error) {
 	ctx, span := tracer.Start(ctx, "FileConversationPersistence.LoadMessages")
 	defer span.End()
 
-	return p.mem.LoadMessages(ctx, namespace, threadID, previousRunId)
+	return p.mem.LoadMessages(ctx, who, threadID, previousRunId)
 }
 
 // SaveMessages appends and syncs each increment, including the opening user
 // message and metadata-only state transitions. Replay merges those increments
 // into one run with its latest metadata and update time.
-func (p *FileConversationPersistence) SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []Message, meta map[string]any) error {
+func (p *FileConversationPersistence) SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []Message, meta map[string]any) error {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "FileConversationPersistence.SaveMessages")
 	defer span.End()
 
@@ -137,7 +139,7 @@ func (p *FileConversationPersistence) SaveMessages(ctx context.Context, namespac
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if err := p.mem.SaveMessages(ctx, namespace, groupID, parentThreadID, hidden, runId, previousRunId, threadId, conversationId, messages, meta); err != nil {
+	if err := p.mem.SaveMessages(ctx, who, groupID, parentThreadID, hidden, runId, previousRunId, threadId, conversationId, messages, meta); err != nil {
 		return err
 	}
 
@@ -181,14 +183,15 @@ func (p *FileConversationPersistence) SaveMessages(ctx context.Context, namespac
 
 // SaveSummary saves a conversation summary in memory and appends it to the
 // conversation's JSONL file
-func (p *FileConversationPersistence) SaveSummary(ctx context.Context, namespace string, summary Summary) error {
+func (p *FileConversationPersistence) SaveSummary(ctx context.Context, who principal.Principal, summary Summary) error {
+	namespace := who.Namespace
 	ctx, span := tracer.Start(ctx, "FileConversationPersistence.SaveSummary")
 	defer span.End()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if err := p.mem.SaveSummary(ctx, namespace, summary); err != nil {
+	if err := p.mem.SaveSummary(ctx, who, summary); err != nil {
 		return err
 	}
 

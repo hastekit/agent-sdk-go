@@ -17,7 +17,7 @@ func TestRemoteAgent_HeadersAreGivenTheRunsPrincipal(t *testing.T) {
 		fake := newFakeRemote(t, fakeRemoteOptions{}, worksUntil(closed(), "You asked: "))
 		return fake, fake.agent(t, func(o *agents.RemoteAgentOptions) {
 			o.Headers = func(_ context.Context, call *agents.ToolCall) (map[string]string, error) {
-				return map[string]string{"X-User": call.Namespace + "/" + call.Principal.ID}, nil
+				return map[string]string{"X-User": call.Principal.Namespace + "/" + call.Principal.ID}, nil
 			}
 		})
 	}
@@ -35,7 +35,7 @@ func TestRemoteAgent_HeadersAreGivenTheRunsPrincipal(t *testing.T) {
 	t.Run("proxy", func(t *testing.T) {
 		fake, remote := newFake(t)
 		turn := proxyTurn("thread-1", "hello")
-		turn.Principal = agents.Principal{ID: "ada"}
+		turn.Principal.ID = "ada"
 		runAgent(t, agents.NewAgent(agents.RemoteAgentProxy(remote, nil)), turn)
 		allFor(t, fake, "acme/ada")
 	})
@@ -48,7 +48,7 @@ func TestRemoteAgent_HeadersAreGivenTheRunsPrincipal(t *testing.T) {
 		}}
 		caller := agents.NewAgent(&agents.AgentOptions{Name: "assistant", Tools: []agents.Tool{tool}}).WithLLM(llm)
 		turn := proxyTurn("thread-1", "ask support")
-		turn.Principal = agents.Principal{ID: "ada"}
+		turn.Principal.ID = "ada"
 		runAgent(t, caller, turn)
 		caller.WaitForBackgroundTasks()
 		require.Len(t, fake.messages(), 1)
@@ -60,7 +60,7 @@ func TestRemoteAgent_HeadersAreGivenTheRunsPrincipal(t *testing.T) {
 // for the remote agent to see.
 func TestRemoteAgentProxy_AnswersOnlyItsAgentsTurns(t *testing.T) {
 	fake := newFakeRemote(t, fakeRemoteOptions{}, worksUntil(closed(), ""))
-	_, err := proxyFor(t, fake).CallModel(t.Context(), &agents.ModelCall{Purpose: "summary", Namespace: "acme", ThreadID: "thread-1"},
+	_, err := proxyFor(t, fake).CallModel(t.Context(), &agents.ModelCall{Purpose: "summary", Principal: agents.Principal{Namespace: "acme"}, ThreadID: "thread-1"},
 		&responses.Request{Input: responses.InputUnion{OfInputMessageList: userMessage("summarize this").Messages}})
 	require.ErrorIs(t, err, agents.ErrRemoteAgentProxyModel)
 	require.Empty(t, fake.messages())

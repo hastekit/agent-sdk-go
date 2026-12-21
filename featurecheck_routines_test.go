@@ -45,26 +45,26 @@ func TestFeatureCheck_LocalRoutineRunStops(t *testing.T) {
 	go func() { done <- scheduler.Run(runCtx) }()
 	defer func() { cancel(); <-done }()
 
-	routine, err := service.Create(ctx, "fc-tenant", fcAda, routines.Definition{Name: "Daily scan", Agent: agent.Name,
+	routine, err := service.Create(ctx, fcAda, routines.Definition{Name: "Daily scan", Agent: agent.Name,
 		Instruction: "Run the scan", Schedule: routines.Schedule{Cron: "0 9 * * *", Timezone: "UTC"}})
 	require.NoError(t, err)
 	var run routines.Run
-	require.Eventually(t, func() bool { run, err = scheduler.RunNow(ctx, routine.Namespace, routine.ID); return err == nil }, 10*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { run, err = scheduler.RunNow(ctx, routine.Principal, routine.ID); return err == nil }, 10*time.Second, 10*time.Millisecond)
 	select {
 	case <-started:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the routine's agent never reached its tool")
 	}
 	require.Eventually(t, func() bool {
-		_, err = scheduler.StopRun(ctx, routine.Namespace, routine.ID)
+		_, err = scheduler.StopRun(ctx, routine.Principal, routine.ID)
 		return err == nil
 	}, 5*time.Second, 10*time.Millisecond)
 
 	require.Eventually(t, func() bool {
-		state, err := scheduler.Status(ctx, routine.Namespace, routine.ID)
+		state, err := scheduler.Status(ctx, routine.Principal, routine.ID)
 		return err == nil && state.LastRun != nil
 	}, 10*time.Second, 10*time.Millisecond)
-	state, err := scheduler.Status(ctx, routine.Namespace, routine.ID)
+	state, err := scheduler.Status(ctx, routine.Principal, routine.ID)
 	require.NoError(t, err)
 	assert.Equal(t, run.ID, state.LastRun.ID)
 	assert.Equal(t, "stopped", state.LastRun.Status)

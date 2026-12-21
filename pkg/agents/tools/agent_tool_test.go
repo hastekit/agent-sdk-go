@@ -7,6 +7,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/tools"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,7 +18,7 @@ func TestAgentToolKeepsSubAgentThreadsInCallerNamespace(t *testing.T) {
 	tool := tools.NewAgentTool("research", "Research a topic", sub, tools.SubAgentContextModeNone, tools.WithoutTracing)
 
 	// The caller's own thread, a routine's, owns the shared session.
-	require.NoError(t, store.SaveMessages(ctx, "tenant", "routine-1", "", false, "parent-run", "", "parent", "session", nil, nil))
+	require.NoError(t, store.SaveMessages(ctx, principal.Principal{Namespace: "tenant"}, "routine-1", "", false, "parent-run", "", "parent", "session", nil, nil))
 
 	call := toolCall("research", `{"message":"look this up"}`, "parent")
 	call.ConversationID = "session"
@@ -27,7 +28,7 @@ func TestAgentToolKeepsSubAgentThreadsInCallerNamespace(t *testing.T) {
 	require.True(t, strings.HasPrefix(output, "found it"))
 	threadID := strings.TrimSpace(output[strings.LastIndex(output, "Thread ID:")+len("Thread ID:"):])
 
-	rows, err := history.LoadTranscript(ctx, store, "tenant", threadID)
+	rows, err := history.LoadTranscript(ctx, store, principal.Principal{Namespace: "tenant"}, threadID)
 	require.NoError(t, err)
 	require.NotEmpty(t, rows, "sub-agent thread is stored in the caller's namespace")
 	require.Equal(t, "routine-1", rows[0].GroupID, "in the caller's group; only the parent thread links the two")
@@ -59,7 +60,7 @@ func TestAgentToolsGroupSubAgentThreadsByTheCallsGroupID(t *testing.T) {
 	asyncThread := threadIDFrom(t, awaitTask(t, async, started, asyncCall))
 
 	for _, threadID := range []string{syncThread, asyncThread} {
-		rows, err := history.LoadTranscript(ctx, store, "tenant", threadID)
+		rows, err := history.LoadTranscript(ctx, store, principal.Principal{Namespace: "tenant"}, threadID)
 		require.NoError(t, err)
 		require.NotEmpty(t, rows)
 		require.Equal(t, "group-from-call", rows[0].GroupID)

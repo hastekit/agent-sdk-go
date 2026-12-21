@@ -253,16 +253,16 @@ func (t *AsyncRemoteAgentTool) AwaitTask(ctx context.Context, task BackgroundTas
 	call := &ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{ID: task.CallID, CallID: task.CallID, Name: task.ToolName},
 		AgentName:           task.AgentName,
-		Namespace:           task.Namespace,
-		ThreadID:            task.ThreadID,
-		GroupID:             task.GroupID,
-		ConversationID:      task.ConversationID,
-		StreamID:            task.TaskStreamID,
-		ForwardedProps:      task.ForwardedProps,
-		Context:             task.Context,
-		Principal:           task.Principal,
-		AppState:            task.AppState,
-		Progress:            progress,
+
+		ThreadID:       task.ThreadID,
+		GroupID:        task.GroupID,
+		ConversationID: task.ConversationID,
+		StreamID:       task.TaskStreamID,
+		ForwardedProps: task.ForwardedProps,
+		Context:        task.Context,
+		Principal:      task.Principal,
+		AppState:       task.AppState,
+		Progress:       progress,
 	}
 
 	// How the wait leaves the task, for the next call to read: the wait is

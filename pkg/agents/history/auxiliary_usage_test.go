@@ -40,7 +40,7 @@ func TestSummarizerUsageBilledWithoutDisturbingContextTokens(t *testing.T) {
 	}}
 	cm := NewConversationManager(p, WithSummarizer(sum))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestAuxiliaryUsageLeavesContextTokensAlone(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestTrackUsageAccumulatesReasoningTokens(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}

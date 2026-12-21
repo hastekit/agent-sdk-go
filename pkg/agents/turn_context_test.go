@@ -74,7 +74,7 @@ func TestTurnContext_IsRenderedOnceAndReachesToolsAndPrompt(t *testing.T) {
 	}).WithLLM(model)
 
 	message := userMessage("fill the gaps")
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-context", Message: message, Context: onScreen})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-context", Message: message, Context: onScreen})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
 	for i := range 2 {
@@ -111,7 +111,7 @@ func TestTurnContext_SubAgentGetsTheCallersContext(t *testing.T) {
 		agenttools.NewAgentTool("child_agent", "delegate to the child agent", child, agenttools.SubAgentContextModeIsolated),
 	}, nil)
 
-	out := runAgent(t, parent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-context-sub", Message: userMessage("delegate"), Context: onScreen})
+	out := runAgent(t, parent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-context-sub", Message: userMessage("delegate"), Context: onScreen})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
 	mu.Lock()
@@ -132,7 +132,7 @@ func TestTurnContext_BackgroundWakeCarriesItForItsTools(t *testing.T) {
 	}}
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "main", Tools: []agents.Tool{tool}}).WithLLM(model)
 
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-context-bg", Message: userMessage("index"), Context: onScreen})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-context-bg", Message: userMessage("index"), Context: onScreen})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	close(tool.release)
 	agent.WaitForBackgroundTasks()

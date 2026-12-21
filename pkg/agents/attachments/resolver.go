@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -51,19 +52,19 @@ type Descriptor struct {
 }
 
 // Store is supplied by the host application and partitioned by namespace and
-// session ID, from AgentInput.Namespace and AgentInput.SessionID. Lookup must
+// session ID, from the run principal's Namespace and AgentInput.SessionID. Lookup must
 // authorize the namespace/session on EVERY call, including cache hits. Open must return
 // exactly the immutable object described by Lookup and honor context
 // cancellation. Credentials belong in trusted server context, never in Ref.
 type Store interface {
-	Lookup(ctx context.Context, namespace, sessionID string, ref Ref) (Descriptor, error)
+	Lookup(ctx context.Context, who principal.Principal, sessionID string, ref Ref) (Descriptor, error)
 	Open(context.Context, Descriptor) (io.ReadCloser, error)
 }
 
 // ReferenceStore supports UUID-only browser download URLs within an authorized
 // namespace. Agent calls continue to use Store.Lookup with explicit session scope.
 type ReferenceStore interface {
-	LookupReference(context.Context, string, Ref) (Descriptor, error)
+	LookupReference(context.Context, principal.Principal, Ref) (Descriptor, error)
 }
 
 type Config struct {
@@ -129,7 +130,7 @@ func (b *Blob) WriteTo(w io.Writer) (int64, error) {
 
 // Lookup returns authorized metadata without opening the file or populating the
 // byte cache. File size limits apply only when Resolve loads the contents.
-func (r *Resolver) Lookup(ctx context.Context, namespace, sessionID string, ref Ref) (Descriptor, error) {
+func (r *Resolver) Lookup(ctx context.Context, who principal.Principal, sessionID string, ref Ref) (Descriptor, error) {
 	if err := ctx.Err(); err != nil {
 		return Descriptor{}, err
 	}
@@ -139,11 +140,11 @@ func (r *Resolver) Lookup(ctx context.Context, namespace, sessionID string, ref 
 	if ref.ID == "" {
 		return Descriptor{}, fmt.Errorf("%w: empty reference", ErrInvalid)
 	}
-	return r.store.Lookup(ctx, namespace, sessionID, ref)
+	return r.store.Lookup(ctx, who, sessionID, ref)
 }
 
 // Resolve returns the bytes behind ref as namespace may read them.
-func (r *Resolver) Resolve(ctx context.Context, namespace, sessionID string, ref Ref) (*Blob, error) {
+func (r *Resolver) Resolve(ctx context.Context, who principal.Principal, sessionID string, ref Ref) (*Blob, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -153,7 +154,7 @@ func (r *Resolver) Resolve(ctx context.Context, namespace, sessionID string, ref
 	if ref.ID == "" {
 		return nil, fmt.Errorf("%w: empty reference", ErrInvalid)
 	}
-	d, err := r.store.Lookup(ctx, namespace, sessionID, ref)
+	d, err := r.store.Lookup(ctx, who, sessionID, ref)
 	if err != nil {
 		return nil, err
 	}

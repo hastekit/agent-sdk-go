@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
@@ -19,8 +20,8 @@ func TestFileCredentialStorePersistenceAndIsolation(t *testing.T) {
 	keys := [][2]string{{"user/a", "gmail"}, {"user", "a/gmail"}, {"user/a", "calendar"}, {"../user", "../gmail"}}
 	for i, key := range keys {
 		token := &oauth2.Token{AccessToken: "access-" + key[0] + key[1], RefreshToken: "refresh", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour).UTC()}
-		require.NoError(t, store.Save(t.Context(), key[0], key[1], token))
-		got, err := store.Load(t.Context(), key[0], key[1])
+		require.NoError(t, store.Save(t.Context(), principal.Principal{Namespace: key[0]}, key[1], token))
+		got, err := store.Load(t.Context(), principal.Principal{Namespace: key[0]}, key[1])
 		require.NoError(t, err)
 		require.Equal(t, token, got, "record %d", i)
 	}
@@ -45,13 +46,13 @@ func TestFileCredentialStorePersistenceAndIsolation(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	for _, key := range keys {
-		_, err := store.Load(t.Context(), key[0], key[1])
+		_, err := store.Load(t.Context(), principal.Principal{Namespace: key[0]}, key[1])
 		require.NoError(t, err)
 	}
-	require.NoError(t, store.Delete(t.Context(), "user/a", "gmail"))
-	_, err = store.Load(t.Context(), "user/a", "gmail")
+	require.NoError(t, store.Delete(t.Context(), principal.Principal{Namespace: "user/a"}, "gmail"))
+	_, err = store.Load(t.Context(), principal.Principal{Namespace: "user/a"}, "gmail")
 	require.ErrorIs(t, err, ErrCredentialNotFound)
-	_, err = store.Load(t.Context(), "user/a", "calendar")
+	_, err = store.Load(t.Context(), principal.Principal{Namespace: "user/a"}, "calendar")
 	require.NoError(t, err)
 }
 
@@ -61,15 +62,15 @@ func TestFileCredentialStoreRejectsInvalidWrites(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	token := &oauth2.Token{AccessToken: "original"}
-	require.NoError(t, store.Save(t.Context(), "user", "gmail", token))
-	require.Error(t, store.Save(t.Context(), "", "gmail", token))
-	require.Error(t, store.Save(t.Context(), "user", "gmail", &oauth2.Token{}))
+	require.NoError(t, store.Save(t.Context(), principal.Principal{Namespace: "user"}, "gmail", token))
+	require.Error(t, store.Save(t.Context(), principal.Principal{}, "gmail", token))
+	require.Error(t, store.Save(t.Context(), principal.Principal{Namespace: "user"}, "gmail", &oauth2.Token{}))
 
 	// Cancellation is checked before replacing any existing credential.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.ErrorIs(t, store.Save(ctx, "user", "gmail", &oauth2.Token{AccessToken: "replacement"}), context.Canceled)
-	got, err := store.Load(t.Context(), "user", "gmail")
+	require.ErrorIs(t, store.Save(ctx, principal.Principal{Namespace: "user"}, "gmail", &oauth2.Token{AccessToken: "replacement"}), context.Canceled)
+	got, err := store.Load(t.Context(), principal.Principal{Namespace: "user"}, "gmail")
 	require.NoError(t, err)
 	require.Equal(t, "original", got.AccessToken)
 }

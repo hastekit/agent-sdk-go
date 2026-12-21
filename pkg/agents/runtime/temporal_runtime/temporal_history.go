@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -20,16 +21,16 @@ func NewTemporalConversationPersistence(wrappedPersistence history.ConversationP
 	}
 }
 
-func (t *TemporalHistory) LoadMessages(ctx context.Context, namespace string, threadID string, previousRunID string) ([]history.ConversationMessage, error) {
-	return t.wrappedPersistence.LoadMessages(ctx, namespace, threadID, previousRunID)
+func (t *TemporalHistory) LoadMessages(ctx context.Context, who principal.Principal, threadID string, previousRunID string) ([]history.ConversationMessage, error) {
+	return t.wrappedPersistence.LoadMessages(ctx, who, threadID, previousRunID)
 }
 
-func (t *TemporalHistory) SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []history.Message, meta map[string]any) error {
-	return t.wrappedPersistence.SaveMessages(ctx, namespace, history.NormalizeGroupID(groupID), parentThreadID, hidden, runId, previousRunId, threadId, conversationId, messages, meta)
+func (t *TemporalHistory) SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []history.Message, meta map[string]any) error {
+	return t.wrappedPersistence.SaveMessages(ctx, who, history.NormalizeGroupID(groupID), parentThreadID, hidden, runId, previousRunId, threadId, conversationId, messages, meta)
 }
 
-func (t *TemporalHistory) SaveSummary(ctx context.Context, namespace string, summary history.Summary) error {
-	return t.wrappedPersistence.SaveSummary(ctx, namespace, summary)
+func (t *TemporalHistory) SaveSummary(ctx context.Context, who principal.Principal, summary history.Summary) error {
+	return t.wrappedPersistence.SaveSummary(ctx, who, summary)
 }
 
 type TemporalConversationPersistenceProxy struct {
@@ -75,9 +76,9 @@ func (t *TemporalConversationPersistenceProxy) Now(ctx context.Context) time.Tim
 	return workflow.Now(t.workflowCtx).UTC()
 }
 
-func (t *TemporalConversationPersistenceProxy) LoadMessages(ctx context.Context, namespace string, threadID string, previousRunID string) ([]history.ConversationMessage, error) {
+func (t *TemporalConversationPersistenceProxy) LoadMessages(ctx context.Context, who principal.Principal, threadID string, previousRunID string) ([]history.ConversationMessage, error) {
 	var messages []history.ConversationMessage
-	err := workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_LoadMessagesActivity", namespace, threadID, previousRunID).Get(t.workflowCtx, &messages)
+	err := workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_LoadMessagesActivity", who, threadID, previousRunID).Get(t.workflowCtx, &messages)
 	if err != nil {
 		return messages, err
 	}
@@ -85,10 +86,10 @@ func (t *TemporalConversationPersistenceProxy) LoadMessages(ctx context.Context,
 	return messages, nil
 }
 
-func (t *TemporalConversationPersistenceProxy) SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []history.Message, meta map[string]any) error {
-	return workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_SaveMessagesActivity", namespace, history.NormalizeGroupID(groupID), parentThreadID, hidden, runId, previousRunId, threadId, conversationId, messages, meta).Get(t.workflowCtx, nil)
+func (t *TemporalConversationPersistenceProxy) SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []history.Message, meta map[string]any) error {
+	return workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_SaveMessagesActivity", who, history.NormalizeGroupID(groupID), parentThreadID, hidden, runId, previousRunId, threadId, conversationId, messages, meta).Get(t.workflowCtx, nil)
 }
 
-func (t *TemporalConversationPersistenceProxy) SaveSummary(ctx context.Context, namespace string, summary history.Summary) error {
-	return workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_SaveSummaryActivity", namespace, summary).Get(t.workflowCtx, nil)
+func (t *TemporalConversationPersistenceProxy) SaveSummary(ctx context.Context, who principal.Principal, summary history.Summary) error {
+	return workflow.ExecuteActivity(t.workflowCtx, t.prefix+"_SaveSummaryActivity", who, summary).Get(t.workflowCtx, nil)
 }

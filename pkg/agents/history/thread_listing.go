@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // ThreadInfo summarizes a stored thread for listing UIs.
@@ -35,11 +37,12 @@ type ThreadInfo struct {
 // namespaces. An empty group ID selects DefaultGroupID (normal conversations);
 // a nonempty group ID matches that group exactly.
 type ThreadLister interface {
-	ListThreads(ctx context.Context, namespace, groupID string) ([]ThreadInfo, error)
+	ListThreads(ctx context.Context, who principal.Principal, groupID string) ([]ThreadInfo, error)
 }
 
 // ListThreads returns the stored threads, newest first.
-func (p *InMemoryConversationPersistence) ListThreads(ctx context.Context, namespace, groupID string) ([]ThreadInfo, error) {
+func (p *InMemoryConversationPersistence) ListThreads(ctx context.Context, who principal.Principal, groupID string) ([]ThreadInfo, error) {
+	namespace := who.Namespace
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
@@ -169,6 +172,6 @@ func truncateTitle(s string) string {
 }
 
 // ListThreads returns the stored threads, newest first.
-func (p *FileConversationPersistence) ListThreads(ctx context.Context, namespace, groupID string) ([]ThreadInfo, error) {
-	return p.mem.ListThreads(ctx, namespace, groupID)
+func (p *FileConversationPersistence) ListThreads(ctx context.Context, who principal.Principal, groupID string) ([]ThreadInfo, error) {
+	return p.mem.ListThreads(ctx, who, groupID)
 }

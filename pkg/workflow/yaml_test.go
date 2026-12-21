@@ -112,7 +112,7 @@ func TestYAMLCancellation(t *testing.T) {
 }
 
 func workflowCall() *agents.ToolCall {
-	return &agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: "call", CallID: "call", Name: "process", Arguments: `{"amount":10}`}, Namespace: "tenant", RunState: agentstate.NewRunState()}
+	return &agents.ToolCall{FunctionCallMessage: &responses.FunctionCallMessage{ID: "call", CallID: "call", Name: "process", Arguments: `{"amount":10}`}, Principal: agents.Principal{Namespace: "tenant"}, RunState: agentstate.NewRunState()}
 }
 func continueTool(call *agents.ToolCall, result *agents.ToolCallResponse, action string) {
 	call.RunState.ApplyToolState(result.ToolStateUpdates)
@@ -178,7 +178,7 @@ func (f workflowAgentFunc) Run(ctx context.Context, in *agents.AgentInput) (*age
 type workflowMCP struct{ tool agents.Tool }
 
 func (workflowMCP) GetName() string { return "test" }
-func (m workflowMCP) ListTools(context.Context, agents.Scope, ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+func (m workflowMCP) ListTools(context.Context, agents.Principal, ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
 	return nil, []agents.Tool{m.tool}, nil
 }
 func (m workflowMCP) CallTool(ctx context.Context, _ *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -206,7 +206,7 @@ func TestWorkflowAgentAndMCPContinuations(t *testing.T) {
 	thread := ""
 	agent := workflowAgentFunc(func(ctx context.Context, in *agents.AgentInput) (*agents.AgentOutput, error) {
 		agentCalls++
-		require.Equal(t, "tenant", in.Namespace)
+		require.Equal(t, "tenant", in.Principal.Namespace)
 		if agentCalls == 1 {
 			thread = in.ThreadID
 			return &agents.AgentOutput{RunID: "child-run", Status: agentstate.RunStatusPaused, Interrupts: []responses.Interrupt{{FunctionCallMessage: responses.FunctionCallMessage{CallID: "child-call", Name: "child"}, Mode: responses.InterruptModeApproval}}}, nil

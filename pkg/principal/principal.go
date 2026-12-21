@@ -13,8 +13,14 @@ type Principal struct {
 	// as sent by it.
 	ID string `json:"id,omitempty"`
 	// Namespace partitions what their runs store and read: threads,
-	// attachments, connectors and their grants, skills, routines. A run with
-	// no namespace of its own takes this one.
+	// attachments, connectors and their grants, skills, routines, agent
+	// configs. It is the only place a run's namespace is kept, and every
+	// store and handler that partitions by it takes the whole Principal.
+	//
+	// The SDK assumes one namespace holds one user's data: whoever is
+	// resolved into a namespace may read and change all of it. An
+	// application that lets several people share a namespace authorizes them
+	// within it itself.
 	Namespace string `json:"namespace,omitempty"`
 	// Attributes are the application's own facts about the caller, such as
 	// the account it belongs to. The SDK reads none of them.

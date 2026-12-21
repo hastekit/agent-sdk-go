@@ -3,8 +3,9 @@
 package routines
 
 import (
-	"golang.org/x/sys/unix"
 	"os"
+
+	"golang.org/x/sys/unix"
 )
 
 func lockJournal(f *os.File) error {

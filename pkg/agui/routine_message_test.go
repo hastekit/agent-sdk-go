@@ -11,6 +11,7 @@ import (
 	local_runtime "github.com/hastekit/agent-sdk-go/pkg/agents/runtime/local_runtime"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/routines"
 )
 
@@ -35,7 +36,7 @@ func TestRoutineMessageHasOneIDOnTheStreamAndInHistory(t *testing.T) {
 
 	stream, err := broker.Subscribe(ctx, agents.StreamIDForThread("tenant", "run-1"))
 	require.NoError(t, err)
-	routine := routines.Routine{ID: "routine-1", Namespace: "tenant", Definition: routines.Definition{
+	routine := routines.Routine{ID: "routine-1", Principal: agents.Principal{Namespace: "tenant"}, Definition: routines.Definition{
 		Agent: "assistant", Instruction: "Run the check.\n<context>\nCall the tool.\n</context>",
 	}}
 	require.NoError(t, (&routines.AgentExecutor{Registry: registry{"assistant": agent}}).Execute(ctx, routine, routines.Run{ID: "run-1", AgentRunID: "attempt-1"}))
@@ -52,7 +53,7 @@ func TestRoutineMessageHasOneIDOnTheStreamAndInHistory(t *testing.T) {
 			}
 		}
 	}
-	rows, err := store.LoadMessages(ctx, "tenant", "run-1", "")
+	rows, err := store.LoadMessages(ctx, principal.Principal{Namespace: "tenant"}, "run-1", "")
 	require.NoError(t, err)
 	stored := HistoryToMessages(rows)
 

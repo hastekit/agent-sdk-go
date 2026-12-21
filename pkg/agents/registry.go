@@ -16,9 +16,9 @@ import (
 type Registry interface {
 	// Agent returns the agent namespace runs under name. ok is false when the
 	// namespace has no such agent; an error means the lookup itself failed.
-	Agent(ctx context.Context, namespace, name string) (agent *Agent, ok bool, err error)
+	Agent(ctx context.Context, who Principal, name string) (agent *Agent, ok bool, err error)
 	// AgentNames lists the agents namespace can run.
-	AgentNames(ctx context.Context, namespace string) ([]string, error)
+	AgentNames(ctx context.Context, who Principal) ([]string, error)
 }
 
 // StaticAgents is a fixed set of agents built in code, such as
@@ -40,7 +40,7 @@ func StaticRegistry(set StaticAgents) Registry {
 
 type staticRegistry struct{ set StaticAgents }
 
-func (s staticRegistry) Agent(_ context.Context, _ string, name string) (*Agent, bool, error) {
+func (s staticRegistry) Agent(_ context.Context, _ Principal, name string) (*Agent, bool, error) {
 	if s.set == nil {
 		return nil, false, nil
 	}
@@ -49,7 +49,7 @@ func (s staticRegistry) Agent(_ context.Context, _ string, name string) (*Agent,
 }
 
 // AgentNames lists the set's agents, sorted.
-func (s staticRegistry) AgentNames(context.Context, string) ([]string, error) {
+func (s staticRegistry) AgentNames(context.Context, Principal) ([]string, error) {
 	if s.set == nil {
 		return nil, nil
 	}

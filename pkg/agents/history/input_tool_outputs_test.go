@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,7 +26,7 @@ func outputs(run *ConversationRunManager) []string {
 // The loop's own outputs are not input.
 func TestInputToolOutputsNeedTheirCall(t *testing.T) {
 	ctx := context.Background()
-	run, err := NewRun(ctx, NewConversationManager(NewInMemoryConversationPersistence()), "ns", "thread-input", "")
+	run, err := NewRun(ctx, NewConversationManager(NewInMemoryConversationPersistence()), principal.Principal{Namespace: "ns"}, "thread-input", "")
 	require.NoError(t, err)
 
 	run.AddMessages(ctx, toolResult("call-late", "arrived after its run"), AsInput())
@@ -44,7 +45,7 @@ func TestInputToolOutputsNeedTheirCall(t *testing.T) {
 // A full-history client replays calls with their outputs.
 func TestReplayedHistoryKeepsItsToolOutputs(t *testing.T) {
 	ctx := context.Background()
-	run, err := NewRun(ctx, NewConversationManager(NewInMemoryConversationPersistence()), "ns", "thread-replay", "")
+	run, err := NewRun(ctx, NewConversationManager(NewInMemoryConversationPersistence()), principal.Principal{Namespace: "ns"}, "thread-replay", "")
 	require.NoError(t, err)
 
 	replay := withCall(assistantTurn("checking"), "call-1")

@@ -20,6 +20,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/skills"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -89,12 +90,12 @@ func TestRestateRunsAConfigAddedAfterServeStarts(t *testing.T) {
 
 	// Written after Serve started: nothing about it was registered.
 	f.AddConfig(t)
-	agent, err := f.Agent(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
+	agent, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
 	runCtx, stop := context.WithTimeout(ctx, 60*time.Second)
 	defer stop()
 	result, err := agent.Run(runCtx, &agents.AgentInput{
-		Namespace: testutil.FixtureNamespace,
+		Principal: agents.Principal{Namespace: testutil.FixtureNamespace},
 		ThreadID:  "thread-1",
 		Message:   history.Message{Messages: []responses.InputMessageUnion{responses.UserMessage("go")}},
 	})
@@ -110,11 +111,11 @@ func TestRestateRunsAConfigAddedAfterServeStarts(t *testing.T) {
 	assert.Zero(t, f.Calls.Of(testutil.FixtureOtherTool))
 
 	// Another namespace can neither find the agent nor run its snapshot.
-	_, err = f.Agent(ctx, "tenant-b", testutil.FixtureAgent)
+	_, err = f.Agent(ctx, agents.Principal{Namespace: "tenant-b"}, testutil.FixtureAgent)
 	require.ErrorIs(t, err, agentconfig.ErrNotFound)
-	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, testutil.FixtureAgent)
+	snapshot, err := f.Registry.Snapshot(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, testutil.FixtureAgent)
 	require.NoError(t, err)
-	_, err = runtime.Bind(snapshot).Run(runCtx, nil, &agents.AgentInput{Namespace: "tenant-b", ThreadID: "thread-2"})
+	_, err = runtime.Bind(snapshot).Run(runCtx, nil, &agents.AgentInput{Principal: agents.Principal{Namespace: "tenant-b"}, ThreadID: "thread-2"})
 	require.Error(t, err)
 	require.Len(t, f.Provider.Seen(), 4, "the refused run never reached the model")
 }
@@ -128,14 +129,14 @@ func TestRestateDeliversAConfigBuiltAgentsBackgroundTask(t *testing.T) {
 		testutil.Step{Text: "indexing has started"},
 		testutil.Step{Text: "indexing finished"},
 	)
-	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{Name: "indexer", Model: testutil.FixtureModel, Tools: []string{testutil.FixtureBackgroundTool}})
+	_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{Name: "indexer", Model: testutil.FixtureModel, Tools: []string{testutil.FixtureBackgroundTool}})
 	require.NoError(t, err)
-	agent, err := f.Agent(ctx, testutil.FixtureNamespace, "indexer")
+	agent, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, "indexer")
 	require.NoError(t, err)
 	runCtx, stop := context.WithTimeout(ctx, 60*time.Second)
 	defer stop()
 	result, err := agent.Run(runCtx, &agents.AgentInput{
-		Namespace: testutil.FixtureNamespace,
+		Principal: agents.Principal{Namespace: testutil.FixtureNamespace},
 		ThreadID:  "thread-bg",
 		StreamID:  agents.StreamIDForThread(testutil.FixtureNamespace, "thread-bg"),
 		Message:   history.Message{Messages: []responses.InputMessageUnion{responses.UserMessage("index the docs")}},
@@ -164,16 +165,16 @@ func TestRestateRunsAConfigBuiltSubAgent(t *testing.T) {
 		testutil.Step{Text: "the answer is 42"},
 	)
 	f.AddConfig(t)
-	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{
+	_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{
 		Name: "orchestrator", Model: testutil.FixtureModel, SubAgents: []agentconfig.SubAgent{{Name: testutil.FixtureAgent}},
 	})
 	require.NoError(t, err)
-	agent, err := f.Agent(ctx, testutil.FixtureNamespace, "orchestrator")
+	agent, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, "orchestrator")
 	require.NoError(t, err)
 	runCtx, stop := context.WithTimeout(ctx, 90*time.Second)
 	defer stop()
 	result, err := agent.Run(runCtx, &agents.AgentInput{
-		Namespace: testutil.FixtureNamespace,
+		Principal: agents.Principal{Namespace: testutil.FixtureNamespace},
 		ThreadID:  "thread-sub",
 		Message:   history.Message{Messages: []responses.InputMessageUnion{responses.UserMessage("what is it?")}},
 	})

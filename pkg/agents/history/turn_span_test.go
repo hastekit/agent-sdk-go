@@ -2,11 +2,13 @@ package history
 
 import (
 	"context"
-	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,13 +61,13 @@ func TestSaveRecordsTheTurnsSpan(t *testing.T) {
 	p := newScriptedClock(started, started, completed)
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	run.AddMessages(ctx, userBundle("ada", "hello"))
 	run.RunState.TransitionToComplete()
 	require.NoError(t, run.SaveMessages(ctx))
 
-	loaded, err := p.LoadMessages(ctx, "ns", "thread-1", "")
+	loaded, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	require.Len(t, loaded, 1)
 
@@ -87,20 +89,20 @@ func TestAResumedTurnKeepsItsOriginalStart(t *testing.T) {
 	p := newScriptedClock(opened, opened, paused, answered, answered)
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	run.AddMessages(ctx, userBundle("ada", "book me a flight"))
 	run.RunState.CurrentStep = agentstate.StepAwaitApproval
 	require.NoError(t, run.SaveMessages(ctx))
 
 	// A fresh manager for the resuming request, as a second call would build.
-	resumed, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	resumed, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	resumed.AddMessages(ctx, userBundle("ada", "yes, go ahead"))
 	resumed.RunState.TransitionToComplete()
 	require.NoError(t, resumed.SaveMessages(ctx))
 
-	loaded, err := p.LoadMessages(ctx, "ns", "thread-1", "")
+	loaded, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	require.NotEmpty(t, loaded)
 
@@ -121,19 +123,19 @@ func TestANewTurnStartsItsOwnSpan(t *testing.T) {
 	p := newScriptedClock(firstOpened, firstOpened, firstDone, secondOpened, secondOpened, secondDone)
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	run.AddMessages(ctx, userBundle("ada", "hello"))
 	run.RunState.TransitionToComplete()
 	require.NoError(t, run.SaveMessages(ctx))
 
-	next, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	next, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	next.AddMessages(ctx, userBundle("ada", "another question"))
 	next.RunState.TransitionToComplete()
 	require.NoError(t, next.SaveMessages(ctx))
 
-	loaded, err := p.LoadMessages(ctx, "ns", "thread-1", "")
+	loaded, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	require.NotEmpty(t, loaded)
 
@@ -152,15 +154,15 @@ func TestAResumeWithNoRecordedStartOpensOne(t *testing.T) {
 	cm := NewConversationManager(p)
 
 	// A row written by an older version: messages and state, no span.
-	require.NoError(t, p.SaveMessages(ctx, "ns", "default", "", false, "run-old", "", "thread-1", "conv-1",
+	require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "run-old", "", "thread-1", "conv-1",
 		[]Message{userBundle("ada", "asked before this existed")}, map[string]any{}))
 
-	resumed, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	resumed, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	resumed.AddMessages(ctx, userBundle("ada", "and again"))
 	require.NoError(t, resumed.SaveMessages(ctx))
 
-	loaded, err := p.LoadMessages(ctx, "ns", "thread-1", "")
+	loaded, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	require.NotEmpty(t, loaded)
 
@@ -181,7 +183,7 @@ func TestTheSpanRoundTripsThroughTheFileAdapter(t *testing.T) {
 
 	before := time.Now().Add(-time.Second)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	run.AddMessages(ctx, userBundle("ada", "hello"))
 	run.RunState.TransitionToComplete()
@@ -190,7 +192,7 @@ func TestTheSpanRoundTripsThroughTheFileAdapter(t *testing.T) {
 	reopened, err := NewFileConversationPersistence(dir)
 	require.NoError(t, err)
 
-	loaded, err := reopened.LoadMessages(ctx, "ns", "thread-1", "")
+	loaded, err := reopened.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	require.NoError(t, err)
 	require.NotEmpty(t, loaded)
 

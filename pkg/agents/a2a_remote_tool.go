@@ -292,7 +292,7 @@ func (t *RemoteAgentTool) conversation(params *ToolCall, args agentToolArgument)
 	conv.waitKey = remoteWaitKey(name, conv.threadID)
 	conv.waited = params.ToolState(conv.waitKey)
 	conv.derivedContextID = uuid.NewSHA1(uuid.NameSpaceURL,
-		[]byte("hastekit:a2a-remote:"+name+"\x00"+params.Namespace+"\x00"+scope)).String()
+		[]byte("hastekit:a2a-remote:"+name+"\x00"+params.Principal.Namespace+"\x00"+scope)).String()
 	conv.contextID = conv.derivedContextID
 	if kept := params.ToolState(conv.contextKey); kept != "" {
 		conv.contextID = kept

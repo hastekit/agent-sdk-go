@@ -26,12 +26,12 @@ type registry map[string]*agents.Agent
 
 // Agent and AgentNames make registry a code-built set; tests hand it to
 // Handler as an agents.Registry directly.
-func (r registry) Agent(_ context.Context, _ string, name string) (*agents.Agent, bool, error) {
+func (r registry) Agent(_ context.Context, _ agents.Principal, name string) (*agents.Agent, bool, error) {
 	a, ok := r[name]
 	return a, ok, nil
 }
 
-func (r registry) AgentNames(context.Context, string) ([]string, error) {
+func (r registry) AgentNames(context.Context, agents.Principal) ([]string, error) {
 	names := make([]string, 0, len(r))
 	for name := range r {
 		names = append(names, name)

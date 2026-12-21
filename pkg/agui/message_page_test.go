@@ -11,6 +11,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,7 +29,7 @@ func TestMessagePagination(t *testing.T) {
 			state.BackgroundTasks = map[string]agentstate.BackgroundTask{"job": {TaskID: "job"}}
 			meta = state.ToMeta()
 		}
-		require.NoError(t, p.SaveMessages(ctx, "default", "default", "", false, id, previous, "thread", "conversation", []history.Message{{Messages: []responses.InputMessageUnion{msg}}}, meta))
+		require.NoError(t, p.SaveMessages(ctx, principal.Principal{Namespace: "default"}, "default", "", false, id, previous, "thread", "conversation", []history.Message{{Messages: []responses.InputMessageUnion{msg}}}, meta))
 		previous = id
 	}
 	a := agents.NewAgent(&agents.AgentOptions{Name: "test", History: history.NewConversationManager(p)})

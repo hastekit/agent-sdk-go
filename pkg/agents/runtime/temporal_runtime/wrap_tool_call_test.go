@@ -52,7 +52,7 @@ func (h *activityTransform) WrapToolCall(next agents.ToolCallFunc) agents.ToolCa
 type transformToolset struct{ tool agents.Tool }
 
 func (*transformToolset) GetName() string { return "media_server" }
-func (s *transformToolset) ListTools(context.Context, agents.Scope) ([]agents.Tool, error) {
+func (s *transformToolset) ListTools(context.Context, agents.Principal) ([]agents.Tool, error) {
 	return []agents.Tool{s.tool}, nil
 }
 
@@ -90,7 +90,7 @@ func TestTemporalResultsAreTransformedBeforeActivitySerialization(t *testing.T) 
 			require.True(t, ok, name)
 			env.RegisterActivity(fn)
 			// Every activity stores under the namespace the call carries.
-			call := &agents.ToolCall{ThreadID: "thread", ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "id", CallID: "call", Name: "media"}, Namespace: "test"}
+			call := &agents.ToolCall{ThreadID: "thread", ConversationID: "thread", FunctionCallMessage: &responses.FunctionCallMessage{ID: "id", CallID: "call", Name: "media"}, Principal: agents.Principal{Namespace: "test"}}
 			var args []interface{}
 			switch name {
 			case "A_media_ExecuteToolActivity":
@@ -98,7 +98,7 @@ func TestTemporalResultsAreTransformedBeforeActivitySerialization(t *testing.T) 
 			case "A_MCP_ExecuteMCPToolActivity":
 				args = []interface{}{tool.BaseTool, call}
 			case "A_media_AwaitTaskActivity":
-				args = []interface{}{agents.BackgroundTaskRef{ThreadID: "thread", ConversationID: "thread", CallID: "call", ToolName: "media", Namespace: "test"}}
+				args = []interface{}{agents.BackgroundTaskRef{ThreadID: "thread", ConversationID: "thread", CallID: "call", ToolName: "media", Principal: agents.Principal{Namespace: "test"}}}
 			}
 			value, err := env.ExecuteActivity(fn, args...)
 			require.NoError(t, err)

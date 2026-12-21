@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,7 +21,7 @@ func TestCallerRunIDAndApprovalContinuation(t *testing.T) {
 				p = file
 			}
 			cm := NewConversationManager(p)
-			first, err := NewRun(ctx, cm, "ns", "thread", "", WithRunID("client-first"))
+			first, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread", "", WithRunID("client-first"))
 			require.NoError(t, err)
 			require.Equal(t, "client-first", first.GetRunID())
 			first.AddMessages(ctx, userBundle("user", "hello"))
@@ -28,7 +29,7 @@ func TestCallerRunIDAndApprovalContinuation(t *testing.T) {
 			first.RunState.LoopIteration = 3
 			require.NoError(t, first.SaveMessages(ctx))
 			// A new client invocation continues pending state under its own run identity.
-			resumed, err := NewRun(ctx, cm, "ns", "thread", "", WithRunID("client-resume"))
+			resumed, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread", "", WithRunID("client-resume"))
 			require.NoError(t, err)
 			require.Equal(t, "client-resume", resumed.GetRunID())
 			require.True(t, resumed.RunState.IsPaused())
@@ -36,24 +37,24 @@ func TestCallerRunIDAndApprovalContinuation(t *testing.T) {
 			resumed.AddMessages(ctx, userBundle("user", "approved"))
 			resumed.RunState.CurrentStep = agentstate.StepComplete
 			require.NoError(t, resumed.SaveMessages(ctx))
-			rows, err := cm.LoadTranscript(ctx, "ns", "thread")
+			rows, err := cm.LoadTranscript(ctx, principal.Principal{Namespace: "ns"}, "thread")
 			require.NoError(t, err)
 			require.Len(t, rows, 2)
 			require.Equal(t, "client-first", rows[0].RunID)
 			require.Equal(t, "client-resume", rows[1].RunID)
 			require.Len(t, rows[0].Messages, 1)
 			require.Len(t, rows[1].Messages, 1)
-			generated, err := NewRun(ctx, cm, "ns", "thread", "")
+			generated, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread", "")
 			require.NoError(t, err)
 			require.NotEmpty(t, generated.GetRunID())
 			require.NotEqual(t, "client-resume", generated.GetRunID())
 			// Another namespace can use the same ID.
-			other, err := NewRun(ctx, cm, "other", "thread", "", WithRunID("client-first"))
+			other, err := NewRun(ctx, cm, principal.Principal{Namespace: "other"}, "thread", "", WithRunID("client-first"))
 			require.NoError(t, err)
 			other.AddMessages(ctx, userBundle("user", "other tenant"))
 			require.NoError(t, other.SaveMessages(ctx))
 			// A namespace-wide ID must not append into a different thread's history.
-			conflict, err := NewRun(ctx, cm, "ns", "different-thread", "", WithRunID("client-first"))
+			conflict, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "different-thread", "", WithRunID("client-first"))
 			require.NoError(t, err)
 			conflict.AddMessages(ctx, userBundle("user", "wrong thread"))
 			require.ErrorContains(t, conflict.SaveMessages(ctx), "another thread")
@@ -67,17 +68,19 @@ type countedRunReads struct {
 	loads, transcripts int
 }
 
-func (p *countedRunReads) LoadMessages(ctx context.Context, ns, thread, previous string) ([]ConversationMessage, error) {
+func (p *countedRunReads) LoadMessages(ctx context.Context, who principal.Principal, thread, previous string) ([]ConversationMessage, error) {
+	ns := who.Namespace
 	p.loads++
-	return p.InMemoryConversationPersistence.LoadMessages(ctx, ns, thread, previous)
+	return p.InMemoryConversationPersistence.LoadMessages(ctx, principal.Principal{Namespace: ns}, thread, previous)
 }
-func (p *countedRunReads) LoadTranscript(ctx context.Context, ns, thread string) ([]ConversationMessage, error) {
+func (p *countedRunReads) LoadTranscript(ctx context.Context, who principal.Principal, thread string) ([]ConversationMessage, error) {
+	ns := who.Namespace
 	p.transcripts++
-	return p.InMemoryConversationPersistence.LoadTranscript(ctx, ns, thread)
+	return p.InMemoryConversationPersistence.LoadTranscript(ctx, principal.Principal{Namespace: ns}, thread)
 }
 func TestCallerRunIDDoesNotReadTranscript(t *testing.T) {
 	p := &countedRunReads{InMemoryConversationPersistence: NewInMemoryConversationPersistence()}
-	_, err := NewRun(context.Background(), NewConversationManager(p), "ns", "thread", "", WithRunID("client"))
+	_, err := NewRun(context.Background(), NewConversationManager(p), principal.Principal{Namespace: "ns"}, "thread", "", WithRunID("client"))
 	require.NoError(t, err)
 	require.Equal(t, 1, p.loads)
 	require.Zero(t, p.transcripts)

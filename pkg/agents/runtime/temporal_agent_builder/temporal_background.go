@@ -117,7 +117,6 @@ func (a *AgentBuilder) BackgroundTask(ctx workflow.Context, in *BackgroundTaskIn
 		ParentClosePolicy: enums.PARENT_CLOSE_POLICY_ABANDON,
 	})
 	run := workflow.ExecuteChildWorkflow(runCtx, WorkflowName, in.Snapshot, &agents.AgentInput{
-		Namespace:      in.Ref.Namespace,
 		ThreadID:       in.Ref.ThreadID,
 		ConversationID: in.Ref.ConversationID,
 		StreamID:       in.Ref.ThreadStreamID,
@@ -169,5 +168,5 @@ func (r *backgroundRunner) StartTask(_ context.Context, tool agents.BackgroundTo
 // backgroundWorkflowID keeps one execution per task. Namespaces choose agent
 // names, so the namespace is part of it.
 func backgroundWorkflowID(ref agents.BackgroundTaskRef) string {
-	return "background-task/" + WorkflowName + "/" + url.PathEscape(ref.Namespace) + "/" + url.PathEscape(ref.AgentName) + "/" + url.PathEscape(ref.TaskID)
+	return "background-task/" + WorkflowName + "/" + url.PathEscape(ref.Principal.Namespace) + "/" + url.PathEscape(ref.AgentName) + "/" + url.PathEscape(ref.TaskID)
 }

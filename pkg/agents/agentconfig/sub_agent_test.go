@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentconfig"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,13 +30,13 @@ func TestSubAgentApprovalPausesTheCaller(t *testing.T) {
 		{Name: "publisher", Model: testutil.FixtureModel, Tools: []string{testutil.FixtureGatedTool}},
 		{Name: "orchestrator", Model: testutil.FixtureModel, SubAgents: []agentconfig.SubAgent{{Name: "publisher"}}},
 	} {
-		_, err := f.Store.Put(ctx, testutil.FixtureNamespace, cfg)
+		_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, cfg)
 		require.NoError(t, err)
 	}
-	agent, err := f.Agent(ctx, testutil.FixtureNamespace, "orchestrator")
+	agent, err := f.Agent(ctx, agents.Principal{Namespace: testutil.FixtureNamespace}, "orchestrator")
 	require.NoError(t, err)
 
-	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, ThreadID: "main-thread", Message: userTurn("publish them")})
+	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "main-thread", Message: userTurn("publish them")})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusPaused, out.Status, "the sub-agent's pause is the caller's")
 	require.Len(t, out.Interrupts, 1)
@@ -44,7 +45,7 @@ func TestSubAgentApprovalPausesTheCaller(t *testing.T) {
 	assert.Zero(t, f.Calls.Of(testutil.FixtureGatedTool), "nothing runs before it is approved")
 
 	out, err = agent.Run(ctx, &agents.AgentInput{
-		Namespace: testutil.FixtureNamespace, ThreadID: "main-thread",
+		Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "main-thread",
 		PreviousRunID: out.RunID, Message: testutil.ApprovalTurn("call_1"),
 	})
 	require.NoError(t, err)
@@ -67,12 +68,12 @@ func TestAnAgentCanSpawnCopiesOfItself(t *testing.T) {
 		testutil.Step{Text: "done: X is 7"},
 	)
 	ctx := context.Background()
-	_, err := f.Store.Put(ctx, testutil.FixtureNamespace, agentconfig.Config{
+	_, err := f.Store.Put(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, agentconfig.Config{
 		Name: "worker", Model: testutil.FixtureModel, Tools: []string{testutil.FixturePickedTool},
 		SubAgents: []agentconfig.SubAgent{{Name: "worker"}},
 	})
 	require.NoError(t, err)
-	snapshot, err := f.Registry.Snapshot(ctx, testutil.FixtureNamespace, "worker")
+	snapshot, err := f.Registry.Snapshot(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, "worker")
 	require.NoError(t, err)
 
 	tool, err := f.Builder.SubAgentTool(snapshot, "worker", "worker")
@@ -83,7 +84,7 @@ func TestAnAgentCanSpawnCopiesOfItself(t *testing.T) {
 
 	agent, err := f.Builder.Build(snapshot)
 	require.NoError(t, err)
-	out, err := agent.Run(ctx, &agents.AgentInput{Namespace: testutil.FixtureNamespace, ThreadID: "main-thread", Message: userTurn("work on it")})
+	out, err := agent.Run(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: testutil.FixtureNamespace}, ThreadID: "main-thread", Message: userTurn("work on it")})
 	require.NoError(t, err)
 	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
 
@@ -95,7 +96,7 @@ func TestAnAgentCanSpawnCopiesOfItself(t *testing.T) {
 	assert.Contains(t, strings.Join(seen[2].Texts, "\n"), "X is 7")
 
 	lister := f.Builder.History().ConversationPersistenceAdapter.(history.ThreadLister)
-	threads, err := lister.ListThreads(ctx, testutil.FixtureNamespace, history.DefaultGroupID)
+	threads, err := lister.ListThreads(ctx, principal.Principal{Namespace: testutil.FixtureNamespace}, history.DefaultGroupID)
 	require.NoError(t, err)
 	require.Len(t, threads, 2)
 	for _, thread := range threads {

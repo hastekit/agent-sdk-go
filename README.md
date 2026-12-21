@@ -895,30 +895,29 @@ agent := hastekit.MustNewAgent(&hastekit.AgentConfig{
 
 `NewFileStore(path)` reads `{"servers": [ ... ]}` from one file on every
 listing, so an edit appears on the next run. Both stores serve the same
-servers to every namespace. A store receives the run's scope, so a host's own
+servers to every namespace. A store receives the run's principal, so a host's own
 `mcpclient.Store`, such as one over a database, can add servers for one
 namespace; those are held to user rules, and the host serves its own routes to
 manage them.
 
-#### Scope: what a connection may depend on
+#### The principal: what a connection may depend on
 
-An `agents.Scope` is who a run acts for and where it runs: its `Principal`,
-`Namespace`, `ThreadID` and `SessionID`. The agent builds it from the
-`AgentInput` (`in.Scope()`), and it is all that a connection to something
-outside the agent sees: an MCP server's `Headers` and `Env` templates, a
-`CredentialProvider`, an `mcpclient.Store` and a `skills.Store`. The run
-context is not part of it. A principal and a thread are therefore enough to
-start or resume a run that reaches every connector, which is what a sub-agent,
-a background wake and a scheduled run have.
+A run's `AgentInput.Principal` is all that a connection to something outside
+the agent sees: an MCP server's `Headers` and `Env` templates, a
+`CredentialProvider`, an `mcpclient.Store` and a `skills.Store` each take the
+`agents.Principal`. Neither the run context nor the thread is part of it: a
+connection belongs to who it is for, not to a conversation. A principal is
+therefore enough to start or resume a run that reaches every connector, which
+is what a sub-agent, a background wake and a scheduled run have.
 
-Header and env templates read these keys. One that is not set resolves to the
-empty string; a template naming anything else fails the connection:
+Header and env templates read these keys (`agents.PrincipalTemplateData`).
+One that is not set resolves to the empty string; a template naming anything
+else, `{{Thread.ID}}` included, fails the connection:
 
 | Template | Value |
 | --- | --- |
 | `{{Principal.ID}}` | who the run acts for |
 | `{{Principal.Attributes.<key>}}` | one of your facts about them |
-| `{{Thread.ID}}`, `{{Thread.ConversationID}}` | the thread, and the conversation it belongs to |
 | `{{Namespace}}`, `{{Principal.Namespace}}` | the run's storage partition |
 
 Put what a connector needs to know about the caller on the principal, in your
@@ -952,8 +951,9 @@ contract, selection, caching, and connector management APIs.
 #### Per-call MCP metadata
 
 `ServerConfig.Meta` supports nested `{{key}}` string templates resolved
-immediately before execution, from `ToolCall.TemplateData()`: the scope keys
-above, plus the turn's context as `{{Context.x}}`, the request's
+immediately before execution, from `ToolCall.TemplateData()`: the principal
+keys above, the call's thread as `{{Thread.ID}}` and
+`{{Thread.ConversationID}}`, the turn's context as `{{Context.x}}`, the request's
 `{{ForwardedProps.x}}` and the app's `{{AppState.x}}`. Use it for what belongs to one call of one
 turn, such as a run ID, instead of headers: metadata does not affect connection
 or schema cache keys. The MCP server reads `req.Params.Meta`. Resolution
@@ -1549,8 +1549,8 @@ Migration: nothing about who a model call is for travels on a
 
 - `gateway.ConfigStore.GetProviderConfig` takes the principal as its second
   argument.
-- `routines.Service.Create(ctx, ns, who, definition)` and
-  `Update(ctx, ns, id, who, definition)` take the principal the routine will act
+- `routines.Service.Create(ctx, who, definition)` and
+  `Update(ctx, who, id, definition)` take the principal the routine will act
   for. The routine tools pass the calling run's, and the HTTP routes the one
   `HTTPConfig.PrincipalResolver` names. Without a `PrincipalResolver`,
   `AgentExecutor` runs a routine for its recorded principal; routines saved
@@ -1579,9 +1579,46 @@ Migration: nothing about who a model call is for travels on a
   pass `WithHTTPPrincipalResolver`.
 - `WithNamespaceResolver` (AG-UI, `mcpclient`, `agentconfig`) and
   `NamespaceResolver` (`routines.HTTPConfig`, `workflow.HTTPConfig`) are gone:
-  the principal resolver returns the namespace as `Principal.Namespace`. A run
-  whose `AgentInput.Namespace` is empty takes its principal's; one that names
-  another is refused.
+  the principal resolver returns the namespace as `Principal.Namespace`.
+- The namespace lives only on the principal. `AgentInput`, `ToolCall`,
+  `ModelCall`, `BackgroundTaskRef`, `Scope` and Restate's `WorkflowInput` lose
+  their `Namespace` field (and its `"namespace"` JSON key); read
+  `Principal.Namespace` instead. The HTTP and AG-UI handlers give a principal
+  with no namespace `"default"`. Templates still read `{{Namespace}}`, the same
+  as `{{Principal.Namespace}}`.
+- `agents.Scope` is gone, with `AgentInput.Scope()` and `ToolCall.Scope()`:
+  everything that took a `Scope` takes the `agents.Principal`
+  (`MCPClient.ListTools(ctx, who, selection...)`, `MCPToolset.ListTools`,
+  `SkillClient.ListSkills`/`GetSkillTools`, `mcpclient.Store`,
+  `CredentialProvider.Resolve`, `skills.Store`). `Scope.TemplateData()` is
+  `agents.PrincipalTemplateData(who)`. Header and env templates no longer read
+  `{{Thread.ID}}` or `{{Thread.ConversationID}}`; per-call `Meta` still does.
+  `mcpclient.Credential.Principal`, the pooling key string, is `Identity`.
+- Stores and handlers take the principal where they took a namespace string,
+  and read `who.Namespace`: `history.ConversationPersistenceAdapter`
+  (`LoadMessages`, `SaveMessages`, `SaveSummary`), `ThreadLister.ListThreads`,
+  `TranscriptReader.LoadTranscript`, `TranscriptPageReader.LoadTranscriptPage`,
+  `history.NewRun`, `LoadTranscript` and `LoadTranscriptPage`;
+  `LoadMessagesRequest`/`SaveMessagesRequest` carry `Principal`;
+  `attachments.UploadStore` (`Put`, `Lookup`), `ReferenceStore`,
+  `Resolver.Lookup`/`Resolve`, `middleware.PrepareAttachments`, and
+  `attachments.NewHTTPHandler`'s resolver, which returns a principal;
+  `agents.Registry` (`Agent`, `AgentNames`), `agentconfig.Store`,
+  `agentconfig.Registry` (`Snapshot`, `Choices`) and `WithChoices`;
+  `mcpclient.CredentialStore`, `OAuthClientStore`, `CredentialUpdater` and
+  `OAuthCredentialProvider.Disconnect`. Stream IDs (`StreamIDForThread`,
+  `StreamIDForTask`), sandbox sessions and `attachments.FileStore.SessionDir`
+  stay keyed by namespace. The Temporal history activities take the principal
+  as their first argument: let in-flight workflows drain before deploying.
+- Routines keep only their principal: `Routine.Namespace` is gone, and a
+  routine belongs to `Routine.Principal.Namespace`. Scheduled runs act for the
+  stored principal, so they carry its ID and attributes, not only its
+  namespace. `Service.Create(ctx, who, d)`, `Update(ctx, who, id, d)`, `List`,
+  `Get`, `SetEnabled` and `Delete`, `Store`, `Scheduler`
+  (`Status`, `RunNow`, `StopRun`), `Executor.HasAgent` and
+  `AgentLister.AgentNames` take a principal. Routines saved with a
+  `"namespace"` beside the principal still load. The HTTP routes and tools
+  still show a routine's `namespace` and never its principal.
 - `gateway.AddContext`/`GetContext` and `gateway.WithProviderConfigKey` are
   gone, with Temporal's `ProviderConfigKeyPropagator` and Restate's
   `ProviderConfigKey` inputs. Set `AgentInput.Principal` and resolve the
@@ -1664,7 +1701,7 @@ media type, excerpt, and guidance to request fewer results, paginate, filter, or
 use another tool to read smaller sections from the source. It explicitly says the
 full response was not saved and contains no file ID, filename, or mount path.
 
-Uploads use `ToolCall.Namespace` and `ToolCall.ConversationID`. IDs, state updates,
+Uploads use `ToolCall.Principal.Namespace` and `ToolCall.ConversationID`. IDs, state updates,
 interrupts, and background-task metadata are preserved and are not counted toward
 the output limit. Tool errors pass through unchanged. Upload or metadata failures
 from a configured store, and a limit too small to hold replacement metadata, abort the middleware
@@ -1696,7 +1733,7 @@ threadID := uuid.NewString()
 
 // First interaction
 handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-    Namespace: "user-123", // Bucket conversations by namespace
+    Principal: agents.Principal{Namespace: "user-123"}, // Bucket conversations by namespace
     ThreadID:  threadID,
     Message: history.Message{
         Messages: []responses.InputMessageUnion{
@@ -1708,7 +1745,7 @@ out, err := handle.Result()
 
 // Continue conversation — pass the same ThreadID to keep context.
 handle, err = agent.Execute(context.Background(), &agents.AgentInput{
-    Namespace: "user-123",
+    Principal: agents.Principal{Namespace: "user-123"},
     ThreadID:  threadID,
     Message: history.Message{
         Messages: []responses.InputMessageUnion{

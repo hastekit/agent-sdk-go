@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // S3API is the subset of the AWS SDK v2 S3 client used by S3Store.
@@ -75,7 +76,8 @@ func (s *S3Store) namespace(ctx context.Context, namespace, sessionID string) (s
 	return namespace + "/" + sessionID, nil
 }
 
-func (s *S3Store) Put(ctx context.Context, namespace, sessionID string, upload Upload) (Ref, error) {
+func (s *S3Store) Put(ctx context.Context, who principal.Principal, sessionID string, upload Upload) (Ref, error) {
+	namespace := who.Namespace
 	ns, err := s.namespace(ctx, namespace, sessionID)
 	if err != nil {
 		return Ref{}, err
@@ -135,7 +137,8 @@ func (s *S3Store) Put(ctx context.Context, namespace, sessionID string, upload U
 
 }
 
-func (s *S3Store) Lookup(ctx context.Context, namespace, sessionID string, ref Ref) (Descriptor, error) {
+func (s *S3Store) Lookup(ctx context.Context, who principal.Principal, sessionID string, ref Ref) (Descriptor, error) {
+	namespace := who.Namespace
 	_, err := s.namespace(ctx, namespace, sessionID)
 	if err != nil {
 		return Descriptor{}, err
@@ -149,7 +152,8 @@ func (s *S3Store) Lookup(ctx context.Context, namespace, sessionID string, ref R
 	return s.lookupReference(ctx, namespace, sessionID, ref)
 }
 
-func (s *S3Store) LookupReference(ctx context.Context, namespace string, ref Ref) (Descriptor, error) {
+func (s *S3Store) LookupReference(ctx context.Context, who principal.Principal, ref Ref) (Descriptor, error) {
+	namespace := who.Namespace
 	return s.lookupReference(ctx, namespace, "", ref)
 }
 

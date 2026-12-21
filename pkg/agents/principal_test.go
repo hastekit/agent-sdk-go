@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var ada = agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme", "plan": "pro"}}
+var ada = agents.Principal{ID: "ada@acme.io", Namespace: "test", Attributes: map[string]string{"tenant": "acme", "plan": "pro"}}
 
 // modelCalls records every model call a middleware wraps.
 type modelCalls struct {
@@ -56,7 +56,7 @@ func TestPrincipal_ReachesModelAndToolCalls(t *testing.T) {
 		textResponse("finished"),
 	}})
 
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-principal", Message: userMessage("go"), Principal: ada})
+	out := runAgent(t, agent, &agents.AgentInput{ThreadID: "thread-principal", Message: userMessage("go"), Principal: ada})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
 	require.Equal(t, ada, toolSaw)
@@ -81,7 +81,7 @@ func TestPrincipal_SubAgentActsForTheSame(t *testing.T) {
 		agenttools.NewAgentTool("child_agent", "delegate to the child agent", child, agenttools.SubAgentContextModeIsolated),
 	}, nil)
 
-	out := runAgent(t, parent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-principal-sub", Message: userMessage("delegate"), Principal: ada})
+	out := runAgent(t, parent, &agents.AgentInput{ThreadID: "thread-principal-sub", Message: userMessage("delegate"), Principal: ada})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
 	calls := childCalls.calls()
@@ -102,7 +102,7 @@ func TestPrincipal_BackgroundTaskAndItsWakeActForTheSame(t *testing.T) {
 		textResponse("the index is ready"),
 	}})
 
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-principal-bg", Message: userMessage("index"), Principal: ada})
+	out := runAgent(t, agent, &agents.AgentInput{ThreadID: "thread-principal-bg", Message: userMessage("index"), Principal: ada})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	close(tool.release)
 	agent.WaitForBackgroundTasks()
@@ -132,7 +132,7 @@ func TestSummary_IsMadeForTheRunsPrincipal(t *testing.T) {
 	}).WithLLM(agentLLM)
 
 	_, err := agent.ExecuteLocal(t.Context(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-summary", StreamID: "stream", Message: userMessage("hello"), Principal: ada,
+		ThreadID: "thread-summary", StreamID: "stream", Message: userMessage("hello"), Principal: ada,
 	})
 	require.NoError(t, err)
 	require.Equal(t, []agents.Principal{ada}, summarizedFor)
@@ -156,17 +156,13 @@ func TestCallModel_GoesThroughTheAgentsMiddleware(t *testing.T) {
 	require.Equal(t, "main", calls[0].AgentName)
 }
 
-// A run that names no namespace takes its principal's; one that names another
-// is refused before anything is stored.
-func TestRunTakesItsPrincipalsNamespace(t *testing.T) {
+// A run is in its principal's namespace, and its model calls carry it.
+func TestRunIsInItsPrincipalsNamespace(t *testing.T) {
 	model := &scriptedLLM{script: []*responses.Response{textResponse("done")}}
 	calls := &modelCalls{}
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "main", Middlewares: []agents.Middleware{calls}}).WithLLM(model)
 	who := agents.Principal{ID: "ada@acme.io", Namespace: "acme-ada"}
 
 	runAgent(t, agent, &agents.AgentInput{ThreadID: "thread", Message: userMessage("hi"), Principal: who})
-	require.Equal(t, "acme-ada", calls.calls()[0].Namespace)
-
-	_, err := agent.Run(t.Context(), &agents.AgentInput{Namespace: "elsewhere", ThreadID: "thread-2", Message: userMessage("hi"), Principal: who})
-	require.ErrorContains(t, err, "not its principal's namespace")
+	require.Equal(t, "acme-ada", calls.calls()[0].Principal.Namespace)
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // withCall adds a call to the model's reply, so a tool result can answer it.
@@ -87,7 +88,7 @@ func TestPendingEstimateReplacedByMeasurement(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
@@ -149,7 +150,7 @@ func TestPendingEstimateSurvivesTurnBoundary(t *testing.T) {
 	p := NewInMemoryConversationPersistence()
 	cm := NewConversationManager(p)
 
-	run1, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run1, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 1): %v", err)
 	}
@@ -175,7 +176,7 @@ func TestPendingEstimateSurvivesTurnBoundary(t *testing.T) {
 		t.Fatalf("SaveMessages: %v", err)
 	}
 
-	run2, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run2, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatalf("NewRun (turn 2): %v", err)
 	}

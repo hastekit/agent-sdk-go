@@ -12,6 +12,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/messages"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 func newTestMessage(t *testing.T, sender, text string) Message {
@@ -56,14 +57,14 @@ func TestFileConversationPersistenceRoundtrip(t *testing.T) {
 	}
 
 	meta := map[string]any{"step": "complete"}
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-1", "", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "hello")}, meta); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-1", "", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "hello")}, meta); err != nil {
 		t.Fatalf("failed to save msg-1: %v", err)
 	}
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-2", "msg-1", "thread-1", "conv-1", []Message{newTestMessage(t, "bob", "hi back")}, meta); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-2", "msg-1", "thread-1", "conv-1", []Message{newTestMessage(t, "bob", "hi back")}, meta); err != nil {
 		t.Fatalf("failed to save msg-2: %v", err)
 	}
 
-	loaded, err := p.LoadMessages(ctx, "ns", "thread-1", "msg-2")
+	loaded, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "msg-2")
 	if err != nil {
 		t.Fatalf("failed to load messages: %v", err)
 	}
@@ -82,7 +83,7 @@ func TestFileConversationPersistenceRoundtrip(t *testing.T) {
 	}
 	defer reopened.Close()
 
-	replayed, err := reopened.LoadMessages(ctx, "ns", "thread-1", "msg-2")
+	replayed, err := reopened.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "msg-2")
 	if err != nil {
 		t.Fatalf("failed to load replayed messages: %v", err)
 	}
@@ -115,14 +116,14 @@ func TestFileConversationPersistenceBranchReplay(t *testing.T) {
 		t.Fatalf("failed to create persistence: %v", err)
 	}
 
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-1", "", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "first")}, nil); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-1", "", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "first")}, nil); err != nil {
 		t.Fatalf("failed to save msg-1: %v", err)
 	}
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-2", "msg-1", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "second")}, nil); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-2", "msg-1", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "second")}, nil); err != nil {
 		t.Fatalf("failed to save msg-2: %v", err)
 	}
 	// Branch off msg-1: SaveMessages mints a new thread containing msg-1 + msg-3
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-3", "msg-1", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "branched")}, nil); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-3", "msg-1", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "branched")}, nil); err != nil {
 		t.Fatalf("failed to save msg-3: %v", err)
 	}
 
@@ -157,7 +158,7 @@ func TestFileConversationPersistenceBranchReplay(t *testing.T) {
 		}
 	}
 
-	loaded, err := reopened.LoadMessages(ctx, "ns", branchThreadID, "msg-3")
+	loaded, err := reopened.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, branchThreadID, "msg-3")
 	if err != nil {
 		t.Fatalf("failed to load branch thread: %v", err)
 	}
@@ -175,17 +176,17 @@ func TestFileConversationPersistenceMultipleConversations(t *testing.T) {
 		t.Fatalf("failed to create persistence: %v", err)
 	}
 
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-a1", "", "thread-a", "conv-a", []Message{newTestMessage(t, "alice", "a1")}, nil); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-a1", "", "thread-a", "conv-a", []Message{newTestMessage(t, "alice", "a1")}, nil); err != nil {
 		t.Fatalf("failed to save msg-a1: %v", err)
 	}
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-a2", "msg-a1", "thread-a", "conv-a", []Message{newTestMessage(t, "alice", "a2")}, nil); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-a2", "msg-a1", "thread-a", "conv-a", []Message{newTestMessage(t, "alice", "a2")}, nil); err != nil {
 		t.Fatalf("failed to save msg-a2: %v", err)
 	}
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-b1", "", "thread-b", "conv-b", []Message{newTestMessage(t, "bob", "b1")}, nil); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-b1", "", "thread-b", "conv-b", []Message{newTestMessage(t, "bob", "b1")}, nil); err != nil {
 		t.Fatalf("failed to save msg-b1: %v", err)
 	}
 	// Empty conversation ID resolves to a generated one at save time
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-c1", "", "", "", []Message{newTestMessage(t, "carol", "c1")}, nil); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-c1", "", "", "", []Message{newTestMessage(t, "carol", "c1")}, nil); err != nil {
 		t.Fatalf("failed to save msg-c1: %v", err)
 	}
 
@@ -215,7 +216,7 @@ func TestFileConversationPersistenceMultipleConversations(t *testing.T) {
 		"thread-b":       {"msg-b1"},
 		storedC.ThreadID: {"msg-c1"},
 	} {
-		loaded, err := reopened.LoadMessages(ctx, "ns", threadID, want[len(want)-1])
+		loaded, err := reopened.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, threadID, want[len(want)-1])
 		if err != nil {
 			t.Fatalf("failed to load thread %s: %v", threadID, err)
 		}
@@ -239,7 +240,7 @@ func TestFileConversationPersistenceSummaryReplay(t *testing.T) {
 	}
 
 	for _, ids := range [][2]string{{"msg-1", ""}, {"msg-2", "msg-1"}, {"msg-3", "msg-2"}} {
-		if err := p.SaveMessages(ctx, "ns", "default", "", false, ids[0], ids[1], "thread-1", "conv-1", []Message{newTestMessage(t, "alice", ids[0])}, nil); err != nil {
+		if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, ids[0], ids[1], "thread-1", "conv-1", []Message{newTestMessage(t, "alice", ids[0])}, nil); err != nil {
 			t.Fatalf("failed to save %s: %v", ids[0], err)
 		}
 	}
@@ -252,7 +253,7 @@ func TestFileConversationPersistenceSummaryReplay(t *testing.T) {
 		CreatedAt:           time.Now(),
 		Meta:                map[string]any{"is_summary": true},
 	}
-	if err := p.SaveSummary(ctx, "ns", summary); err != nil {
+	if err := p.SaveSummary(ctx, principal.Principal{Namespace: "ns"}, summary); err != nil {
 		t.Fatalf("failed to save summary: %v", err)
 	}
 	if err := p.Close(); err != nil {
@@ -265,7 +266,7 @@ func TestFileConversationPersistenceSummaryReplay(t *testing.T) {
 	}
 	defer reopened.Close()
 
-	loaded, err := reopened.LoadMessages(ctx, "ns", "thread-1", "msg-3")
+	loaded, err := reopened.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "msg-3")
 	if err != nil {
 		t.Fatalf("failed to load messages: %v", err)
 	}
@@ -289,7 +290,7 @@ func TestFileConversationPersistenceSkipsPartialTrailingLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create persistence: %v", err)
 	}
-	if err := p.SaveMessages(ctx, "ns", "default", "", false, "msg-1", "", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "hello")}, nil); err != nil {
+	if err := p.SaveMessages(ctx, principal.Principal{Namespace: "ns"}, "default", "", false, "msg-1", "", "thread-1", "conv-1", []Message{newTestMessage(t, "alice", "hello")}, nil); err != nil {
 		t.Fatalf("failed to save msg-1: %v", err)
 	}
 	if err := p.Close(); err != nil {
@@ -312,7 +313,7 @@ func TestFileConversationPersistenceSkipsPartialTrailingLine(t *testing.T) {
 	}
 	defer reopened.Close()
 
-	loaded, err := reopened.LoadMessages(ctx, "ns", "thread-1", "msg-1")
+	loaded, err := reopened.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "msg-1")
 	if err != nil {
 		t.Fatalf("failed to load messages: %v", err)
 	}

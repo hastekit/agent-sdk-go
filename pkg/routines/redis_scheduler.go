@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -47,7 +48,8 @@ func NewRedisScheduler(service *Service, client redis.UniversalClient, config Re
 	backend := &redisState{client: client, prefix: config.Prefix}
 	return &RedisScheduler{engine: schedulerEngine{service: service, config: config.SchedulerConfig.defaults(), backend: backend}, backend: backend, lease: config.LeaseDuration}
 }
-func (s *RedisScheduler) Status(ctx context.Context, ns, id string) (RoutineState, error) {
+func (s *RedisScheduler) Status(ctx context.Context, who principal.Principal, id string) (RoutineState, error) {
+	ns := who.Namespace
 	if s.backend.client == nil {
 		return RoutineState{}, errors.New("Redis client is required")
 	}
@@ -195,7 +197,8 @@ var _ Scheduler = (*RedisScheduler)(nil)
 
 // RunNow queues a manual run. Any process can: one not running the scheduler
 // queues it in Redis, and the scheduler takes it up at its next poll.
-func (s *RedisScheduler) RunNow(ctx context.Context, ns, id string) (Run, error) {
+func (s *RedisScheduler) RunNow(ctx context.Context, who principal.Principal, id string) (Run, error) {
+	ns := who.Namespace
 	run, err := s.engine.runNow(ctx, ns, id)
 	if !errors.Is(err, ErrSchedulerNotRunning) {
 		return run, err
@@ -204,14 +207,14 @@ func (s *RedisScheduler) RunNow(ctx context.Context, ns, id string) (Run, error)
 		return Run{}, errors.New("Redis client is required")
 	}
 	ns = namespace(ns)
-	definition, err := s.engine.service.Get(ctx, ns, id)
+	definition, err := s.engine.service.Get(ctx, who, id)
 	if err != nil {
 		return Run{}, err
 	}
 	if !definition.Enabled {
 		return Run{}, fmt.Errorf("%w: resume the routine before running it", ErrConflict)
 	}
-	state, err := s.Status(ctx, ns, id)
+	state, err := s.Status(ctx, who, id)
 	switch {
 	case errors.Is(err, ErrNotFound):
 	case err != nil:
@@ -232,8 +235,8 @@ func (s *RedisScheduler) RunNow(ctx context.Context, ns, id string) (Run, error)
 	return run, nil
 }
 
-func (s *RedisScheduler) StopRun(ctx context.Context, ns, id string) (Run, error) {
-	return stopRunning(ctx, s.engine.service, s.Status, ns, id)
+func (s *RedisScheduler) StopRun(ctx context.Context, who principal.Principal, id string) (Run, error) {
+	return stopRunning(ctx, s.engine.service, s.Status, who, id)
 }
 
 // redisQueueBatch bounds the queued runs one poll takes up.

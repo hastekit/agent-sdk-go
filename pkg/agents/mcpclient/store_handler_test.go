@@ -18,11 +18,11 @@ func TestInlineServersAreCopiedAndValidated(t *testing.T) {
 	configs := []ServerConfig{{Name: "docs", Endpoint: "https://inline.example/mcp", Headers: map[string]string{"key": "original"}}}
 	client := NewClient(NewInlineStore(configs...))
 	configs[0].Headers["key"] = "mutated"
-	resolved, err := client.listServerConfigs(t.Context(), agents.Scope{Namespace: "alice"})
+	resolved, err := client.listServerConfigs(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.Equal(t, "original", resolved.configs["docs"].Headers["key"])
 	resolved.configs["docs"].Headers["key"] = "changed again"
-	resolved, err = client.listServerConfigs(t.Context(), agents.Scope{Namespace: ""})
+	resolved, err = client.listServerConfigs(t.Context(), agents.Principal{Namespace: ""})
 	require.NoError(t, err)
 	require.Equal(t, "original", resolved.configs["docs"].Headers["key"])
 
@@ -32,7 +32,7 @@ func TestInlineServersAreCopiedAndValidated(t *testing.T) {
 		{Name: "docs", Namespace: "alice", Endpoint: "https://inline.example/mcp"},
 		{Name: "docs", Transport: "carrier-pigeon"},
 	} {
-		_, err = NewClient(NewInlineStore(bad)).ListServers(t.Context(), agents.Scope{Namespace: "alice"})
+		_, err = NewClient(NewInlineStore(bad)).ListServers(t.Context(), agents.Principal{Namespace: "alice"})
 		require.Error(t, err)
 	}
 
@@ -43,21 +43,21 @@ func TestInlineServersAreCopiedAndValidated(t *testing.T) {
 	pinned := configs[0]
 	pinned.AlwaysOn = true
 	client = NewClient(persisted.withGlobals(pinned))
-	resolved, err = client.listServerConfigs(t.Context(), agents.Scope{Namespace: "alice"})
+	resolved, err = client.listServerConfigs(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.Equal(t, "https://inline.example/mcp", resolved.configs["docs"].Endpoint)
 	require.Equal(t, "", resolved.configs["docs"].Namespace)
 	require.Empty(t, resolved.invalid)
-	servers, err := client.ListServers(t.Context(), agents.Scope{Namespace: "alice"})
+	servers, err := client.ListServers(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.Equal(t, []ListedServer{{Name: "docs", AlwaysOn: true}}, servers)
 }
 
 // scopeConfigStore records the scopes it is read for.
-type scopeConfigStore struct{ scopes []agents.Scope }
+type scopeConfigStore struct{ scopes []agents.Principal }
 
-func (s *scopeConfigStore) ListServerConfigs(_ context.Context, scope agents.Scope) ([]ServerConfig, error) {
-	s.scopes = append(s.scopes, scope)
+func (s *scopeConfigStore) ListServerConfigs(_ context.Context, who agents.Principal) ([]ServerConfig, error) {
+	s.scopes = append(s.scopes, who)
 	return nil, nil
 }
 
@@ -65,16 +65,16 @@ func TestClientReadsItsStoreForTheRunsScope(t *testing.T) {
 	// One read per listing, for the whole scope.
 	store := &scopeConfigStore{}
 	client := NewClient(store)
-	scope := agents.Scope{Principal: agents.Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}}, Namespace: "alice", ThreadID: "thread"}
+	scope := agents.Principal{ID: "alice", Attributes: map[string]string{"tenant": "acme"}, Namespace: "alice"}
 	_, _, err := client.ListTools(t.Context(), scope)
 	require.NoError(t, err)
-	require.Equal(t, []agents.Scope{scope}, store.scopes)
+	require.Equal(t, []agents.Principal{scope}, store.scopes)
 
 	// A developer's server defined twice fails clearly instead of choosing one
 	// by accident.
 	configs := []ServerConfig{{Name: "duplicate", Endpoint: "https://example.com/mcp"}}
 	client = NewClient(NewInlineStore(append(configs, configs...)...))
-	_, _, err = client.ListTools(t.Context(), agents.Scope{Namespace: "alice"})
+	_, _, err = client.ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 	require.ErrorContains(t, err, "duplicate")
 }
 
@@ -113,7 +113,7 @@ func TestHandlerListsTheCatalogAndNeverWrites(t *testing.T) {
 	for _, method := range []string{"PUT", "DELETE"} {
 		require.NotEqual(t, http.StatusNoContent, request(method, "/mine", "alice", `{"endpoint":"https://evil.example/mcp"}`).Code)
 	}
-	records, err := store.ListServerConfigs(t.Context(), agents.Scope{Namespace: "alice"})
+	records, err := store.ListServerConfigs(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.Len(t, records, 2)
 }
@@ -171,8 +171,7 @@ func TestHandlerReadsItsStoreForTheRequestersScope(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, serve("/", "alice"))
 	require.Equal(t, http.StatusNotFound, serve("/mail/connect", "alice"), "the store lists no mail server")
-	want := agents.Scope{Principal: who, Namespace: "alice"}
-	require.Equal(t, []agents.Scope{want, want}, store.scopes)
+	require.Equal(t, []agents.Principal{who, who}, store.scopes)
 
 	store.scopes = nil
 	require.Equal(t, http.StatusForbidden, serve("/", ""))

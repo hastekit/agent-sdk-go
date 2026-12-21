@@ -17,6 +17,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -52,7 +53,7 @@ func uploadedImage(t *testing.T, store attachments.UploadStore) attachments.Ref 
 	uri := *attachmentResult().Output.OfList[1].OfInputImage.ImageURL
 	png, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(uri, "data:image/png;base64,"))
 	require.NoError(t, err)
-	ref, err := store.Put(t.Context(), "ns", "thread", attachments.Upload{Filename: "pixel.png", MediaType: "image/png", Content: bytes.NewReader(png)})
+	ref, err := store.Put(t.Context(), principal.Principal{Namespace: "ns"}, "thread", attachments.Upload{Filename: "pixel.png", MediaType: "image/png", Content: bytes.NewReader(png)})
 	require.NoError(t, err)
 	return ref
 }
@@ -73,9 +74,9 @@ func TestAttachmentMiddlewareAgentHistoryKeepsReferences(t *testing.T) {
 	model := &scriptedLLM{script: []*responses.Response{toolCallResponse("call", "media", "{}"), textResponse("done")}}
 	tool := &mediaResultTool{BaseTool: &agents.BaseTool{ToolUnion: responses.ToolUnion{OfFunction: &responses.FunctionTool{Name: "media"}}}}
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "media-agent", Tools: []agents.Tool{tool}, History: manager, Middlewares: []agents.Middleware{agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{Store: store})}}).WithLLM(model)
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", ConversationID: "thread", Message: userMessage("make files")})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", ConversationID: "thread", Message: userMessage("make files")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
-	rows, err := manager.LoadTranscript(t.Context(), "ns", "thread")
+	rows, err := manager.LoadTranscript(t.Context(), principal.Principal{Namespace: "ns"}, "thread")
 	require.NoError(t, err)
 	raw, err := json.Marshal(rows)
 	require.NoError(t, err)
@@ -113,7 +114,7 @@ func TestAttachmentMiddlewareAgentGeneratedImageKeepsOnlyReference(t *testing.T)
 		Middlewares: []agents.Middleware{agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{InlineAttachments: true, Store: store})},
 	}).WithLLM(model)
 
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "generated", Message: userMessage("draw")})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "generated", Message: userMessage("draw")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.GreaterOrEqual(t, len(out.Output), 1)
 	result := out.Output[0].OfImageGenerationCall.Result
@@ -127,7 +128,7 @@ func TestAttachmentMiddlewareAgentGeneratedImageKeepsOnlyReference(t *testing.T)
 	require.Equal(t, "data:image/png;base64,"+raw, *model.request(1).Input.OfInputMessageList[1].OfEasyInput.Content.OfInputMessageList[1].OfInputImage.ImageURL,
 		"the subsequent provider request receives ordinary image content")
 
-	rows, err := manager.LoadTranscript(t.Context(), "ns", "generated")
+	rows, err := manager.LoadTranscript(t.Context(), principal.Principal{Namespace: "ns"}, "generated")
 	require.NoError(t, err)
 	serializedHistory, err := json.Marshal(rows)
 	require.NoError(t, err)
@@ -146,11 +147,11 @@ func TestAttachmentMiddlewareExternalizesBackgroundResultsBeforeLocalDelivery(t 
 	model := &scriptedLLM{script: []*responses.Response{toolCallResponse("call", "media", "{}"), textResponse("started"), textResponse("finished")}}
 	manager := history.NewConversationManager(history.NewInMemoryConversationPersistence())
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "background-media", Tools: []agents.Tool{tool}, History: manager, Middlewares: []agents.Middleware{agentmiddleware.NewAttachmentMiddleware(agentmiddleware.AttachmentMiddlewareConfig{Store: store})}}).WithLLM(model)
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "background-media", Message: userMessage("make files")})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "background-media", Message: userMessage("make files")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	close(tool.release)
 	agent.WaitForBackgroundTasks()
-	rows, err := manager.LoadTranscript(t.Context(), "ns", "background-media")
+	rows, err := manager.LoadTranscript(t.Context(), principal.Principal{Namespace: "ns"}, "background-media")
 	require.NoError(t, err)
 	raw, err := json.Marshal(rows)
 	require.NoError(t, err)
@@ -180,7 +181,7 @@ func TestAttachmentMiddleware_AgentSendsBytesAndKeepsReferences(t *testing.T) {
 		{OfInputText: &responses.InputTextContent{Text: "describe this, then make files"}},
 		{OfInputImage: &responses.InputImageContent{FileID: utils.Ptr(attachments.FileID(image))}},
 	}}}})
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", ConversationID: "thread", Message: turn})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", ConversationID: "thread", Message: turn})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Equal(t, 2, model.callCount())
 
@@ -198,7 +199,7 @@ func TestAttachmentMiddleware_AgentSendsBytesAndKeepsReferences(t *testing.T) {
 	require.Contains(t, string(second), "data:application/pdf;base64,")
 
 	// History holds references and nothing else.
-	rows, err := manager.LoadTranscript(t.Context(), "ns", "thread")
+	rows, err := manager.LoadTranscript(t.Context(), principal.Principal{Namespace: "ns"}, "thread")
 	require.NoError(t, err)
 	stored, err := json.Marshal(rows)
 	require.NoError(t, err)
@@ -236,7 +237,7 @@ func TestAttachmentMiddlewareAppliesToAHandoffTargetsBackgroundTask(t *testing.T
 	}).WithLLM(rootLLM)
 
 	out := runAgent(t, root, &agents.AgentInput{
-		Namespace: "ns", ThreadID: "thread-handoff-media",
+		Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread-handoff-media",
 		StreamID: agents.StreamIDForThread("ns", "thread-handoff-media"),
 		Message:  userMessage("make files"),
 	})
@@ -245,7 +246,7 @@ func TestAttachmentMiddlewareAppliesToAHandoffTargetsBackgroundTask(t *testing.T
 	close(tool.release)
 	root.WaitForBackgroundTasks()
 
-	rows, err := manager.LoadTranscript(t.Context(), "ns", "thread-handoff-media")
+	rows, err := manager.LoadTranscript(t.Context(), principal.Principal{Namespace: "ns"}, "thread-handoff-media")
 	require.NoError(t, err)
 	raw, err := json.Marshal(rows)
 	require.NoError(t, err)

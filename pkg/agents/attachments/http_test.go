@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,7 +19,9 @@ func TestHTTPUploadFetchAndAuthorization(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	// The host says whose request this is; here a header stands in for auth.
-	handler := http.StripPrefix("/api/agui", NewHTTPHandler(store, 1024, func(r *http.Request) (string, error) { return r.Header.Get("X-Namespace"), nil }))
+	handler := http.StripPrefix("/api/agui", NewHTTPHandler(store, 1024, func(r *http.Request) (principal.Principal, error) {
+		return principal.Principal{Namespace: r.Header.Get("X-Namespace")}, nil
+	}))
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xkAAAAASUVORK5CYII=")
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -96,7 +99,7 @@ func TestHTTPUploadRejectsInvalidAndOversized(t *testing.T) {
 		req := httptest.NewRequest("POST", "/api/agui/attachments/", &body)
 		req.Header.Set("Content-Type", mw.FormDataContentType())
 		rr := httptest.NewRecorder()
-		http.StripPrefix("/api/agui", NewHTTPHandler(store, 64, func(*http.Request) (string, error) { return "test", nil })).ServeHTTP(rr, req)
+		http.StripPrefix("/api/agui", NewHTTPHandler(store, 64, func(*http.Request) (principal.Principal, error) { return principal.Principal{Namespace: "test"}, nil })).ServeHTTP(rr, req)
 		require.Equal(t, tc.status, rr.Code)
 	}
 	for _, raw := range []string{"https://evil/attachments/a", "//evil/attachments/a", "/api/agui/attachments/../secret", "/api/agui/attachments/a?tenant=b", "/api/agui/attachments/a?version=1&version=2", "data:image/png;base64,AA"} {
@@ -109,7 +112,7 @@ func TestHTTPRequiresThreadForUploadAndDownloadsByUUID(t *testing.T) {
 	store, err := NewFileStore(t.TempDir(), FileStoreConfig{})
 	require.NoError(t, err)
 	defer store.Close()
-	handler := http.StripPrefix("/api/agui", NewHTTPHandler(store, 1024, func(*http.Request) (string, error) { return "tenant", nil }))
+	handler := http.StripPrefix("/api/agui", NewHTTPHandler(store, 1024, func(*http.Request) (principal.Principal, error) { return principal.Principal{Namespace: "tenant"}, nil }))
 	for _, thread := range []string{"", "../escape", "thread-one"} {
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)

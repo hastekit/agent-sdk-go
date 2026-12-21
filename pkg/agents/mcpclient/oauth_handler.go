@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 
 	"golang.org/x/oauth2"
 )
@@ -91,41 +92,40 @@ func (a authorizationAttempt) oauth2Config(server oauthServer, secret string) oa
 type oauthHandler struct {
 	provider *OAuthCredentialProvider
 	client   *Client
-	scope    func(*http.Request) (agents.Scope, error)
+	who      func(*http.Request) (agents.Principal, error)
 }
 
 // resolveServer authenticates the requester and finds the OAuth server the
 // path names, before any OAuth input is read.
-func (h *oauthHandler) resolveServer(w http.ResponseWriter, r *http.Request) (string, oauthServer, bool) {
+func (h *oauthHandler) resolveServer(w http.ResponseWriter, r *http.Request) (principal.Principal, oauthServer, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 
-	scope, err := h.scope(r)
+	who, err := h.who(r)
 	if err != nil {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
-		return "", oauthServer{}, false
+		return principal.Principal{}, oauthServer{}, false
 	}
-	namespace := scope.Namespace
 
-	resolved, err := h.client.listServerConfigs(r.Context(), scope)
+	resolved, err := h.client.listServerConfigs(r.Context(), who)
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)
-		return "", oauthServer{}, false
+		return principal.Principal{}, oauthServer{}, false
 	}
 
 	config, ok := resolved.configs[r.PathValue("server")]
 	if !ok || config.Authorization == nil {
 		http.NotFound(w, r)
-		return "", oauthServer{}, false
+		return principal.Principal{}, oauthServer{}, false
 	}
 
 	server, err := newOAuthServer(config)
 	if err != nil {
 		http.Error(w, "Invalid MCP OAuth configuration", http.StatusInternalServerError)
-		return "", oauthServer{}, false
+		return principal.Principal{}, oauthServer{}, false
 	}
 
-	return namespace, server, true
+	return who, server, true
 }
 
 // connect starts an authorization attempt and redirects the browser to consent.
@@ -134,14 +134,14 @@ func (h *oauthHandler) resolveServer(w http.ResponseWriter, r *http.Request) (st
 // headers, which a navigation cannot send, opens that URL itself and finishes
 // through POST /{server}/callback.
 func (h *oauthHandler) connect(w http.ResponseWriter, r *http.Request) {
-	namespace, server, ok := h.resolveServer(w, r)
+	who, server, ok := h.resolveServer(w, r)
 	if !ok {
 		return
 	}
 	name := r.PathValue("server")
 
 	startedByBrowser := !acceptsJSON(r)
-	state, authURL, err := h.start(r.Context(), namespace, name, server, startedByBrowser)
+	state, authURL, err := h.start(r.Context(), who, name, server, startedByBrowser)
 	if err != nil {
 		// Discovery and registration errors can carry the servers' response bodies: log, don't echo.
 		slog.WarnContext(r.Context(), "MCP OAuth could not start", slog.String("server", name), slog.Any("error", err))
@@ -174,7 +174,7 @@ func acceptsJSON(r *http.Request) bool {
 // start starts the authorization code grant with PKCE for server, discovering
 // its authorization server first when its config names none. It returns the
 // state the attempt is sealed into, and the URL to send the user to.
-func (h *oauthHandler) start(ctx context.Context, namespace, name string, server oauthServer, startedByBrowser bool) (state, authURL string, err error) {
+func (h *oauthHandler) start(ctx context.Context, who principal.Principal, name string, server oauthServer, startedByBrowser bool) (state, authURL string, err error) {
 	attempt := authorizationAttempt{
 		GrantKey:         server.grantKey,
 		Verifier:         oauth2.GenerateVerifier(),
@@ -182,11 +182,11 @@ func (h *oauthHandler) start(ctx context.Context, namespace, name string, server
 		StartedByBrowser: startedByBrowser,
 	}
 	if server.requiresDiscovery {
-		if attempt, err = h.discover(ctx, namespace, server, attempt); err != nil {
+		if attempt, err = h.discover(ctx, who, server, attempt); err != nil {
 			return "", "", err
 		}
 	}
-	if state, err = h.provider.states.seal(namespace, name, attempt); err != nil {
+	if state, err = h.provider.states.seal(who.Namespace, name, attempt); err != nil {
 		return "", "", err
 	}
 	options := append(server.authCodeOptions(), oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(attempt.Verifier))
@@ -201,7 +201,7 @@ func (h *oauthHandler) start(ctx context.Context, namespace, name string, server
 // discover fills in the attempt's authorization server, the scopes to ask
 // for (the config's, else those the MCP server asks for), and the client to
 // authorize through.
-func (h *oauthHandler) discover(ctx context.Context, namespace string, server oauthServer, attempt authorizationAttempt) (authorizationAttempt, error) {
+func (h *oauthHandler) discover(ctx context.Context, who principal.Principal, server oauthServer, attempt authorizationAttempt) (authorizationAttempt, error) {
 	clients, err := h.provider.clientStore()
 	if err != nil {
 		return attempt, err
@@ -214,7 +214,7 @@ func (h *oauthHandler) discover(ctx context.Context, namespace string, server oa
 		return attempt, err
 	}
 
-	client, registered, err := h.discoveredClient(ctx, clients, namespace, server, found, httpClient)
+	client, registered, err := h.discoveredClient(ctx, clients, who, server, found, httpClient)
 	if err != nil {
 		return attempt, err
 	}
@@ -230,7 +230,7 @@ func (h *oauthHandler) discover(ctx context.Context, namespace string, server oa
 	if registered {
 		// Kept now, as the state carries no secret: the callback reads it from
 		// here, and an attempt never finished leaves a client the next reuses.
-		if err := clients.SaveOAuthClient(ctx, namespace, server.grantKey, client); err != nil {
+		if err := clients.SaveOAuthClient(ctx, who, server.grantKey, client); err != nil {
 			return attempt, err
 		}
 	}
@@ -246,7 +246,7 @@ func (h *oauthHandler) discover(ctx context.Context, namespace string, server oa
 // discoveredClient is the client to authorize through at a discovered
 // authorization server: the config's own, else the one an earlier attempt
 // registered, else one registered now.
-func (h *oauthHandler) discoveredClient(ctx context.Context, clients OAuthClientStore, namespace string, server oauthServer, found discoveredAuthorization, httpClient *http.Client) (client *OAuthClient, registered bool, err error) {
+func (h *oauthHandler) discoveredClient(ctx context.Context, clients OAuthClientStore, who principal.Principal, server oauthServer, found discoveredAuthorization, httpClient *http.Client) (client *OAuthClient, registered bool, err error) {
 	if server.oauth.ClientID != "" {
 		style := server.oauth.Endpoint.AuthStyle
 		if style == oauth2.AuthStyleAutoDetect {
@@ -254,7 +254,7 @@ func (h *oauthHandler) discoveredClient(ctx context.Context, clients OAuthClient
 		}
 		return &OAuthClient{ClientID: server.oauth.ClientID, ClientSecret: server.oauth.ClientSecret, AuthStyle: style}, false, nil
 	}
-	client, err = clients.LoadOAuthClient(ctx, namespace, server.grantKey)
+	client, err = clients.LoadOAuthClient(ctx, who, server.grantKey)
 	switch {
 	case err == nil:
 		return client, false, nil
@@ -268,7 +268,7 @@ func (h *oauthHandler) discoveredClient(ctx context.Context, clients OAuthClient
 // clientSecret is the secret of the client a discovered attempt authorizes
 // through, which its state does not carry: the config's, for the config's
 // client, else the stored registration's, which must still be that client.
-func (h *oauthHandler) clientSecret(ctx context.Context, namespace string, server oauthServer, client *OAuthClient) (string, error) {
+func (h *oauthHandler) clientSecret(ctx context.Context, who principal.Principal, server oauthServer, client *OAuthClient) (string, error) {
 	if client == nil {
 		return "", nil
 	}
@@ -279,7 +279,7 @@ func (h *oauthHandler) clientSecret(ctx context.Context, namespace string, serve
 	if err != nil {
 		return "", err
 	}
-	stored, err := clients.LoadOAuthClient(ctx, namespace, server.grantKey)
+	stored, err := clients.LoadOAuthClient(ctx, who, server.grantKey)
 	if err != nil {
 		return "", err
 	}
@@ -292,7 +292,7 @@ func (h *oauthHandler) clientSecret(ctx context.Context, namespace string, serve
 // exchange trades the code the callback brought back for a grant to server,
 // as its config is now, and saves it under the namespace, with the client it
 // was issued to when that was discovered.
-func (h *oauthHandler) exchange(ctx context.Context, namespace string, server oauthServer, attempt authorizationAttempt, response authorizationResponse) error {
+func (h *oauthHandler) exchange(ctx context.Context, who principal.Principal, server oauthServer, attempt authorizationAttempt, response authorizationResponse) error {
 	if attempt.GrantKey != server.grantKey {
 		return errors.New("the server's OAuth client or token URL changed since the authorization started")
 	}
@@ -300,13 +300,13 @@ func (h *oauthHandler) exchange(ctx context.Context, namespace string, server oa
 		return err
 	}
 	// Hold the grant's lock so a refresh running now cannot overwrite the new grant.
-	lock := h.provider.grantLock(namespace, server.grantKey)
+	lock := h.provider.grantLock(who, server.grantKey)
 	lock.Lock()
 	defer lock.Unlock()
 	ctx, cancel := h.provider.tokenContext(ctx, server)
 	defer cancel()
 
-	secret, err := h.clientSecret(ctx, namespace, server, attempt.Client)
+	secret, err := h.clientSecret(ctx, who, server, attempt.Client)
 	if err != nil {
 		return err
 	}
@@ -322,7 +322,7 @@ func (h *oauthHandler) exchange(ctx context.Context, namespace string, server oa
 			// The authorization server no longer knows the client registered
 			// for it: forget it, so the next attempt registers again.
 			if clients, storeErr := h.provider.clientStore(); storeErr == nil {
-				_ = clients.DeleteOAuthClient(ctx, namespace, server.grantKey)
+				_ = clients.DeleteOAuthClient(ctx, who, server.grantKey)
 			}
 		}
 		return err
@@ -337,12 +337,12 @@ func (h *oauthHandler) exchange(ctx context.Context, namespace string, server oa
 		}
 		client := *attempt.Client
 		client.ClientSecret = secret
-		if err := clients.SaveOAuthClient(ctx, namespace, server.grantKey, &client); err != nil {
+		if err := clients.SaveOAuthClient(ctx, who, server.grantKey, &client); err != nil {
 			return err
 		}
 	}
 	// A new authorization replaces the account: keep none of the old grant.
-	return h.provider.store.Save(ctx, namespace, server.grantKey, token)
+	return h.provider.store.Save(ctx, who, server.grantKey, token)
 }
 
 // checkIssuer holds a discovered authorization server's response to RFC
@@ -363,7 +363,7 @@ func (a authorizationAttempt) checkIssuer(iss string) error {
 // callback finishes a browser's attempt once the cookie, the requester and the
 // server all match the one that started it. Each attempt finishes once.
 func (h *oauthHandler) callback(w http.ResponseWriter, r *http.Request) {
-	namespace, server, ok := h.resolveServer(w, r)
+	who, server, ok := h.resolveServer(w, r)
 	if !ok {
 		return
 	}
@@ -375,7 +375,7 @@ func (h *oauthHandler) callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Only an attempt a navigation started set this browser's cookie.
-	attempt, ok := h.open(w, namespace, name, state, true)
+	attempt, ok := h.open(w, who, name, state, true)
 	if !ok {
 		return
 	}
@@ -383,7 +383,7 @@ func (h *oauthHandler) callback(w http.ResponseWriter, r *http.Request) {
 	cookie.MaxAge = -1
 	http.SetCookie(w, cookie)
 	query := r.URL.Query()
-	if !h.finish(w, r, namespace, server, attempt, authorizationResponse{State: state, Code: query.Get("code"), Iss: query.Get("iss"), Error: query.Get("error")}) {
+	if !h.finish(w, r, who, server, attempt, authorizationResponse{State: state, Code: query.Get("code"), Iss: query.Get("iss"), Error: query.Get("error")}) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -405,7 +405,7 @@ type authorizationResponse struct {
 // like any other, and the attempt must be the same user's, which binds it to
 // its user without the browser cookie a navigation's callback needs.
 func (h *oauthHandler) complete(w http.ResponseWriter, r *http.Request) {
-	namespace, server, ok := h.resolveServer(w, r)
+	who, server, ok := h.resolveServer(w, r)
 	if !ok {
 		return
 	}
@@ -414,11 +414,11 @@ func (h *oauthHandler) complete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid OAuth state", http.StatusBadRequest)
 		return
 	}
-	attempt, ok := h.open(w, namespace, r.PathValue("server"), response.State, false)
+	attempt, ok := h.open(w, who, r.PathValue("server"), response.State, false)
 	if !ok {
 		return
 	}
-	if !h.finish(w, r, namespace, server, attempt, response) {
+	if !h.finish(w, r, who, server, attempt, response) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -431,8 +431,8 @@ func (h *oauthHandler) complete(w http.ResponseWriter, r *http.Request) {
 //
 // An attempt is not used up: replaying a callback brings back a code the
 // authorization server has already exchanged, which it refuses.
-func (h *oauthHandler) open(w http.ResponseWriter, namespace, server, state string, fromBrowser bool) (authorizationAttempt, bool) {
-	attempt, err := h.provider.states.open(namespace, server, state)
+func (h *oauthHandler) open(w http.ResponseWriter, who principal.Principal, server, state string, fromBrowser bool) (authorizationAttempt, bool) {
+	attempt, err := h.provider.states.open(who.Namespace, server, state)
 	if err != nil || time.Now().Unix() >= attempt.Expires || (fromBrowser && !attempt.StartedByBrowser) {
 		http.Error(w, "OAuth authorization expired or does not match this user", http.StatusBadRequest)
 		return authorizationAttempt{}, false
@@ -443,12 +443,12 @@ func (h *oauthHandler) open(w http.ResponseWriter, namespace, server, state stri
 // finish exchanges a consumed attempt's code, answering the request itself
 // when it fails: when the user did not grant access (the response's Error),
 // or the exchange fails.
-func (h *oauthHandler) finish(w http.ResponseWriter, r *http.Request, namespace string, server oauthServer, attempt authorizationAttempt, response authorizationResponse) bool {
+func (h *oauthHandler) finish(w http.ResponseWriter, r *http.Request, who principal.Principal, server oauthServer, attempt authorizationAttempt, response authorizationResponse) bool {
 	if response.Error != "" || response.Code == "" {
 		http.Error(w, "OAuth authorization was not granted; start again to connect", http.StatusBadRequest)
 		return false
 	}
-	if err := h.exchange(r.Context(), namespace, server, attempt, response); err != nil {
+	if err := h.exchange(r.Context(), who, server, attempt, response); err != nil {
 		// Never propagate OAuth response bodies: providers may echo sensitive values in them.
 		slog.WarnContext(r.Context(), "MCP OAuth could not complete", slog.String("server", r.PathValue("server")), slog.Any("error", err))
 		http.Error(w, "OAuth token exchange failed; start again to connect", http.StatusBadGateway)

@@ -163,13 +163,13 @@ func (m *remoteAgentModel) begin(parent context.Context, call *ModelCall, said s
 	asking := &ToolCall{
 		FunctionCallMessage: &responses.FunctionCallMessage{},
 		AgentName:           call.AgentName,
-		Namespace:           call.Namespace,
-		ThreadID:            call.ThreadID,
-		ConversationID:      call.ConversationID,
-		StreamID:            call.StreamID,
-		ForwardedProps:      call.ForwardedProps,
-		Principal:           call.Principal,
-		AppState:            call.AppState,
+
+		ThreadID:       call.ThreadID,
+		ConversationID: call.ConversationID,
+		StreamID:       call.StreamID,
+		ForwardedProps: call.ForwardedProps,
+		Principal:      call.Principal,
+		AppState:       call.AppState,
 	}
 	ctx, cancel, conn, err := r.reach(parent, asking, r.opts.Timeout, "")
 	turn := proxyTurn{ctx: ctx, cancel: cancel, conn: conn}
@@ -182,8 +182,8 @@ func (m *remoteAgentModel) begin(parent context.Context, call *ModelCall, said s
 	// from the call, so the call tried again sends the same message, and
 	// finds it sent.
 	turn.contextID = uuid.NewSHA1(uuid.NameSpaceURL,
-		[]byte("hastekit:a2a-remote:"+name+"\x00"+call.Namespace+"\x00"+call.ThreadID)).String()
-	messageID := uuid.NewSHA1(uuid.NameSpaceURL, []byte("hastekit:a2a-remote-proxy:"+name+"\x00"+call.Namespace+"\x00"+call.ThreadID+
+		[]byte("hastekit:a2a-remote:"+name+"\x00"+call.Principal.Namespace+"\x00"+call.ThreadID)).String()
+	messageID := uuid.NewSHA1(uuid.NameSpaceURL, []byte("hastekit:a2a-remote-proxy:"+name+"\x00"+call.Principal.Namespace+"\x00"+call.ThreadID+
 		"\x00"+call.RunID+"\x00"+strconv.Itoa(call.LoopIteration)+"\x00"+strconv.Itoa(count)+"\x00"+said)).String()
 	turn.exchange = &remoteExchange{remote: r, conn: conn, call: asking, messageID: messageID, answered: answer.grow}
 

@@ -16,8 +16,8 @@ type uncheckedConfigStore struct {
 	config ServerConfig
 }
 
-func (s *uncheckedConfigStore) ListServerConfigs(_ context.Context, scope agents.Scope) ([]ServerConfig, error) {
-	namespace := scope.Namespace
+func (s *uncheckedConfigStore) ListServerConfigs(_ context.Context, who agents.Principal) ([]ServerConfig, error) {
+	namespace := who.Namespace
 	if namespace == "" || s.config.Name == "" {
 		return nil, nil
 	}
@@ -47,12 +47,12 @@ func TestUserTemplatesRejectedAtEveryConfigurationBoundary(t *testing.T) {
 			require.ErrorContains(t, ValidateServerConfig(user), "cannot contain templates")
 
 			// Inline definitions cannot carry a user's namespace.
-			_, err := NewClient(NewInlineStore(user)).ListServers(t.Context(), agents.Scope{Namespace: "alice"})
+			_, err := NewClient(NewInlineStore(user)).ListServers(t.Context(), agents.Principal{Namespace: "alice"})
 			require.ErrorContains(t, err, "namespace empty")
 
 			// A store's records never bypass validation: they never connect, and
 			// fail only their own connector.
-			statuses, tools, err := NewClient(&uncheckedConfigStore{config: config}).ListTools(t.Context(), agents.Scope{Namespace: "alice"})
+			statuses, tools, err := NewClient(&uncheckedConfigStore{config: config}).ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 			require.NoError(t, err)
 			require.Empty(t, tools)
 			require.Len(t, statuses, 1)
@@ -90,7 +90,7 @@ func TestValidateServerConfigRejectsUnsafeUserConfigs(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"endpoint":"https://mcp.example","headers":{"Authorization":"Bearer user-owned-token"},"meta":{"nested":[{"value":"literal"}]}}`), &config))
 	config.Name, config.Namespace = "user", "alice"
 	require.NoError(t, ValidateServerConfig(config))
-	resolved, err := NewClient(&uncheckedConfigStore{config: config}).listServerConfigs(t.Context(), agents.Scope{Namespace: "alice"})
+	resolved, err := NewClient(&uncheckedConfigStore{config: config}).listServerConfigs(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.Empty(t, resolved.invalid)
 	require.Equal(t, "alice", resolved.configs["user"].Namespace)

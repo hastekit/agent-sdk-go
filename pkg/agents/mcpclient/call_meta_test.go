@@ -40,14 +40,14 @@ func TestMetaTemplatesCachedAndDirectCalls(t *testing.T) {
 		withTransport(TransportStreamableHTTP), withSchemaCache(cache), withCacheTTL(time.Minute),
 		withMeta(map[string]any{"static": "kept", "thread_id": "{{Thread.ID}}", "tenant": "{{Principal.Attributes.tenant}}", "run_id": "{{ForwardedProps.run_id}}", "progressToken": "configured-token"}))
 	require.NoError(t, err)
-	conn, err := client.connFor(t.Context(), agents.Scope{Namespace: "default"})
+	conn, err := client.connFor(t.Context(), agents.Principal{Namespace: "default"})
 	require.NoError(t, err)
 	t.Cleanup(func() { globalPool.Remove(conn) })
 	var pooled *mcp.ClientSession
 	for i := range 3 {
 		// The thread and tenant come from the call's scope; forwarded props posing as either are ignored.
 		rc := map[string]any{"run_id": fmt.Sprintf("run-%d", i), "Thread": map[string]any{"ID": "spoofed"}}
-		tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "default"})
+		tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: "default"})
 		require.NoError(t, err)
 		require.Len(t, tools, 1)
 		descriptorJSON, err := json.Marshal(tools[0].GetToolDescriptor())
@@ -146,7 +146,7 @@ func TestCachedSchemasUseCurrentMetaTemplates(t *testing.T) {
 	cache := newMemCache()
 	for _, template := range []string{"first-{{run_id}}", "second-{{run_id}}"} {
 		client := cachingClient(t, url, cache, withMeta(map[string]any{"id": template}))
-		tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "default"})
+		tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: "default"})
 		require.NoError(t, err)
 		require.Equal(t, template, tools[0].(*LazyMcpTool).meta["id"])
 	}

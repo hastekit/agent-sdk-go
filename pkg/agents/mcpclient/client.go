@@ -156,7 +156,7 @@ func withCommand(command string, args ...string) serverOption {
 // environment this process already has — the command still needs to be findable,
 // so PATH and the rest are inherited rather than replaced.
 //
-// Values are templated against the scope the same way headers are, so the
+// Values are templated against the principal the same way headers are, so the
 // process learns who it runs for:
 //
 //	mcpclient.WithEnv(map[string]string{"TENANT": "{{Principal.Attributes.tenant}}"})
@@ -204,8 +204,9 @@ func withSchemaCache(cache SchemaCache) serverOption {
 }
 
 // withMeta configures tools/call metadata. String values (including nested maps
-// and arrays) are {{key}} templates resolved per call, against the call's scope
-// over its turn's context and run context (agents.ToolCall.TemplateData):
+// and arrays) are {{key}} templates resolved per call, against the call's
+// principal and thread over its turn's context, forwarded props and app state
+// (agents.ToolCall.TemplateData):
 // metadata belongs to one call of one turn, where headers belong to the
 // connection. Non-string values
 // retain their types.
@@ -257,8 +258,8 @@ func (srv *server) shareable(scope string) bool {
 	return scope == CacheScopePublic
 }
 
-func (srv *server) ListTools(ctx context.Context, scope agents.Scope) ([]agents.Tool, error) {
-	conn, err := srv.connFor(ctx, scope)
+func (srv *server) ListTools(ctx context.Context, who agents.Principal) ([]agents.Tool, error) {
+	conn, err := srv.connFor(ctx, who)
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +350,7 @@ func (srv *server) cacheTTL(listing toolListing) time.Duration {
 // free of any prefix the model-facing name carries. The current filter is checked
 // again because configuration edits can revoke a previously listed tool.
 func (srv *server) CallToolDirect(ctx context.Context, tool *agents.BaseTool, params *agents.ToolCall) (*agents.ToolCallResponse, error) {
-	// The call carries the scope its connection is made for.
+	// The call carries the principal its connection is made for.
 	if params == nil {
 		return nil, errors.New("mcp: tool call is required")
 	}
@@ -361,7 +362,7 @@ func (srv *server) CallToolDirect(ctx context.Context, tool *agents.BaseTool, pa
 		return nil, fmt.Errorf("mcp: tool %q is excluded by the current filter for server %q", tool.Name, srv.Name)
 	}
 
-	conn, err := srv.connFor(ctx, params.Scope())
+	conn, err := srv.connFor(ctx, params.Principal)
 	if err != nil {
 		return nil, err
 	}
@@ -375,11 +376,11 @@ func (srv *server) CallToolDirect(ctx context.Context, tool *agents.BaseTool, pa
 }
 
 // InvalidateToolCache removes cached tool schemas for this MCP server.
-func (srv *server) InvalidateToolCache(ctx context.Context, scope agents.Scope) error {
+func (srv *server) InvalidateToolCache(ctx context.Context, who agents.Principal) error {
 	if srv.schemaCache == nil {
 		return nil
 	}
-	conn, err := srv.connFor(ctx, scope)
+	conn, err := srv.connFor(ctx, who)
 	if err != nil {
 		return err
 	}
@@ -388,18 +389,18 @@ func (srv *server) InvalidateToolCache(ctx context.Context, scope agents.Scope) 
 }
 
 // connFor builds the description of this server that the transport and the pool
-// both work from. Headers and env are resolved against the run's scope here,
-// never its run context, so a principal and a thread are all a connection
+// both work from. Headers and env are resolved against the run's principal
+// here, never its run context or thread, so a principal is all a connection
 // needs. The token source is resolved here too — see credentialsFor for why
 // that matters under a durable runtime.
-func (srv *server) connFor(ctx context.Context, scope agents.Scope) (serverConn, error) {
-	tokens, principal, err := srv.credentialsFor(ctx, scope)
+func (srv *server) connFor(ctx context.Context, who agents.Principal) (serverConn, error) {
+	tokens, principal, err := srv.credentialsFor(ctx, who)
 	if err != nil {
 		return serverConn{}, err
 	}
 
 	// Scope sessions by configuration owner without retaining configuration versions.
-	data := scope.TemplateData()
+	data := agents.PrincipalTemplateData(who)
 	headers, err := resolveScoped(srv.Headers, data)
 	if err != nil {
 		return serverConn{}, fmt.Errorf("mcp: server %q header: %w", srv.Name, err)
@@ -423,8 +424,9 @@ func (srv *server) connFor(ctx context.Context, scope agents.Scope) (serverConn,
 	}, nil
 }
 
-// resolveScoped fills a connection's headers or env in from the scope. A
-// template naming something a scope does not hold is a configuration error.
+// resolveScoped fills a connection's headers or env in from the principal. A
+// template naming something the principal does not hold is a configuration
+// error.
 func resolveScoped(values map[string]string, data map[string]any) (map[string]string, error) {
 	if len(values) == 0 {
 		return nil, nil

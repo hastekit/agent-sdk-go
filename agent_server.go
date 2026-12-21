@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/bytedance/sonic"
@@ -30,7 +31,7 @@ func WithHTTPPrincipalResolver(resolve func(*http.Request) (agents.Principal, er
 }
 
 // NewHTTPHandler runs ?agent=name with the AgentInput in the request body. A
-// principal or namespace in the body is ignored: without
+// principal in the body is ignored: without
 // WithHTTPPrincipalResolver, runs act for nobody in the "default" namespace.
 func NewHTTPHandler(registry *AgentRegistry, options ...HTTPHandlerOption) *HTTPHandler {
 	h := &HTTPHandler{registry: registry}
@@ -62,7 +63,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Who a run acts for, and where it stores, come from the request's
 	// authentication, never its body.
-	payload.Principal, payload.Namespace = agents.Principal{}, "default"
+	payload.Principal = agents.Principal{}
 	if h.principal != nil {
 		who, err := h.principal(r)
 		if err != nil {
@@ -70,9 +71,10 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		payload.Principal = who
-		if who.Namespace != "" {
-			payload.Namespace = who.Namespace
-		}
+	}
+	// A principal with no namespace acts in "default".
+	if strings.TrimSpace(payload.Principal.Namespace) == "" {
+		payload.Principal.Namespace = "default"
 	}
 
 	flusher, ok := w.(http.Flusher)

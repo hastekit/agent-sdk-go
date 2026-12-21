@@ -13,12 +13,12 @@ import (
 // recordingStore lists nothing and records each read.
 type recordingStore struct{ reads []string }
 
-func (s *recordingStore) ListSkills(context.Context, agents.Scope) ([]agents.Skill, error) {
+func (s *recordingStore) ListSkills(context.Context, agents.Principal) ([]agents.Skill, error) {
 	return nil, nil
 }
 
-func (s *recordingStore) ReadSkill(_ context.Context, scope agents.Scope, name, file string) (string, error) {
-	s.reads = append(s.reads, scope.Namespace+"/"+scope.Principal.ID+"/"+name+":"+file)
+func (s *recordingStore) ReadSkill(_ context.Context, who agents.Principal, name, file string) (string, error) {
+	s.reads = append(s.reads, who.Namespace+"/"+who.ID+"/"+name+":"+file)
 	return name + " content", nil
 }
 
@@ -32,7 +32,7 @@ func TestReadSkillReadsOnlyEnabledSkills(t *testing.T) {
 		"deploy/SKILL.md": {Data: skillFile("deploy", "Ship it")},
 	})
 	require.NoError(t, err)
-	reader := NewClient(store).GetSkillTools(agents.Scope{Namespace: "tenant"}, []agents.Skill{{Name: "review"}})[0]
+	reader := NewClient(store).GetSkillTools(agents.Principal{Namespace: "tenant"}, []agents.Skill{{Name: "review"}})[0]
 	out, err := reader.Execute(t.Context(), readCall(`{"name":"review"}`))
 	require.NoError(t, err)
 	require.Equal(t, "Review it", *out.Output.OfString)
@@ -45,7 +45,7 @@ func TestReadSkillReadsOnlyEnabledSkills(t *testing.T) {
 // path stays in the skill's folder. The scope reaches the store.
 func TestReadSkillKeepsPathsInTheSkill(t *testing.T) {
 	store := &recordingStore{}
-	reader := NewClient(store).GetSkillTools(agents.Scope{Namespace: "tenant", Principal: agents.Principal{ID: "alice"}}, []agents.Skill{{Name: "help"}})[0]
+	reader := NewClient(store).GetSkillTools(agents.Principal{ID: "alice", Namespace: "tenant"}, []agents.Skill{{Name: "help"}})[0]
 	for _, args := range []string{`{"name":"help"}`, `{"name":"help","file":"refs/help.md"}`, `{"name":"help","file":"private.txt"}`} {
 		_, err := reader.Execute(t.Context(), readCall(args))
 		require.NoError(t, err, args)
@@ -58,7 +58,7 @@ func TestReadSkillKeepsPathsInTheSkill(t *testing.T) {
 }
 
 func TestReadSkillIsAReadOnlyTool(t *testing.T) {
-	descriptor := NewClient(&recordingStore{}).GetSkillTools(agents.Scope{Namespace: ""}, nil)[0].GetToolDescriptor()
+	descriptor := NewClient(&recordingStore{}).GetSkillTools(agents.Principal{Namespace: ""}, nil)[0].GetToolDescriptor()
 	require.Equal(t, ReadSkillToolName, descriptor.ToolUnion.OfFunction.Name)
 	require.True(t, descriptor.Annotations.IsReadOnly())
 	require.False(t, descriptor.RequiresApproval)

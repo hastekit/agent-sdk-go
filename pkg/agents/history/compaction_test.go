@@ -64,7 +64,7 @@ func TestInRunCompaction(t *testing.T) {
 	sum := &tailSummarizer{keep: 2}
 	cm := NewConversationManager(p, WithSummarizer(sum))
 
-	run, err := NewRun(ctx, cm, "ns", "thread-1", "")
+	run, err := NewRun(ctx, cm, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestInRunCompaction(t *testing.T) {
 	if err := run.SaveMessages(ctx); err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := p.LoadMessages(ctx, "ns", "thread-1", "")
+	loaded, err := p.LoadMessages(ctx, principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestInRunCompaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := NewRun(ctx, NewConversationManager(p2), "ns", "thread-1", "")
+	next, err := NewRun(ctx, NewConversationManager(p2), principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestInRunCompaction(t *testing.T) {
 func TestCompactUsesForcedSummarizer(t *testing.T) {
 	ctx := context.Background()
 	sum := &tailSummarizer{keep: 1, done: true}
-	run, err := NewRun(ctx, NewConversationManager(NewInMemoryConversationPersistence(), WithSummarizer(sum)), "ns", "thread-1", "")
+	run, err := NewRun(ctx, NewConversationManager(NewInMemoryConversationPersistence(), WithSummarizer(sum)), principal.Principal{Namespace: "ns"}, "thread-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestCompactUsesForcedSummarizer(t *testing.T) {
 	}
 
 	// A summarizer that cannot compact on demand leaves the run as it is.
-	plain, err := NewRun(ctx, NewConversationManager(NewInMemoryConversationPersistence(), WithSummarizer(&capturingSummarizer{})), "ns", "thread-2", "")
+	plain, err := NewRun(ctx, NewConversationManager(NewInMemoryConversationPersistence(), WithSummarizer(&capturingSummarizer{})), principal.Principal{Namespace: "ns"}, "thread-2", "")
 	if err != nil {
 		t.Fatal(err)
 	}

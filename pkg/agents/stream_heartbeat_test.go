@@ -31,7 +31,7 @@ type failingHeartbeatHistory struct {
 	*history.InMemoryConversationPersistence
 }
 
-func (*failingHeartbeatHistory) LoadMessages(context.Context, string, string, string) ([]history.ConversationMessage, error) {
+func (*failingHeartbeatHistory) LoadMessages(context.Context, Principal, string, string) ([]history.ConversationMessage, error) {
 	return nil, errors.New("history unavailable")
 }
 

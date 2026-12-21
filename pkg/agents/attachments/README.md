@@ -309,7 +309,7 @@ inline mode is enabled or a tool reads them. A host tool that takes a
 ```go
 ref, err := attachments.ParseRef(fileID) // canonical URI or bare UUID
 if err != nil { return err }
-descriptor, err := store.Lookup(ctx, call.Namespace, call.SessionID, ref)
+descriptor, err := store.Lookup(ctx, call.Principal.Namespace, call.SessionID, ref)
 if err != nil { return err }
 reader, err := store.Open(ctx, descriptor)
 if err != nil { return err }

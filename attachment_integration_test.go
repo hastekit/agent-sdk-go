@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
@@ -45,7 +46,7 @@ func attachmentFixture(t *testing.T) (context.Context, *countingAttachmentStore,
 	ctx := context.Background()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xkAAAAASUVORK5CYII=")
 	require.NoError(t, err)
-	ref, err := fs.Put(ctx, "tenant", "thread", attachments.Upload{Filename: "photo.png", MediaType: "image/png", Content: bytes.NewReader(png)})
+	ref, err := fs.Put(ctx, principal.Principal{Namespace: "tenant"}, "thread", attachments.Upload{Filename: "photo.png", MediaType: "image/png", Content: bytes.NewReader(png)})
 	require.NoError(t, err)
 	return ctx, &countingAttachmentStore{Store: fs}, ref
 }
@@ -69,7 +70,7 @@ func completedStream(w http.ResponseWriter) {
 
 func runTurn(t *testing.T, agent *Agent, ctx context.Context, thread string, msg history.Message) error {
 	t.Helper()
-	handle, err := agent.Execute(ctx, &agents.AgentInput{Namespace: "tenant", ThreadID: thread, ConversationID: thread, Message: msg})
+	handle, err := agent.Execute(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "tenant"}, ThreadID: thread, ConversationID: thread, Message: msg})
 	require.NoError(t, err)
 	_, err = handle.Result()
 	return err
@@ -116,7 +117,7 @@ func TestAttachmentMiddlewareResolvesBeforeTheClientAcrossTurnsAndRetries(t *tes
 	require.EqualValues(t, 3, calls.Load())
 	require.EqualValues(t, 1, store.opens.Load(), "one storage read, shared by the retry and the next turn")
 
-	rows, err := hist.LoadTranscript(ctx, "tenant", "thread")
+	rows, err := hist.LoadTranscript(ctx, principal.Principal{Namespace: "tenant"}, "thread")
 	require.NoError(t, err)
 	raw, err := json.Marshal(rows)
 	require.NoError(t, err)

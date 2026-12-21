@@ -51,7 +51,7 @@ func TestRoutineAPIsThroughWebHandler(t *testing.T) {
 	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
 	var routine routines.Routine
 	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &routine))
-	require.Equal(t, "tenant-a", routine.Namespace)
+	require.Equal(t, "tenant-a", routine.Principal.Namespace)
 	path := "/routines/" + routine.ID
 	require.Equal(t, http.StatusOK, request("GET", path, "tenant-a", "").Code)
 	require.Equal(t, routine.ID, routeID, "resolver must see the matched routine ID")
@@ -88,11 +88,11 @@ func TestRoutineConversationHistoryAcrossAgents(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	service := routines.NewService(store, &routines.AgentExecutor{Registry: reg})
-	routine, err := service.Create(ctx, "tenant", principal.Principal{}, routines.Definition{Name: "Report", Agent: "NewAgent", Instruction: "Summarize", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
+	routine, err := service.Create(ctx, principal.Principal{Namespace: "tenant"}, routines.Definition{Name: "Report", Agent: "NewAgent", Instruction: "Summarize", Schedule: routines.Schedule{Cron: "0 9 * * *"}})
 	require.NoError(t, err)
 	save := func(ns, run, previous, thread, routineID, agent string) {
 		t.Helper()
-		require.NoError(t, persistence.SaveMessages(ctx, ns,
+		require.NoError(t, persistence.SaveMessages(ctx, principal.Principal{Namespace: ns},
 
 			routineID, "", false, run, previous, thread, "", nil, map[string]any{
 				history.AgentMetaKey: agent,

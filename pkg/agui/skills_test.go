@@ -35,7 +35,7 @@ func TestSkillSelectionInput(t *testing.T) {
 // skillAgents is a registry of named agents for HTTP tests.
 type skillAgents map[string]*agents.Agent
 
-func (s skillAgents) AgentNames(context.Context, string) ([]string, error) {
+func (s skillAgents) AgentNames(context.Context, agents.Principal) ([]string, error) {
 	var names []string
 	for name := range s {
 		names = append(names, name)
@@ -43,7 +43,7 @@ func (s skillAgents) AgentNames(context.Context, string) ([]string, error) {
 	sort.Strings(names)
 	return names, nil
 }
-func (s skillAgents) Agent(_ context.Context, _ string, name string) (*agents.Agent, bool, error) {
+func (s skillAgents) Agent(_ context.Context, _ agents.Principal, name string) (*agents.Agent, bool, error) {
 	agent, ok := s[name]
 	return agent, ok, nil
 }
@@ -69,8 +69,8 @@ type alwaysOn struct {
 	names []string
 }
 
-func (s alwaysOn) ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error) {
-	listed, err := s.Store.ListSkills(ctx, scope)
+func (s alwaysOn) ListSkills(ctx context.Context, who agents.Principal) ([]agents.Skill, error) {
+	listed, err := s.Store.ListSkills(ctx, who)
 	for i := range listed {
 		listed[i].AlwaysOn = slices.Contains(s.names, listed[i].Name)
 	}

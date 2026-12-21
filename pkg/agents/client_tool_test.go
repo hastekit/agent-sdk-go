@@ -70,7 +70,7 @@ func TestClientToolPauseResumesWithTheClientsResult(t *testing.T) {
 	}}
 	agent := pausingAgent(llm, streambroker.NewMemoryStreamBroker())
 	in := func(runID string, msg history.Message) *agents.AgentInput {
-		return &agents.AgentInput{Namespace: "test", ThreadID: "thread-client", PreviousRunID: runID, Message: msg, ClientTools: selectionTool}
+		return &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-client", PreviousRunID: runID, Message: msg, ClientTools: selectionTool}
 	}
 	out := runAgent(t, agent, in("", userMessage("summarize my selection")))
 
@@ -101,9 +101,9 @@ func TestClientToolDeclinedByTheClient(t *testing.T) {
 		textResponse("ok"),
 	}}
 	agent := pausingAgent(llm, streambroker.NewMemoryStreamBroker())
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-decline", Message: userMessage("go"), ClientTools: selectionTool})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-decline", Message: userMessage("go"), ClientTools: selectionTool})
 	requireStatus(t, out, agentstate.RunStatusPaused)
-	out = runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-decline", PreviousRunID: out.RunID, Message: approvalMessage(nil, []string{"call_sel"}), ClientTools: selectionTool})
+	out = runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-decline", PreviousRunID: out.RunID, Message: approvalMessage(nil, []string{"call_sel"}), ClientTools: selectionTool})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	// The loop answers a rejected call itself; the client tool never runs.
 	require.Contains(t, requestJSON(t, llm, 1), "User has declined the request to call this tool")
@@ -116,7 +116,7 @@ func TestServerToolsWinClientToolNameCollisions(t *testing.T) {
 	}}
 	server := newFakeTool("get_selection", false, "from the server")
 	agent := newScriptedAgent("main", llm, nil, nil, []agents.Tool{server}, nil)
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-collide", Message: userMessage("go"), ClientTools: selectionTool})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-collide", Message: userMessage("go"), ClientTools: selectionTool})
 
 	// The client's definition is dropped, so the model sees one tool and the server runs it.
 	requireStatus(t, out, agentstate.RunStatusCompleted)
@@ -127,7 +127,7 @@ func TestServerToolsWinClientToolNameCollisions(t *testing.T) {
 func TestClientToolNamesAreValidated(t *testing.T) {
 	agent := newScriptedAgent("main", &scriptedLLM{}, nil, nil, nil, nil)
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-invalid", Message: userMessage("go"),
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-invalid", Message: userMessage("go"),
 		ClientTools: []agents.ClientToolDefinition{{Name: "not a name"}},
 	})
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestClientToolWaitsForTheResult(t *testing.T) {
 	require.NoError(t, broker.EnqueueMessage(t.Context(), "stream-wait", toolOutputMessage("call_sel", "second answer")))
 
 	llm := &scriptedLLM{script: []*responses.Response{toolCallResponse("call_sel", "get_selection", "{}"), textResponse("summarized")}}
-	out := runAgent(t, newAgent(llm, time.Minute), &agents.AgentInput{Namespace: "test", ThreadID: "thread-wait", StreamID: "stream-wait", Message: userMessage("go"), ClientTools: selectionTool})
+	out := runAgent(t, newAgent(llm, time.Minute), &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-wait", StreamID: "stream-wait", Message: userMessage("go"), ClientTools: selectionTool})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Contains(t, requestJSON(t, llm, 1), "Quarterly revenue grew 12%")
 	require.NotContains(t, requestJSON(t, llm, 1), "second answer")
@@ -161,13 +161,13 @@ func TestClientToolWaitsForTheResult(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		_ = broker.EnqueueMessage(context.Background(), "stream-live", toolOutputMessage("call_live", "live answer"))
 	}()
-	out = runAgent(t, newAgent(llm, time.Minute), &agents.AgentInput{Namespace: "test", ThreadID: "thread-live", StreamID: "stream-live", Message: userMessage("go"), ClientTools: selectionTool})
+	out = runAgent(t, newAgent(llm, time.Minute), &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-live", StreamID: "stream-live", Message: userMessage("go"), ClientTools: selectionTool})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Contains(t, requestJSON(t, llm, 1), "live answer")
 
 	// Without an answer in time, the run pauses on the call for a later one.
 	llm = &scriptedLLM{script: []*responses.Response{toolCallResponse("call_none", "get_selection", "{}"), textResponse("gave up")}}
-	out = runAgent(t, newAgent(llm, 50*time.Millisecond), &agents.AgentInput{Namespace: "test", ThreadID: "thread-silent", StreamID: "stream-silent", Message: userMessage("go"), ClientTools: selectionTool})
+	out = runAgent(t, newAgent(llm, 50*time.Millisecond), &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-silent", StreamID: "stream-silent", Message: userMessage("go"), ClientTools: selectionTool})
 	requireStatus(t, out, agentstate.RunStatusPaused)
 	require.Len(t, out.Interrupts, 1)
 	require.Equal(t, responses.InterruptModeClientTool, out.Interrupts[0].Mode)
@@ -182,7 +182,7 @@ func TestClientToolTakesAnEarlyResultWithoutWaiting(t *testing.T) {
 	agent := pausingAgent(llm, broker)
 	require.NoError(t, broker.EnqueueMessage(t.Context(), "stream-early", toolOutputMessage("call_sel", "early answer")))
 
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-early", StreamID: "stream-early", Message: userMessage("go"), ClientTools: selectionTool})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-early", StreamID: "stream-early", Message: userMessage("go"), ClientTools: selectionTool})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Contains(t, requestJSON(t, llm, 1), "early answer")
 }
@@ -192,10 +192,10 @@ func TestClientToolTakesAnEarlyResultWithoutWaiting(t *testing.T) {
 func TestStaleToolOutputStartsNoModelCall(t *testing.T) {
 	llm := &scriptedLLM{script: []*responses.Response{textResponse("hello")}}
 	agent := newScriptedAgent("main", llm, nil, nil, nil, nil)
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-stale", Message: userMessage("hi")})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-stale", Message: userMessage("hi")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 
-	out = runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-stale", PreviousRunID: out.RunID, Message: toolOutputMessage("call_gone", "late")})
+	out = runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-stale", PreviousRunID: out.RunID, Message: toolOutputMessage("call_gone", "late")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	require.Equal(t, 1, llm.callCount(), "the stale output reached no model")
 }
@@ -217,7 +217,7 @@ func TestToolMessageCannotAnswerAPausedServerTool(t *testing.T) {
 	llm := &scriptedLLM{script: []*responses.Response{toolCallResponse("call_srv", "danger", "{}"), textResponse("done")}}
 	agent := newScriptedAgent("main", llm, nil, nil, []agents.Tool{newFakeTool("danger", true, "REAL_OUTPUT")}, nil)
 	in := func(runID string, msg history.Message) *agents.AgentInput {
-		return &agents.AgentInput{Namespace: "test", ThreadID: "thread-fake", PreviousRunID: runID, Message: msg}
+		return &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-fake", PreviousRunID: runID, Message: msg}
 	}
 
 	out := runAgent(t, agent, in("", userMessage("go")))
@@ -246,7 +246,7 @@ func TestMixedPauseWaitsForTheClientToolsResult(t *testing.T) {
 		ClientTools: agents.ClientToolOptions{Timeout: -1},
 	}).WithLLM(llm)
 	in := func(runID string, msg history.Message) *agents.AgentInput {
-		return &agents.AgentInput{Namespace: "test", ThreadID: "thread-mixed", PreviousRunID: runID, Message: msg, ClientTools: selectionTool}
+		return &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-mixed", PreviousRunID: runID, Message: msg, ClientTools: selectionTool}
 	}
 
 	out := runAgent(t, agent, in("", userMessage("go")))
@@ -273,10 +273,10 @@ func TestMixedPauseWaitsForTheClientToolsResult(t *testing.T) {
 func TestResumeWithoutClientToolDefinitions(t *testing.T) {
 	llm := &scriptedLLM{script: []*responses.Response{toolCallResponse("call_sel", "get_selection", "{}"), textResponse("done")}}
 	agent := pausingAgent(llm, streambroker.NewMemoryStreamBroker())
-	out := runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-undefined", Message: userMessage("go"), ClientTools: selectionTool})
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-undefined", Message: userMessage("go"), ClientTools: selectionTool})
 	requireStatus(t, out, agentstate.RunStatusPaused)
 
-	out = runAgent(t, agent, &agents.AgentInput{Namespace: "test", ThreadID: "thread-undefined", PreviousRunID: out.RunID, Message: clientToolResult("call_sel", "selected text")})
+	out = runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-undefined", PreviousRunID: out.RunID, Message: clientToolResult("call_sel", "selected text")})
 	requireStatus(t, out, agentstate.RunStatusCompleted)
 	request := requestJSON(t, llm, 1)
 	require.Contains(t, request, "selected text")

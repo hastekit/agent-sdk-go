@@ -55,11 +55,7 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 	if input == nil {
 		return nil, restate.TerminalError(fmt.Errorf("%w: no agent input", agentconfig.ErrInvalid))
 	}
-	// A run that names no namespace takes its principal's, as Agent.Run does.
-	if input.Namespace == "" {
-		input.Namespace = input.Principal.Namespace
-	}
-	if err := input.Snapshot.Check(input.Namespace); err != nil {
+	if err := input.Snapshot.Check(input.Principal.Namespace); err != nil {
 		return nil, restate.TerminalError(err)
 	}
 	// The run's spans sit under the caller's span (see
@@ -76,7 +72,6 @@ func (b *AgentBuilder) Run(ctx restate.WorkflowContext, input *Input) (*agents.A
 		return nil, err
 	}
 	return agent.ExecuteWithoutTrace(ctx, &agents.AgentInput{
-		Namespace:      input.Namespace,
 		GroupID:        input.GroupID,
 		ParentThreadID: input.ParentThreadID,
 		Hidden:         input.Hidden,

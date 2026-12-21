@@ -6,6 +6,7 @@ import (
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	restate "github.com/restatedev/sdk-go"
 )
 
@@ -44,22 +45,22 @@ func (t *RestateHistory) Now(ctx context.Context) time.Time {
 	return time.Unix(0, nanos).UTC()
 }
 
-func (t *RestateHistory) LoadMessages(ctx context.Context, namespace string, threadID string, previousRunID string) ([]history.ConversationMessage, error) {
+func (t *RestateHistory) LoadMessages(ctx context.Context, who principal.Principal, threadID string, previousRunID string) ([]history.ConversationMessage, error) {
 	return restate.Run(t.restateCtx, func(ctx restate.RunContext) ([]history.ConversationMessage, error) {
-		return t.wrappedPersistence.LoadMessages(ctx, namespace, threadID, previousRunID)
+		return t.wrappedPersistence.LoadMessages(ctx, who, threadID, previousRunID)
 	}, restate.WithName("LoadMessages"))
 }
 
-func (t *RestateHistory) SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []history.Message, meta map[string]any) error {
+func (t *RestateHistory) SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadId, conversationId string, messages []history.Message, meta map[string]any) error {
 	_, err := restate.Run(t.restateCtx, func(ctx restate.RunContext) (any, error) {
-		return nil, t.wrappedPersistence.SaveMessages(ctx, namespace, groupID, parentThreadID, hidden, runId, previousRunId, threadId, conversationId, messages, meta)
+		return nil, t.wrappedPersistence.SaveMessages(ctx, who, groupID, parentThreadID, hidden, runId, previousRunId, threadId, conversationId, messages, meta)
 	}, restate.WithName("SaveMessages"))
 	return err
 }
 
-func (t *RestateHistory) SaveSummary(ctx context.Context, namespace string, summary history.Summary) error {
+func (t *RestateHistory) SaveSummary(ctx context.Context, who principal.Principal, summary history.Summary) error {
 	_, err := restate.Run(t.restateCtx, func(ctx restate.RunContext) (any, error) {
-		return nil, t.wrappedPersistence.SaveSummary(ctx, namespace, summary)
+		return nil, t.wrappedPersistence.SaveSummary(ctx, who, summary)
 	}, restate.WithName("SaveSummary"))
 	return err
 }

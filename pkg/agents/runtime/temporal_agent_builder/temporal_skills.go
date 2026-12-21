@@ -16,19 +16,19 @@ const (
 )
 
 // SkillListInput is the skill listing activity's input: the config's skill
-// picks and the run's scope.
+// picks and the run's principal.
 type SkillListInput struct {
-	Skills []string     `json:"skills"`
-	Scope  agents.Scope `json:"scope"`
+	Skills    []string         `json:"skills"`
+	Principal agents.Principal `json:"principal"`
 }
 
 // SkillToolInput is the skill tool activity's input: the picks, the run's
 // enabled skills, and the tool call it answers.
 type SkillToolInput struct {
-	Skills  []string         `json:"skills"`
-	Scope   agents.Scope     `json:"scope"`
-	Enabled []agents.Skill   `json:"enabled"`
-	Call    *agents.ToolCall `json:"call"`
+	Skills    []string         `json:"skills"`
+	Principal agents.Principal `json:"principal"`
+	Enabled   []agents.Skill   `json:"enabled"`
+	Call      *agents.ToolCall `json:"call"`
 }
 
 // skillClient rebuilds the config's skill client: the Builder's catalog
@@ -47,7 +47,7 @@ func (a *AgentBuilder) ListSkills(ctx context.Context, in *SkillListInput) ([]ag
 	if err != nil {
 		return nil, err
 	}
-	return client.ListSkills(ctx, in.Scope)
+	return client.ListSkills(ctx, in.Principal)
 }
 
 // ExecuteSkillTool runs the config's skill tool for one call; a skill left
@@ -57,7 +57,7 @@ func (a *AgentBuilder) ExecuteSkillTool(ctx context.Context, in *SkillToolInput)
 	if err != nil {
 		return nil, err
 	}
-	return client.ExecuteSkillTool(ctx, in.Scope, in.Enabled, in.Call)
+	return client.ExecuteSkillTool(ctx, in.Principal, in.Enabled, in.Call)
 }
 
 // skillClientProxy is the workflow-side skill client: listing and reading run
@@ -78,17 +78,17 @@ func newSkillClientProxy(ctx workflow.Context, skills []string, client agents.Sk
 	return &skillClientProxy{ctx: ctx, skills: skills, client: client}
 }
 
-func (s *skillClientProxy) ListSkills(_ context.Context, scope agents.Scope) ([]agents.Skill, error) {
+func (s *skillClientProxy) ListSkills(_ context.Context, who agents.Principal) ([]agents.Skill, error) {
 	var skills []agents.Skill
-	err := workflow.ExecuteActivity(s.ctx, listSkillsActivity, &SkillListInput{Skills: s.skills, Scope: scope}).Get(s.ctx, &skills)
+	err := workflow.ExecuteActivity(s.ctx, listSkillsActivity, &SkillListInput{Skills: s.skills, Principal: who}).Get(s.ctx, &skills)
 	return skills, err
 }
 
 // GetSkillTools runs each skill tool call in the skill tool activity.
-func (s *skillClientProxy) GetSkillTools(scope agents.Scope, skills []agents.Skill) []agents.Tool {
-	return temporal_runtime.NewTemporalSkillToolProxies(s.client.GetSkillTools(scope, skills), func(call *agents.ToolCall) (*agents.ToolCallResponse, error) {
+func (s *skillClientProxy) GetSkillTools(who agents.Principal, skills []agents.Skill) []agents.Tool {
+	return temporal_runtime.NewTemporalSkillToolProxies(s.client.GetSkillTools(who, skills), func(call *agents.ToolCall) (*agents.ToolCallResponse, error) {
 		var out *agents.ToolCallResponse
-		input := &SkillToolInput{Skills: s.skills, Scope: scope, Enabled: skills, Call: call}
+		input := &SkillToolInput{Skills: s.skills, Principal: who, Enabled: skills, Call: call}
 		err := workflow.ExecuteActivity(s.ctx, skillToolActivity, input).Get(s.ctx, &out)
 		return out, err
 	})

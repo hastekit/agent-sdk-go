@@ -33,7 +33,7 @@ func TestAgentLoop_FunctionToolProgressStreamsToClient(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, broker, []agents.Tool{worker}, nil)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-progress",
 		StreamID:  streamID,
 		Message:   userMessage("do work"),
@@ -97,7 +97,7 @@ func TestAgentLoop_ToolProgressNoBrokerIsNoop(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, nil, []agents.Tool{worker}, nil)
 
 	out := runAgent(t, agent, &agents.AgentInput{
-		Namespace: "test",
+		Principal: agents.Principal{Namespace: "test"},
 		ThreadID:  "thread-noprogress",
 		Message:   userMessage("do work"),
 	})

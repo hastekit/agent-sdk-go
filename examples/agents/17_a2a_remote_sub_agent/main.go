@@ -44,7 +44,7 @@ func main() {
 			if key := os.Getenv("REMOTE_AGENT_API_KEY"); key != "" {
 				headers["Authorization"] = "Bearer " + key
 			}
-			// call.Namespace is the run's namespace, should the remote agent
+			// call.Principal.Namespace is the run's namespace, should the remote agent
 			// need to know which tenant is asking.
 			return headers, nil
 		},

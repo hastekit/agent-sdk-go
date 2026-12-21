@@ -66,7 +66,7 @@ func TestContextIsResolvedPerRequest(t *testing.T) {
 	for _, user := range []string{"ada@acme.io", "grace@acme.io"} {
 		require.Equal(t, 200, serve(user, "thread-"+user))
 		in := <-received
-		require.Equal(t, agents.Principal{ID: user}, in.Principal, "who sent the turn is the run's principal")
+		require.Equal(t, agents.Principal{ID: user, Namespace: "default"}, in.Principal, "who sent the turn is the run's principal")
 		require.Equal(t, user, in.Message.SenderID, "the turn is recorded as sent by the principal's ID")
 		require.Equal(t, []agents.ContextItem{{Description: "page", Value: "/schedule"}, {Description: "userEmail", Value: user}}, in.Context)
 	}

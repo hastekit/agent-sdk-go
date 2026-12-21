@@ -10,6 +10,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/history"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/tools"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,7 +26,7 @@ func threadIDFrom(t *testing.T, output string) string {
 func awaitTask(t *testing.T, tool agents.BackgroundTool, resp *agents.ToolCallResponse, caller *agents.ToolCall) string {
 	t.Helper()
 	result, err := tool.AwaitTask(context.Background(), agents.BackgroundTaskRef{
-		TaskID: resp.TaskID, AgentName: caller.AgentName, Namespace: caller.Namespace,
+		TaskID: resp.TaskID, AgentName: caller.AgentName, Principal: agents.Principal{Namespace: caller.Principal.Namespace},
 		ThreadID: caller.ThreadID, ConversationID: caller.ConversationID, GroupID: caller.GroupID, Payload: resp.TaskPayload,
 	}, nil)
 	require.NoError(t, err)
@@ -128,7 +129,7 @@ func TestAsyncAgentToolIsolatedModeKeepsOneThread(t *testing.T) {
 	require.Equal(t, state, resp.ToolStateUpdates, "the same sub-agent thread again")
 	awaitTask(t, tool, resp, second)
 
-	threads, err := store.ListThreads(ctx, "tenant", "")
+	threads, err := store.ListThreads(ctx, principal.Principal{Namespace: "tenant"}, "")
 	require.NoError(t, err)
 	var children []string
 	for _, thread := range threads {

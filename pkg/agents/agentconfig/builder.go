@@ -331,7 +331,15 @@ func (s *subAgentRun) Run(ctx context.Context, _ *agents.Agent, in *agents.Agent
 		return nil, err
 	}
 	run := *in
-	run.Namespace = s.snapshot.Namespace
+	// A sub-agent runs in the namespace its snapshot was resolved for, which
+	// is its caller's.
+	run.Principal = in.Principal.Clone()
+	if run.Principal.Namespace == "" {
+		run.Principal.Namespace = s.snapshot.Namespace
+	}
+	if err := s.snapshot.Check(run.Principal.Namespace); err != nil {
+		return nil, err
+	}
 	return agent.ExecuteWithoutTrace(ctx, &run)
 }
 
@@ -470,8 +478,8 @@ type pickedSkills struct {
 	names []string
 }
 
-func (s pickedSkills) ListSkills(ctx context.Context, scope agents.Scope) ([]agents.Skill, error) {
-	listed, err := s.store.ListSkills(ctx, scope)
+func (s pickedSkills) ListSkills(ctx context.Context, who agents.Principal) ([]agents.Skill, error) {
+	listed, err := s.store.ListSkills(ctx, who)
 	if err != nil {
 		return nil, err
 	}
@@ -485,11 +493,11 @@ func (s pickedSkills) ListSkills(ctx context.Context, scope agents.Scope) ([]age
 	return picked, nil
 }
 
-func (s pickedSkills) ReadSkill(ctx context.Context, scope agents.Scope, name, file string) (string, error) {
+func (s pickedSkills) ReadSkill(ctx context.Context, who agents.Principal, name, file string) (string, error) {
 	if !slices.Contains(s.names, name) {
 		return "", fmt.Errorf("skill %q is not one of the agent's", name)
 	}
-	return s.store.ReadSkill(ctx, scope, name, file)
+	return s.store.ReadSkill(ctx, who, name, file)
 }
 
 // MCPClient reaches a config's connectors: the picked ones and no others,
@@ -508,8 +516,8 @@ func (b *Builder) MCPClient(picks map[string]mcpclient.ToolFilter) agents.MCPCli
 // grants and checks stay its owner's.
 type alwaysOnConnectors struct{ client *mcpclient.Client }
 
-func (c alwaysOnConnectors) ListTools(ctx context.Context, scope agents.Scope, _ ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
-	return c.client.ListTools(ctx, scope)
+func (c alwaysOnConnectors) ListTools(ctx context.Context, who agents.Principal, _ ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+	return c.client.ListTools(ctx, who)
 }
 
 func (c alwaysOnConnectors) CallTool(ctx context.Context, descriptor *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -518,8 +526,8 @@ func (c alwaysOnConnectors) CallTool(ctx context.Context, descriptor *agents.Bas
 
 // ListServers lists the agent's servers without connecting, every one always
 // on, as a UI offering them shows them.
-func (c alwaysOnConnectors) ListServers(ctx context.Context, scope agents.Scope) ([]mcpclient.ListedServer, error) {
-	listed, err := c.client.ListServers(ctx, scope)
+func (c alwaysOnConnectors) ListServers(ctx context.Context, who agents.Principal) ([]mcpclient.ListedServer, error) {
+	listed, err := c.client.ListServers(ctx, who)
 	for i := range listed {
 		listed[i].AlwaysOn = true
 	}

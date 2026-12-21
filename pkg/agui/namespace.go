@@ -16,27 +16,16 @@ func requestPrincipal(r *http.Request) agents.Principal {
 	return who
 }
 
-// requestNamespace is the request principal's namespace, "default" when it
-// names none.
+// requestNamespace is the request principal's namespace, which
+// withNamespace settled.
 func requestNamespace(r *http.Request) string {
-	if ns := requestPrincipal(r).Namespace; strings.TrimSpace(ns) != "" {
-		return ns
-	}
-	return "default"
+	return requestPrincipal(r).Namespace
 }
 
-// routePrincipal is the request's principal with its namespace settled, for
-// the management routes AG-UI mounts, which refuse an empty one.
+// routePrincipal is the request's principal, for the management routes AG-UI
+// mounts.
 func routePrincipal(r *http.Request) (agents.Principal, error) {
-	who := requestPrincipal(r)
-	who.Namespace = requestNamespace(r)
-	return who, nil
-}
-
-// requestScope is the request's principal and namespace: what a listing made
-// outside any run is scoped to.
-func requestScope(r *http.Request) agents.Scope {
-	return agents.Scope{Principal: requestPrincipal(r), Namespace: requestNamespace(r)}
+	return requestPrincipal(r), nil
 }
 
 // Each route installs this wrapper after matching, before looking up agents,
@@ -51,8 +40,9 @@ func (o options) withNamespace(next http.Handler) http.Handler {
 				return
 			}
 		}
+		// A principal with no namespace acts in "default".
 		if strings.TrimSpace(who.Namespace) == "" {
-			who.Namespace = ""
+			who.Namespace = "default"
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalContextKey{}, who)))
 	})

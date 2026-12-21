@@ -49,10 +49,10 @@ func TestClientGlobalPrecedenceSelectionAndExecution(t *testing.T) {
 	// User configuration cannot replace a global destination or re-enable its excluded
 	// tools, and a run narrows only a server that is not always on: the global keeps
 	// every configured tool even when the run tries to exclude them all.
-	input := &agents.AgentInput{Namespace: "alice", MCP: agents.MCPSelection{
+	input := &agents.AgentInput{Principal: agents.Principal{Namespace: "alice"}, MCP: agents.MCPSelection{
 		Tools: map[string]agents.MCPToolSelection{"docs": {Exclude: []string{"*"}}, "private": {Exclude: []string{"write", "hidden"}}},
 	}}
-	statuses, tools, err := client.ListTools(t.Context(), input.Scope(), input.MCP)
+	statuses, tools, err := client.ListTools(t.Context(), input.Principal, input.MCP)
 	require.NoError(t, err)
 	require.Equal(t, []agents.ConnectorStatus{agents.ConnectedConnectorStatus("docs", 2), agents.ConnectedConnectorStatus("private", 1)}, statuses)
 	byName := map[string]agents.Tool{}
@@ -64,22 +64,22 @@ func TestClientGlobalPrecedenceSelectionAndExecution(t *testing.T) {
 		require.Contains(t, byName, name)
 	}
 	docsRead := byName["docs__read"]
-	call := &agents.ToolCall{Namespace: "alice", FunctionCallMessage: &responses.FunctionCallMessage{Name: "docs__read", Arguments: "{}"}}
+	call := &agents.ToolCall{Principal: agents.Principal{Namespace: "alice"}, FunctionCallMessage: &responses.FunctionCallMessage{Name: "docs__read", Arguments: "{}"}}
 	output, err := docsRead.Execute(t.Context(), call)
 	require.NoError(t, err)
 	require.Contains(t, *output.Output.OfString, "global")
 
 	// An include list naming nothing the global serves does not empty it either.
-	statuses, _, err = client.ListTools(t.Context(), agents.Scope{Namespace: "alice"}, agents.MCPSelection{Tools: map[string]agents.MCPToolSelection{"docs": {Include: []string{"missing"}}}})
+	statuses, _, err = client.ListTools(t.Context(), agents.Principal{Namespace: "alice"}, agents.MCPSelection{Tools: map[string]agents.MCPToolSelection{"docs": {Include: []string{"missing"}}}})
 	require.NoError(t, err)
 	require.Equal(t, agents.ConnectedConnectorStatus("docs", 2), statuses[0])
 
 	// Global tools resolve for the execution namespace, including through durable execution.
-	call.Namespace = "bob"
+	call.Principal.Namespace = "bob"
 	output, err = client.CallTool(t.Context(), docsRead.GetToolDescriptor(), call)
 	require.NoError(t, err)
 	require.Contains(t, *output.Output.OfString, "global")
-	statuses, tools, err = client.ListTools(t.Context(), agents.Scope{Namespace: "alice"}, agents.MCPSelection{Disable: []string{"docs", "private"}})
+	statuses, tools, err = client.ListTools(t.Context(), agents.Principal{Namespace: "alice"}, agents.MCPSelection{Disable: []string{"docs", "private"}})
 	require.NoError(t, err)
 	require.Len(t, tools, 2, "global tools remain enabled despite the disable selection")
 	require.Equal(t, []agents.ConnectorStatus{agents.ConnectedConnectorStatus("docs", 2)}, statuses)
@@ -92,7 +92,7 @@ func TestCallToolRoutesByServerNameAndExecutionNamespace(t *testing.T) {
 		require.NoError(t, store.Put(t.Context(), namespace, catalogConfig("docs", userCatalogServer(t, namespace))))
 	}
 	client := NewClient(store)
-	_, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "alice"})
+	_, tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.NotEmpty(t, tools)
 	descriptor := tools[0].GetToolDescriptor()
@@ -102,7 +102,7 @@ func TestCallToolRoutesByServerNameAndExecutionNamespace(t *testing.T) {
 	// Routing uses the explicit server field and call namespace, never metadata or forwarded props.
 	descriptor.Meta["server_name"] = "metadata-only"
 	call := &agents.ToolCall{
-		Namespace: "bob", ForwardedProps: map[string]any{"namespace": "alice"},
+		Principal: agents.Principal{Namespace: "bob"}, ForwardedProps: map[string]any{"namespace": "alice"},
 		FunctionCallMessage: &responses.FunctionCallMessage{Name: "docs__read", Arguments: "{}"},
 	}
 	result, err := tools[0].Execute(t.Context(), call)
@@ -125,26 +125,26 @@ func TestNewNamespaceServersAreEnabledWithExistingSelection(t *testing.T) {
 	require.NoError(t, store.Put(t.Context(), "alice", disabled))
 	client := NewClient(store)
 	selection := agents.MCPSelection{Disable: []string{"disabled"}}
-	statuses, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "alice"}, selection)
+	statuses, tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: "alice"}, selection)
 	require.NoError(t, err)
 	require.Empty(t, tools)
 	require.Empty(t, statuses, "disabled connectors are omitted from discovery results")
 
 	// Adding a server makes it available with the same selection and client instance.
 	require.NoError(t, store.Put(t.Context(), "alice", catalogConfig("new", userCatalogServer(t, "new"))))
-	statuses, tools, err = client.ListTools(t.Context(), agents.Scope{Namespace: "alice"}, selection)
+	statuses, tools, err = client.ListTools(t.Context(), agents.Principal{Namespace: "alice"}, selection)
 	require.NoError(t, err)
 	require.Len(t, tools, 3)
 	require.Equal(t, []agents.ConnectorStatus{agents.ConnectedConnectorStatus("new", 3)}, statuses)
 
 	// Disabling removes both tools and status; clearing that choice restores both.
 	selection.Disable = append(selection.Disable, "new")
-	statuses, tools, err = client.ListTools(t.Context(), agents.Scope{Namespace: "alice"}, selection)
+	statuses, tools, err = client.ListTools(t.Context(), agents.Principal{Namespace: "alice"}, selection)
 	require.NoError(t, err)
 	require.Empty(t, tools)
 	require.Empty(t, statuses)
 	selection.Disable = []string{"disabled"}
-	statuses, tools, err = client.ListTools(t.Context(), agents.Scope{Namespace: "alice"}, selection)
+	statuses, tools, err = client.ListTools(t.Context(), agents.Principal{Namespace: "alice"}, selection)
 	require.NoError(t, err)
 	require.Len(t, tools, 3)
 	require.Equal(t, []agents.ConnectorStatus{agents.ConnectedConnectorStatus("new", 3)}, statuses)
@@ -153,27 +153,27 @@ func TestNewNamespaceServersAreEnabledWithExistingSelection(t *testing.T) {
 func TestClientUsesCurrentStoreConfiguration(t *testing.T) {
 	store := newTestStore(t)
 	client := NewClient(store)
-	input := &agents.AgentInput{Namespace: "alice"}
-	_, tools, err := client.ListTools(t.Context(), input.Scope(), input.MCP)
+	input := &agents.AgentInput{Principal: agents.Principal{Namespace: "alice"}}
+	_, tools, err := client.ListTools(t.Context(), input.Principal, input.MCP)
 	require.NoError(t, err)
 	require.Empty(t, tools)
 
 	// A server added after client construction is available without rebuilding the agent or worker.
 	config := catalogConfig("dynamic", userCatalogServer(t, "first"))
 	require.NoError(t, store.Put(t.Context(), "alice", config))
-	_, tools, err = client.ListTools(t.Context(), input.Scope(), input.MCP)
+	_, tools, err = client.ListTools(t.Context(), input.Principal, input.MCP)
 	require.NoError(t, err)
 	require.NotEmpty(t, tools)
 	old := tools[0]
 	config.Endpoint = userCatalogServer(t, "second")
 	require.NoError(t, store.Put(t.Context(), "alice", config))
-	call := &agents.ToolCall{Namespace: "alice", FunctionCallMessage: &responses.FunctionCallMessage{Name: "dynamic__read", Arguments: "{}"}}
+	call := &agents.ToolCall{Principal: agents.Principal{Namespace: "alice"}, FunctionCallMessage: &responses.FunctionCallMessage{Name: "dynamic__read", Arguments: "{}"}}
 	updated, err := old.Execute(t.Context(), call)
 	require.NoError(t, err)
 	require.Contains(t, *updated.Output.OfString, "second")
 
 	// New discovery uses the replacement definition, while deletion makes old references unusable.
-	_, tools, err = client.ListTools(t.Context(), input.Scope(), input.MCP)
+	_, tools, err = client.ListTools(t.Context(), input.Principal, input.MCP)
 	require.NoError(t, err)
 	result, err := tools[0].Execute(t.Context(), call)
 	require.NoError(t, err)
@@ -185,17 +185,17 @@ func TestClientUsesCurrentStoreConfiguration(t *testing.T) {
 
 type failingConfigStore struct{}
 
-func (failingConfigStore) ListServerConfigs(context.Context, agents.Scope) ([]ServerConfig, error) {
+func (failingConfigStore) ListServerConfigs(context.Context, agents.Principal) ([]ServerConfig, error) {
 	return nil, errors.New("store unavailable")
 }
 
 func TestClientErrorsAndConcurrentNamespaceIsolation(t *testing.T) {
 	// Store errors abort discovery; a down connector instead contributes an unavailable status.
-	_, _, err := NewClient(failingConfigStore{}).ListTools(t.Context(), agents.Scope{Namespace: "alice"})
+	_, _, err := NewClient(failingConfigStore{}).ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 	require.ErrorContains(t, err, "store unavailable")
 	store := newTestStore(t)
 	require.NoError(t, store.Put(t.Context(), "alice", catalogConfig("down", "https://down.invalid/mcp")))
-	statuses, tools, err := NewClient(store).ListTools(t.Context(), agents.Scope{Namespace: "alice"})
+	statuses, tools, err := NewClient(store).ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.Empty(t, tools)
 	require.Equal(t, agents.ToolsetErrorUnavailable, statuses[0].Kind)
@@ -217,7 +217,7 @@ func TestClientErrorsAndConcurrentNamespaceIsolation(t *testing.T) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			_, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: scope})
+			_, tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: scope})
 			if err != nil {
 				t.Error(err)
 				return
@@ -247,7 +247,7 @@ func TestStoredOAuthBindingsAreNamespaceScoped(t *testing.T) {
 		return agents.Principal{Namespace: r.Header.Get("Subject")}, nil
 	}))
 	for _, namespace := range []string{"alice", "bob"} {
-		statuses, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: namespace})
+		statuses, tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: namespace})
 		require.NoError(t, err)
 		require.Empty(t, tools)
 		require.Equal(t, agents.ToolsetErrorAuth, statuses[0].Kind)
@@ -262,7 +262,7 @@ func TestStoredOAuthBindingsAreNamespaceScoped(t *testing.T) {
 	// Shared authorization setup does not force public servers to use OAuth.
 	public := catalogConfig("public", catalogServer(t, "public"))
 	require.NoError(t, store.Put(t.Context(), "", public))
-	statuses, tools, err := client.ListTools(t.Context(), agents.Scope{Namespace: "alice"})
+	statuses, tools, err := client.ListTools(t.Context(), agents.Principal{Namespace: "alice"})
 	require.NoError(t, err)
 	require.Len(t, tools, 3)
 	require.Len(t, statuses, 2)

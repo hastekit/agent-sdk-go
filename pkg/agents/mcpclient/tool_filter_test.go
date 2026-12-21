@@ -60,13 +60,13 @@ func TestListToolsExcludesToolsWithAndWithoutCache(t *testing.T) {
 			client := cachingClient(t, url, cache,
 				withToolFilter(ToolFilter{Exclude: []string{"echo"}}), withToolPrefix("xyz__"))
 			for range 2 {
-				tools, err := client.ListTools(context.Background(), agents.Scope{Namespace: "default"})
+				tools, err := client.ListTools(context.Background(), agents.Principal{Namespace: "default"})
 				require.NoError(t, err)
 				assert.Empty(t, tools)
 			}
 
 			unfiltered := cachingClient(t, url, cache)
-			tools, err := unfiltered.ListTools(context.Background(), agents.Scope{Namespace: "default"})
+			tools, err := unfiltered.ListTools(context.Background(), agents.Principal{Namespace: "default"})
 			require.NoError(t, err)
 			assert.Equal(t, []string{"echo"}, exposedNames(tools), "exclusions must not remove cached schemas")
 			if cached {

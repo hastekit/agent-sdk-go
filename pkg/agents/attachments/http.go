@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // URL returns the same-origin HTTP representation of a reference.
@@ -98,12 +100,12 @@ type HTTPFile struct {
 // namespaceOf reports the namespace a request may read and write, from whatever
 // authenticated it; a request it cannot place is refused. maxBytes defaults to
 // 20 MiB.
-func NewHTTPHandler(store UploadStore, maxBytes int64, namespaceOf func(*http.Request) (string, error)) http.Handler {
+func NewHTTPHandler(store UploadStore, maxBytes int64, principalOf func(*http.Request) (principal.Principal, error)) http.Handler {
 	if maxBytes <= 0 {
 		maxBytes = 20 << 20
 	}
-	if namespaceOf == nil {
-		namespaceOf = func(*http.Request) (string, error) { return "", ErrDenied }
+	if principalOf == nil {
+		principalOf = func(*http.Request) (principal.Principal, error) { return principal.Principal{}, ErrDenied }
 	}
 	mux := http.NewServeMux()
 	fail := func(w http.ResponseWriter, err error) {
@@ -121,7 +123,7 @@ func NewHTTPHandler(store UploadStore, maxBytes int64, namespaceOf func(*http.Re
 		http.Error(w, http.StatusText(status), status)
 	}
 	upload := func(w http.ResponseWriter, r *http.Request) {
-		namespace, err := namespaceOf(r)
+		who, err := principalOf(r)
 		if err != nil {
 			fail(w, err)
 			return
@@ -176,12 +178,12 @@ func NewHTTPHandler(store UploadStore, maxBytes int64, namespaceOf func(*http.Re
 			fail(w, err)
 			return
 		}
-		ref, err := store.Put(r.Context(), namespace, sessionID, Upload{Filename: header.Filename, MediaType: mediaType, Content: f})
+		ref, err := store.Put(r.Context(), who, sessionID, Upload{Filename: header.Filename, MediaType: mediaType, Content: f})
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		d, err := store.Lookup(r.Context(), namespace, ref.SessionID, ref)
+		d, err := store.Lookup(r.Context(), who, ref.SessionID, ref)
 		if err != nil {
 			fail(w, err)
 			return
@@ -198,7 +200,7 @@ func NewHTTPHandler(store UploadStore, maxBytes int64, namespaceOf func(*http.Re
 	mux.HandleFunc("POST /attachments", upload)
 	mux.HandleFunc("POST /attachments/{$}", upload)
 	mux.HandleFunc("GET /attachments/{id}", func(w http.ResponseWriter, r *http.Request) {
-		namespace, err := namespaceOf(r)
+		who, err := principalOf(r)
 		if err != nil {
 			fail(w, err)
 			return
@@ -211,9 +213,9 @@ func NewHTTPHandler(store UploadStore, maxBytes int64, namespaceOf func(*http.Re
 				fail(w, ErrInvalid)
 				return
 			}
-			d, err = reader.LookupReference(r.Context(), namespace, ref)
+			d, err = reader.LookupReference(r.Context(), who, ref)
 		} else {
-			d, err = store.Lookup(r.Context(), namespace, ref.SessionID, ref)
+			d, err = store.Lookup(r.Context(), who, ref.SessionID, ref)
 		}
 		if err != nil {
 			fail(w, err)

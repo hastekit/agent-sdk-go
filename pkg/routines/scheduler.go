@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 )
 
 // ErrSchedulerOwned means another scheduler already owns the state backend.
@@ -27,13 +28,14 @@ var ErrSchedulerLeaseLost = errors.New("scheduler backend ownership lost")
 // backend. Stop and await Run before closing dependencies.
 type Scheduler interface {
 	Run(context.Context) error
-	Status(context.Context, string, string) (RoutineState, error)
+	// Status returns the state of a routine in who's namespace.
+	Status(ctx context.Context, who principal.Principal, id string) (RoutineState, error)
 	// RunNow queues an enabled routine without changing its scheduled occurrence.
-	RunNow(context.Context, string, string) (Run, error)
+	RunNow(ctx context.Context, who principal.Principal, id string) (Run, error)
 	// StopRun stops the routine's running occurrence, which is then recorded
 	// as stopped; later occurrences are unaffected. ErrNotRunning when none is
 	// running.
-	StopRun(context.Context, string, string) (Run, error)
+	StopRun(ctx context.Context, who principal.Principal, id string) (Run, error)
 }
 
 type SchedulerConfig struct {
@@ -229,13 +231,13 @@ func (e *schedulerEngine) run(ctx context.Context) error {
 	}
 	done := make(chan completion, e.config.Concurrency)
 	reconcile := func() error {
-		definitions, err := e.service.store.List(ctx, "")
+		definitions, err := e.service.store.List(ctx, principal.Principal{})
 		if err != nil {
 			return err
 		}
 		present := map[string]bool{}
 		for _, r := range definitions {
-			k := key(r.Namespace, r.ID)
+			k := key(r.Principal.Namespace, r.ID)
 			present[k] = true
 			if old, ok := rows[k]; ok && old.Routine.Version == r.Version {
 				continue
@@ -285,7 +287,7 @@ func (e *schedulerEngine) run(ctx context.Context) error {
 			}
 			// Recheck definitions immediately before dispatch. A concurrent edit can
 			// still race execution; the next reconciliation cancels that older run.
-			current, err := e.service.store.Get(ctx, r.Routine.Namespace, r.Routine.ID)
+			current, err := e.service.store.Get(ctx, r.Routine.Principal, r.Routine.ID)
 			if errors.Is(err, ErrNotFound) {
 				continue
 			}
@@ -331,7 +333,7 @@ func (e *schedulerEngine) run(ctx context.Context) error {
 		if err := reqCtx.Err(); err != nil {
 			return Run{}, err
 		}
-		definition, err := e.service.Get(reqCtx, ns, id)
+		definition, err := e.service.Get(reqCtx, principal.Principal{Namespace: ns}, id)
 		if err != nil {
 			return Run{}, err
 		}
@@ -554,7 +556,8 @@ func (s *LocalScheduler) Run(ctx context.Context) (err error) {
 	defer func() { err = errors.Join(err, release()) }()
 	return s.engine.run(ctx)
 }
-func (s *LocalScheduler) Status(ctx context.Context, ns, id string) (RoutineState, error) {
+func (s *LocalScheduler) Status(ctx context.Context, who principal.Principal, id string) (RoutineState, error) {
+	ns := who.Namespace
 	if s.stateStore == nil {
 		return RoutineState{}, errors.New("local scheduler requires a persistent state store")
 	}
@@ -563,18 +566,18 @@ func (s *LocalScheduler) Status(ctx context.Context, ns, id string) (RoutineStat
 
 var _ Scheduler = (*LocalScheduler)(nil)
 
-func (s *LocalScheduler) StopRun(ctx context.Context, ns, id string) (Run, error) {
-	return stopRunning(ctx, s.engine.service, s.Status, ns, id)
+func (s *LocalScheduler) StopRun(ctx context.Context, who principal.Principal, id string) (Run, error) {
+	return stopRunning(ctx, s.engine.service, s.Status, who, id)
 }
 
 // stopRunning asks the executor to stop the routine's running occurrence. The
 // scheduler running it records the outcome when the attempt returns.
-func stopRunning(ctx context.Context, service *Service, status func(context.Context, string, string) (RoutineState, error), ns, id string) (Run, error) {
-	r, err := service.Get(ctx, ns, id)
+func stopRunning(ctx context.Context, service *Service, status func(context.Context, principal.Principal, string) (RoutineState, error), who principal.Principal, id string) (Run, error) {
+	r, err := service.Get(ctx, who, id)
 	if err != nil {
 		return Run{}, err
 	}
-	state, err := status(ctx, ns, id)
+	state, err := status(ctx, who, id)
 	if errors.Is(err, ErrNotFound) {
 		return Run{}, ErrNotRunning
 	}
@@ -595,6 +598,7 @@ func stopRunning(ctx context.Context, service *Service, status func(context.Cont
 	return run, nil
 }
 
-func (s *LocalScheduler) RunNow(ctx context.Context, ns, id string) (Run, error) {
+func (s *LocalScheduler) RunNow(ctx context.Context, who principal.Principal, id string) (Run, error) {
+	ns := who.Namespace
 	return s.engine.runNow(ctx, ns, id)
 }

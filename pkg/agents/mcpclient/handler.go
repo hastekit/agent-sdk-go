@@ -20,7 +20,7 @@ type handlerOptions struct {
 
 // WithPrincipalResolver names who a request acts for and their namespace, as
 // the agent runs that use these connectors name them, so a Store or
-// CredentialProvider sees the same scope when a user connects as when a run
+// CredentialProvider sees the same principal when a user connects as when a run
 // connects. Grants are kept under the principal's namespace. Never derive it
 // from an untrusted query parameter or request body; an error, or an empty
 // namespace, refuses the request.
@@ -80,7 +80,7 @@ func NewHandler(client *Client, options ...HandlerOption) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.list)
 	if settings.oauth != nil {
-		oauth := &oauthHandler{provider: settings.oauth, client: h.client, scope: h.scope}
+		oauth := &oauthHandler{provider: settings.oauth, client: h.client, who: h.who}
 		mux.HandleFunc("GET /{server}/connect", oauth.connect)
 		mux.HandleFunc("GET /{server}/callback", oauth.callback)
 		mux.HandleFunc("POST /{server}/callback", oauth.complete)
@@ -93,30 +93,29 @@ type configHandler struct {
 	options handlerOptions
 }
 
-// scope is who the request acts for and their namespace, which must not be empty.
-func (h *configHandler) scope(r *http.Request) (agents.Scope, error) {
+// who is who the request acts for, whose namespace must not be empty.
+func (h *configHandler) who(r *http.Request) (agents.Principal, error) {
 	if h.options.principal == nil {
-		return agents.Scope{}, errors.New("MCP handler requires an authenticated principal resolver")
+		return agents.Principal{}, errors.New("MCP handler requires an authenticated principal resolver")
 	}
 	who, err := h.options.principal(r)
 	if err != nil {
-		return agents.Scope{}, err
+		return agents.Principal{}, err
 	}
 	if strings.TrimSpace(who.Namespace) == "" {
-		return agents.Scope{}, errors.New("MCP handler resolved an empty namespace")
+		return agents.Principal{}, errors.New("MCP handler resolved an empty namespace")
 	}
-	return agents.Scope{Principal: who, Namespace: who.Namespace}, nil
+	return who, nil
 }
 
 func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	scope, err := h.scope(r)
+	who, err := h.who(r)
 	if err != nil {
 		http.Error(w, "Unable to resolve authenticated namespace", http.StatusForbidden)
 		return
 	}
-	namespace := scope.Namespace
-	resolved, err := h.client.listServerConfigs(r.Context(), scope)
+	resolved, err := h.client.listServerConfigs(r.Context(), who)
 	if err != nil {
 		http.Error(w, "Unable to read MCP configuration", http.StatusInternalServerError)
 		return
@@ -137,7 +136,7 @@ func (h *configHandler) list(w http.ResponseWriter, r *http.Request) {
 			ReadOnly: config.Namespace == "", AlwaysOn: config.AlwaysOn, OAuth: config.Authorization != nil,
 		}
 		if h.options.oauth != nil && config.Authorization != nil {
-			_, err := h.options.oauth.store.Load(r.Context(), namespace, OAuthCredentialKey(config))
+			_, err := h.options.oauth.store.Load(r.Context(), who, OAuthCredentialKey(config))
 			connected := err == nil
 			info.Connected = &connected
 		}

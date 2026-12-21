@@ -21,7 +21,7 @@ func NewTemporalMCPClient(client agents.MCPClient, broker agents.StreamBroker, m
 
 // ListTools resolves configuration and credentials only inside the activity.
 func (c *TemporalMCPClient) ListTools(ctx context.Context, in *agents.AgentInput) (*agents.MCPListing, error) {
-	statuses, tools, err := c.client.ListTools(ctx, in.Scope(), in.MCP)
+	statuses, tools, err := c.client.ListTools(ctx, in.Principal, in.MCP)
 	if err != nil {
 		return nil, err
 	}
@@ -50,9 +50,9 @@ type temporalMCPClientProxy struct {
 	prefix string
 }
 
-func (c *temporalMCPClientProxy) ListTools(_ context.Context, scope agents.Scope, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
-	// Only the scope and selection cross the activity boundary; model messages and secrets are unnecessary.
-	input := &agents.AgentInput{Namespace: scope.Namespace, Principal: scope.Principal, ThreadID: scope.ThreadID, ConversationID: scope.ConversationID}
+func (c *temporalMCPClientProxy) ListTools(_ context.Context, who agents.Principal, selection ...agents.MCPSelection) ([]agents.ConnectorStatus, []agents.Tool, error) {
+	// Only the principal and selection cross the activity boundary; model messages and secrets are unnecessary.
+	input := &agents.AgentInput{Principal: who}
 	if len(selection) > 1 {
 		return nil, nil, errors.New("MCP listing accepts at most one selection")
 	}

@@ -274,7 +274,7 @@ func (e *Agent) PrepareMCPTools(ctx context.Context, in *AgentInput) ([]Connecto
 		return nil, nil, nil
 	}
 
-	return e.mcpClient.ListTools(ctx, in.Scope(), in.MCP)
+	return e.mcpClient.ListTools(ctx, in.Principal, in.MCP)
 }
 
 // AddHandoffs appends handoff edges to the agent after construction.
@@ -401,7 +401,6 @@ type AgentInput struct {
 	ClientTools []ClientToolDefinition `json:"client_tools,omitempty"`
 	// RunID optionally identifies this execution. History generates one when omitted.
 	RunID         string          `json:"run_id,omitempty"`
-	Namespace     string          `json:"namespace"`
 	ThreadID      string          `json:"thread_id"`
 	PreviousRunID string          `json:"previous_run_id"`
 	Message       history.Message `json:"messages"`
@@ -459,9 +458,6 @@ type AgentOutput struct {
 // (Temporal, Restate) call this directly after constructing their proxy
 // agent so it skips tracing setup.
 func (e *Agent) ExecuteWithoutTrace(ctx context.Context, in *AgentInput) (*AgentOutput, error) {
-	if err := settleNamespace(in); err != nil {
-		return nil, err
-	}
 	if e.runtime != nil {
 		return e.runtime.Run(ctx, e, in)
 	}
@@ -490,7 +486,7 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 		defer e.streamBroker.StartHeartbeat(ctx, in.StreamID)()
 	}
 
-	run, err := history.NewRun(ctx, e.history, in.Namespace, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.ConversationID), history.WithAgentName(in.owner.Name))
+	run, err := history.NewRun(ctx, e.history, in.Principal, in.ThreadID, in.PreviousRunID, history.WithGroupID(in.GroupID), history.WithParentThreadID(in.ParentThreadID), history.WithHidden(in.Hidden), history.WithRunID(in.RunID), history.WithDefaultConversationID(in.ConversationID), history.WithAgentName(in.owner.Name))
 	if err != nil {
 		return &AgentOutput{Status: agentstate.RunStatusError, RunID: ""}, err
 	}
@@ -1103,19 +1099,19 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 						ToolCall: &ToolCall{
 							FunctionCallMessage: &toolCall,
 							AgentName:           e.Name,
-							Namespace:           in.Namespace,
-							ConversationID:      in.ConversationID,
-							ThreadID:            in.ThreadID,
-							GroupID:             run.GetGroupID(), // the calling thread's group, which threads this call starts join
-							StreamID:            in.StreamID,
-							ForwardedProps:      in.ForwardedProps,
-							Context:             in.Context,
-							Principal:           in.Principal,
-							AppState:            maps.Clone(run.AppState),
-							RunState:            run.RunState.Clone(),
-							ShouldResume:        resuming,
-							ResumeMessages:      resumeMessages,
-							Progress:            e.progressReporter(in.StreamID, toolCall.CallID, toolCall.Name),
+
+							ConversationID: in.ConversationID,
+							ThreadID:       in.ThreadID,
+							GroupID:        run.GetGroupID(), // the calling thread's group, which threads this call starts join
+							StreamID:       in.StreamID,
+							ForwardedProps: in.ForwardedProps,
+							Context:        in.Context,
+							Principal:      in.Principal,
+							AppState:       maps.Clone(run.AppState),
+							RunState:       run.RunState.Clone(),
+							ShouldResume:   resuming,
+							ResumeMessages: resumeMessages,
+							Progress:       e.progressReporter(in.StreamID, toolCall.CallID, toolCall.Name),
 						},
 					})
 				}
@@ -1309,8 +1305,8 @@ func budgetReminder(remaining int) *responses.InputMessageUnion {
 // loop. The caller fills in Model, and Purpose when it is not the loop's own.
 func (e *Agent) modelCall(in *AgentInput, runID string, run *history.ConversationRunManager) *ModelCall {
 	return &ModelCall{
-		AgentName:      e.Name,
-		Namespace:      in.Namespace,
+		AgentName: e.Name,
+
 		ThreadID:       in.ThreadID,
 		ConversationID: in.ConversationID,
 		StreamID:       in.StreamID,

@@ -51,7 +51,7 @@ type ConversationPersistenceAdapter interface {
 	NewConversationID(ctx context.Context) string
 	NewRunID(ctx context.Context) string
 	Now(ctx context.Context) time.Time
-	LoadMessages(ctx context.Context, namespace string, threadID string, previousRunID string) ([]ConversationMessage, error)
+	LoadMessages(ctx context.Context, who principal.Principal, threadID string, previousRunID string) ([]ConversationMessage, error)
 	// SaveMessages assigns the group (empty selects DefaultGroupID), parent thread (empty for
 	// user-started conversations) and hidden flag to a new conversation. Implementations must
 	// preserve all three on continuations, incremental saves, and forks. A new thread joining an
@@ -60,8 +60,8 @@ type ConversationPersistenceAdapter interface {
 	// The loop saves its opening message before generation, then saves later increments under the
 	// same run ID. Append the supplied messages and replace non-nil metadata, including on saves
 	// with no new messages; preserve the run's conversation, thread, and creation time.
-	SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadID string, conversationId string, messages []Message, meta map[string]any) error
-	SaveSummary(ctx context.Context, namespace string, summary Summary) error
+	SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string, hidden bool, runId, previousRunId, threadID string, conversationId string, messages []Message, meta map[string]any) error
+	SaveSummary(ctx context.Context, who principal.Principal, summary Summary) error
 }
 
 type CommonConversationManager struct {
@@ -140,7 +140,7 @@ type ConversationRunManager struct {
 	groupID        string
 	parentThreadID string
 	hidden         bool
-	namespace      string
+	who            principal.Principal
 	conversationId string
 	runId          string
 	requestedRunID string
@@ -189,7 +189,7 @@ type ConversationRunManager struct {
 	justDrained []Message
 }
 
-func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string, threadID string, previousRunID string, options ...RunOption) (*ConversationRunManager, error) {
+func NewRun(ctx context.Context, cm *CommonConversationManager, who principal.Principal, threadID string, previousRunID string, options ...RunOption) (*ConversationRunManager, error) {
 	cr := &ConversationRunManager{
 		ConversationPersistenceAdapter: cm.ConversationPersistenceAdapter,
 		summarizer:                     cm.Summarizer,
@@ -202,7 +202,7 @@ func NewRun(ctx context.Context, cm *CommonConversationManager, namespace string
 	}
 
 	// Load messages
-	err := cr.LoadMessages(ctx, namespace, threadID, previousRunID)
+	err := cr.LoadMessages(ctx, who, threadID, previousRunID)
 	if err != nil {
 		return nil, err
 	}
@@ -643,7 +643,7 @@ func (cm *ConversationRunManager) trackRun(m Message) {
 	cm.msgIdToRunId[m.ID] = cm.runId
 }
 
-func (cm *ConversationRunManager) LoadMessages(ctx context.Context, namespace string, threadID string, previousRunID string) error {
+func (cm *ConversationRunManager) LoadMessages(ctx context.Context, who principal.Principal, threadID string, previousRunID string) error {
 	cm.threadId = threadID
 
 	if cm.ConversationPersistenceAdapter == nil {
@@ -655,7 +655,7 @@ func (cm *ConversationRunManager) LoadMessages(ctx context.Context, namespace st
 		return nil
 	}
 
-	convMessages, err := cm.ConversationPersistenceAdapter.LoadMessages(ctx, namespace, threadID, previousRunID)
+	convMessages, err := cm.ConversationPersistenceAdapter.LoadMessages(ctx, who, threadID, previousRunID)
 	if err != nil {
 		return err
 	}
@@ -686,7 +686,7 @@ func (cm *ConversationRunManager) LoadMessages(ctx context.Context, namespace st
 		cm.lastMessageMeta = make(map[string]any)
 	}
 
-	cm.namespace = namespace
+	cm.who = who
 	cm.convMessages = convMessages
 	cm.oldMessages = oldMessages
 	cm.RunState = agentstate.LoadRunStateFromMeta(cm.lastMessageMeta)
@@ -754,7 +754,7 @@ func (cm *ConversationRunManager) SaveMessages(ctx context.Context) error {
 		}
 
 		if cm.ConversationPersistenceAdapter != nil {
-			err := cm.ConversationPersistenceAdapter.SaveSummary(ctx, cm.namespace, sum)
+			err := cm.ConversationPersistenceAdapter.SaveSummary(ctx, cm.who, sum)
 			if err != nil {
 				return err
 			}
@@ -764,7 +764,7 @@ func (cm *ConversationRunManager) SaveMessages(ctx context.Context) error {
 	}
 
 	if cm.ConversationPersistenceAdapter != nil {
-		err := cm.ConversationPersistenceAdapter.SaveMessages(ctx, cm.namespace, cm.groupID, cm.parentThreadID, cm.hidden, cm.runId, cm.previousRunId, cm.threadId, cm.conversationId, cm.newMessages, meta)
+		err := cm.ConversationPersistenceAdapter.SaveMessages(ctx, cm.who, cm.groupID, cm.parentThreadID, cm.hidden, cm.runId, cm.previousRunId, cm.threadId, cm.conversationId, cm.newMessages, meta)
 		if err != nil {
 			return err
 		}

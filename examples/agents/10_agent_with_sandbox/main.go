@@ -60,7 +60,7 @@ func main() {
 				responses.UserMessage("What is the current time?"),
 			},
 		},
-		Namespace:     "default",
+		Principal:     agents.Principal{Namespace: "default"},
 		ThreadID:      "",
 		PreviousRunID: "",
 	})

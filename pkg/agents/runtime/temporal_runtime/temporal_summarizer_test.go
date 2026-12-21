@@ -39,7 +39,7 @@ func (s *recordingSummarizer) Summarize(_ context.Context, who principal.Princip
 // Through a whole workflow: the summarizer activity is handed whom the run
 // acts for, across the activity boundary, and makes its call for them.
 func TestWorkflowSummaryIsMadeForTheRunsPrincipal(t *testing.T) {
-	who := agents.Principal{ID: "ada@acme.io", Attributes: map[string]string{"tenant": "acme"}}
+	who := agents.Principal{ID: "ada@acme.io", Namespace: "tenant", Attributes: map[string]string{"tenant": "acme"}}
 	summarizer := &recordingSummarizer{}
 	options := &agents.AgentOptions{
 		Name: "Root", LLM: testutil.NewScriptedProvider(testutil.Step{Text: "the answer"}), Instruction: prompts.New("You work."),
@@ -57,7 +57,7 @@ func TestWorkflowSummaryIsMadeForTheRunsPrincipal(t *testing.T) {
 		env.RegisterWorkflowWithOptions(fn, workflow.RegisterOptions{Name: name})
 	}
 	env.ExecuteWorkflow("Root_AgentWorkflow", &agents.AgentInput{
-		Namespace: "tenant", ThreadID: "thread", Principal: who,
+		ThreadID: "thread", Principal: who,
 		Message: messages.New("user", []responses.InputMessageUnion{responses.UserMessage("hi")}),
 	})
 	require.NoError(t, env.GetWorkflowError())

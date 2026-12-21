@@ -76,16 +76,16 @@ func readResponse(params *agents.ToolCall, output string) *agents.ToolCallRespon
 type readTool struct {
 	*agents.BaseTool
 	store   Store
-	scope   agents.Scope
+	who     agents.Principal
 	enabled map[string]bool
 }
 
-func newReadTool(store Store, scope agents.Scope, skills []agents.Skill) *readTool {
+func newReadTool(store Store, who agents.Principal, skills []agents.Skill) *readTool {
 	enabled := make(map[string]bool, len(skills))
 	for _, skill := range skills {
 		enabled[skill.Name] = true
 	}
-	return &readTool{BaseTool: readToolDescriptor(), store: store, scope: scope, enabled: enabled}
+	return &readTool{BaseTool: readToolDescriptor(), store: store, who: who, enabled: enabled}
 }
 
 func (t *readTool) Execute(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
@@ -99,7 +99,7 @@ func (t *readTool) Execute(ctx context.Context, call *agents.ToolCall) (*agents.
 	if in.File != "" && (!fs.ValidPath(in.File) || strings.Contains(in.File, "\\")) {
 		return nil, fmt.Errorf("skill %q: invalid file path %q", in.Name, in.File)
 	}
-	content, err := t.store.ReadSkill(ctx, t.scope, in.Name, in.File)
+	content, err := t.store.ReadSkill(ctx, t.who, in.Name, in.File)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/constants"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
+	"github.com/hastekit/agent-sdk-go/pkg/principal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,11 +48,11 @@ func TestRepliesRecordTheirGeneration(t *testing.T) {
 	a := newScriptedAgent("test", llm, manager, streambroker.NewMemoryStreamBroker(), nil, nil)
 
 	for _, text := range []string{"one", "two", "three"} {
-		_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", Message: userMessage(text)})
+		_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", Message: userMessage(text)})
 		require.NoError(t, err)
 	}
 
-	rows, err := persistence.LoadTranscript(ctx, "ns", "thread")
+	rows, err := persistence.LoadTranscript(ctx, principal.Principal{Namespace: "ns"}, "thread")
 	require.NoError(t, err)
 	var gens []*history.Message
 	for _, row := range rows {
@@ -82,10 +83,10 @@ func TestReplyReasoningNamesItsProvider(t *testing.T) {
 	sig := "claude-signature"
 	resp.Output = append([]responses.OutputMessageUnion{{OfReasoning: &responses.ReasoningMessage{ID: "rs_1", EncryptedContent: &sig}}}, resp.Output...)
 	a := newScriptedAgent("test", &scriptedLLM{script: []*responses.Response{resp}}, manager, streambroker.NewMemoryStreamBroker(), nil, nil)
-	_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Namespace: "ns", ThreadID: "thread", Message: userMessage("hi")})
+	_, err := a.ExecuteLocal(ctx, &agents.AgentInput{Principal: agents.Principal{Namespace: "ns"}, ThreadID: "thread", Message: userMessage("hi")})
 	require.NoError(t, err)
 
-	rows, err := persistence.LoadTranscript(ctx, "ns", "thread")
+	rows, err := persistence.LoadTranscript(ctx, principal.Principal{Namespace: "ns"}, "thread")
 	require.NoError(t, err)
 	var tagged []string
 	for _, row := range rows {

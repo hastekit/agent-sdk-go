@@ -34,7 +34,7 @@ func TestInputMessage_TheTurnThatOpenedTheRunIsOnTheStream(t *testing.T) {
 	agent := agents.NewAgent(&agents.AgentOptions{Name: "main"}).WithLLM(llm)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-input",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-input",
 		StreamID: agents.StreamIDForThread("test", "thread-input"),
 		Message:  userMessage("hello"),
 	})
@@ -91,7 +91,7 @@ func TestInputMessage_ASteeringTurnIsAnnouncedWhereItWasPickedUp(t *testing.T) {
 	agent := newScriptedAgent("main", llm, nil, broker, []agents.Tool{gather}, nil)
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-steer", StreamID: streamID,
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-steer", StreamID: streamID,
 		Message: userMessage("start working"),
 	})
 	require.NoError(t, err)
@@ -129,7 +129,7 @@ func enqueueDuringFirstCall(t *testing.T, opts *agents.AgentOptions, scripted *s
 			}})))
 	}})
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-final-call", StreamID: streamID,
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-final-call", StreamID: streamID,
 		Message: userMessage("start working"),
 	})
 	require.NoError(t, err)
@@ -197,7 +197,7 @@ func TestSteering_AStopWinsOverAQueuedTurn(t *testing.T) {
 		require.NoError(t, broker.Stop(ctx, streamID))
 	}})
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-stop-final-call", StreamID: streamID,
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-stop-final-call", StreamID: streamID,
 		Message: userMessage("start working"),
 	})
 	require.NoError(t, err)
@@ -226,7 +226,7 @@ func TestInputMessage_ABackgroundResultIsNotAnnouncedAsATurn(t *testing.T) {
 	delivery.BackgroundTaskID = "task-1"
 
 	handle, err := agent.Execute(context.Background(), &agents.AgentInput{
-		Namespace: "test", ThreadID: "thread-bg-input",
+		Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-bg-input",
 		StreamID: agents.StreamIDForThread("test", "thread-bg-input"),
 		Message:  delivery,
 	})
