@@ -173,6 +173,15 @@ func InvokeModelCall(ctx context.Context, provider llm.Provider, call *ModelCall
 	} else {
 		stream, err = provider.NewStreamingResponses(attemptCtx, &prepared)
 	}
+	if declined, ok := llm.AsDeclined(err); ok && publish != nil {
+		// The reply stands in for the model's, so it streams like one.
+		reply := ModelCallText(declined.Reply)
+		if state, ok := attemptCtx.Value(modelPublicationKey{}).(*atomic.Bool); ok {
+			state.Store(true)
+		}
+		publishReplyText(reply, publish)
+		return reply, nil
+	}
 	if err != nil {
 		return nil, err
 	}
