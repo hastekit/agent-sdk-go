@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
@@ -515,6 +516,12 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 		in.ConversationID = id
 	}
 
+	// Every record logged from here on says which run it belongs to.
+	ctx = withRunLog(ctx, in.owner.Name, runId, in)
+	started := time.Now()
+	slog.InfoContext(ctx, "agent run started", slog.String("previous_run_id", in.PreviousRunID))
+	defer func() { logRunEnd(ctx, output, executionErr, run.RunState.Usage, time.Since(started)) }()
+
 	// The run's trace id comes from the ambient span (an externally-provided
 	// invoke_agent span, or the surrounding workflow span) and is echoed in the
 	// run.* chunks for client correlation.
@@ -589,6 +596,7 @@ func (e *Agent) ExecuteLocal(ctx context.Context, in *AgentInput) (output *Agent
 	// handoff target's own entry point.
 	if e.stickyHandoff {
 		if target := e.stickyHandoffTarget(run.RunState.LastAgentName); target != nil {
+			slog.InfoContext(ctx, "run resumes in the agent it was handed off to", slog.String("to_agent", target.Name))
 			return target.ExecuteWithRun(ctx, in, run)
 		}
 	}
@@ -746,6 +754,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		if in.StreamID != "" && e.streamBroker != nil && !run.RunState.IsComplete() {
 			stopped, _ := e.streamBroker.IsStopped(context.Background(), in.StreamID)
 			if stopped {
+				slog.InfoContext(ctx, "run stopped by request", slog.Int("unanswered_tool_calls", len(run.RunState.PendingToolCalls)+len(run.RunState.ToolsAwaitingApproval)))
 				// The LLM may have already requested tool calls that we never
 				// got to execute (pending immediate calls, or calls parked
 				// awaiting approval). Their function_call messages are already
@@ -825,7 +834,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 
 		case agentstate.StepCallLLM:
 			// A summary made on the way is made for whom the run acts.
-			convMessages, err := run.GetMessages(ctx, e.Name, in.Principal, summarizationObserver(e, publish, runId, summarizationAuto))
+			convMessages, err := run.GetMessages(ctx, e.Name, in.Principal, summarizationObserver(ctx, e, publish, runId, summarizationAuto))
 			if err != nil {
 				return &AgentOutput{Status: agentstate.RunStatusError, RunID: runId}, err
 			}
@@ -834,7 +843,10 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			// folded in. Reported here rather than where it was queued: it can
 			// sit on the queue through several tool calls, and a client told
 			// earlier would place it before work that in fact came first.
-			publishInputMessages(publish, run.TakeSteeredMessages()...)
+			if steered := run.TakeSteeredMessages(); len(steered) > 0 {
+				slog.InfoContext(ctx, "run took in messages sent while it worked", slog.Int("messages", len(steered)))
+				publishInputMessages(publish, steered...)
+			}
 
 			if reminder := budgetReminder(e.maxLoops - run.RunState.LoopIteration); reminder != nil {
 				convMessages = append(convMessages, *reminder)
@@ -1036,6 +1048,7 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 							toolResults[i] = toolResponse(toolCall, "Transferred to agent")
 
 							handoffFn = func() (*AgentOutput, error) {
+								slog.InfoContext(ctx, "run handed off to another agent", slog.String("to_agent", handoff.Name))
 								return handoff.Agent.ExecuteWithRun(ctx, in, run)
 							}
 							break
@@ -1242,6 +1255,8 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			e.durableStep.Do(func() {
 				e.runPaused(ctx, in.StreamID, runId, run.RunState)
 			})
+			slog.InfoContext(ctx, "run paused for the client", slog.Int("awaiting_approval", len(run.RunState.ToolsAwaitingApproval)),
+				slog.Int("interrupts", len(run.RunState.PendingInterrupts())))
 
 			return &AgentOutput{
 				RunID:      runId,

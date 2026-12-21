@@ -73,4 +73,7 @@ type CompletionUsagePromptTokensDetails struct {
 	AudioTokens int64 `json:"audio_tokens"`
 	// Cached tokens present in the prompt.
 	CachedTokens int64 `json:"cached_tokens"`
+	// Prompt tokens written to the cache, as gateways in front of Anthropic
+	// report them; OpenAI itself does not.
+	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
 }

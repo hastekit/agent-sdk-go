@@ -27,8 +27,8 @@ type ConverseUsage struct {
 }
 
 // nativeUsage normalizes Converse token accounting onto the native Usage
-// contract, where InputTokens is the whole prompt and CachedTokens a subset of
-// it.
+// contract, where InputTokens is the whole prompt and CachedTokens and
+// CacheWriteTokens subsets of it.
 //
 // Converse uses split cache accounting for every model family: inputTokens
 // counts only the tokens that were neither read from nor written to the cache,
@@ -51,6 +51,7 @@ func nativeUsage(u ConverseUsage) *responses.Usage {
 		TotalTokens:  input + u.OutputTokens,
 	}
 	out.InputTokensDetails.CachedTokens = u.CacheReadInputTokens
+	out.InputTokensDetails.CacheWriteTokens = u.CacheWriteInputTokens
 
 	return out
 }

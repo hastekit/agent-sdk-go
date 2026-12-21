@@ -1,6 +1,7 @@
 package openaicompat
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/bytedance/sonic"
@@ -78,6 +79,38 @@ func TestUsageDeepSeekCacheSpelling(t *testing.T) {
 	}
 	if out.TotalTokens != 210 {
 		t.Errorf("total = %d, want 210 (derived when the provider omits it)", out.TotalTokens)
+	}
+}
+
+// Gateways in front of Anthropic report the prompt tokens written to the cache
+// in prompt_tokens_details, under either of LiteLLM's spellings.
+func TestUsageCacheWriteTokens(t *testing.T) {
+	for _, body := range []string{
+		`{"prompt_tokens":10000,"completion_tokens":200,"prompt_tokens_details":{"cached_tokens":6000,"cache_write_tokens":3500}}`,
+		`{"prompt_tokens":10000,"completion_tokens":200,"prompt_tokens_details":{"cached_tokens":6000,"cache_creation_tokens":3500}}`,
+	} {
+		var usage Usage
+		if err := json.Unmarshal([]byte(body), &usage); err != nil {
+			t.Fatal(err)
+		}
+		out := usage.ToNativeUsage()
+		if out.InputTokens != 10000 || out.InputTokensDetails.CachedTokens != 6000 || out.InputTokensDetails.CacheWriteTokens != 3500 {
+			t.Errorf("%s: usage = %+v, want 10000 input with 6000 cached and 3500 written", body, out)
+		}
+	}
+}
+
+// LiteLLM breaks the writes down by TTL in Anthropic's names.
+func TestUsageCacheWritesByTTL(t *testing.T) {
+	var usage Usage
+	body := `{"prompt_tokens":10000,"completion_tokens":200,"prompt_tokens_details":{"cached_tokens":6000,"cache_write_tokens":3500,` +
+		`"cache_creation_token_details":{"ephemeral_5m_input_tokens":100,"ephemeral_30m_input_tokens":200,"ephemeral_1h_input_tokens":1200,"ephemeral_12h_input_tokens":2000}}}`
+	if err := json.Unmarshal([]byte(body), &usage); err != nil {
+		t.Fatal(err)
+	}
+	got := usage.ToNativeUsage().InputTokensDetails.CacheWriteTokensDetails
+	if want := (responses.CacheWriteTokensDetails{TTL5mTokens: 100, TTL30mTokens: 200, TTL1hTokens: 1200, TTL12hTokens: 2000}); got != want {
+		t.Errorf("cache writes by TTL = %+v, want %+v", got, want)
 	}
 }
 

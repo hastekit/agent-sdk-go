@@ -152,15 +152,21 @@ type ChunkMessageData struct {
 }
 
 type ChunkMessageUsage struct {
-	InputTokens              int `json:"input_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-	OutputTokens             int `json:"output_tokens"`
-	CacheCreation            *struct {
-		Ephemeral5MInputTokens int `json:"ephemeral_5m_input_tokens"`
-		Ephemeral1HInputTokens int `json:"ephemeral_1h_input_tokens"`
-	} `json:"cache_creation,omitempty"`
-	ServiceTier string `json:"service_tier"`
+	InputTokens              int            `json:"input_tokens"`
+	CacheCreationInputTokens int            `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int            `json:"cache_read_input_tokens"`
+	OutputTokens             int            `json:"output_tokens"`
+	CacheCreation            *CacheCreation `json:"cache_creation,omitempty"`
+	ServiceTier              string         `json:"service_tier"`
+}
+
+// CacheCreation breaks cache_creation_input_tokens down by the lifetime of the
+// entries written.
+type CacheCreation struct {
+	Ephemeral5MInputTokens  int `json:"ephemeral_5m_input_tokens"`
+	Ephemeral30MInputTokens int `json:"ephemeral_30m_input_tokens,omitempty"`
+	Ephemeral1HInputTokens  int `json:"ephemeral_1h_input_tokens"`
+	Ephemeral12HInputTokens int `json:"ephemeral_12h_input_tokens,omitempty"`
 }
 
 type ChunkContentBlock[T any] struct {

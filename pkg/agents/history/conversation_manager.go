@@ -839,6 +839,12 @@ func (cm *ConversationRunManager) accumulateUsage(usage *responses.Usage) {
 	cm.RunState.Usage.InputTokens += usage.InputTokens
 	cm.RunState.Usage.OutputTokens += usage.OutputTokens
 	cm.RunState.Usage.InputTokensDetails.CachedTokens += usage.InputTokensDetails.CachedTokens
+	cm.RunState.Usage.InputTokensDetails.CacheWriteTokens += usage.InputTokensDetails.CacheWriteTokens
+	total, add := &cm.RunState.Usage.InputTokensDetails.CacheWriteTokensDetails, usage.InputTokensDetails.CacheWriteTokensDetails
+	total.TTL5mTokens += add.TTL5mTokens
+	total.TTL30mTokens += add.TTL30mTokens
+	total.TTL1hTokens += add.TTL1hTokens
+	total.TTL12hTokens += add.TTL12hTokens
 	cm.RunState.Usage.OutputTokensDetails.ReasoningTokens += usage.OutputTokensDetails.ReasoningTokens
 	cm.RunState.Usage.TotalTokens += usage.TotalTokens
 }

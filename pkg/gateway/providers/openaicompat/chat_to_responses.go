@@ -75,8 +75,9 @@ func messageToNativeOutput(msg Message) []responses.OutputMessageUnion {
 }
 
 // ToNativeUsage normalizes chat completion token accounting onto the native
-// contract: InputTokens is the whole prompt and CachedTokens is the subset of
-// it served from cache (see responses.Usage).
+// contract: InputTokens is the whole prompt, CachedTokens the subset of it
+// served from cache and CacheWriteTokens the subset written to it (see
+// responses.Usage).
 func (u *Usage) ToNativeUsage() *responses.Usage {
 	if u == nil {
 		return nil
@@ -95,6 +96,15 @@ func (u *Usage) ToNativeUsage() *responses.Usage {
 	switch {
 	case u.PromptTokensDetails != nil:
 		out.InputTokensDetails.CachedTokens = u.PromptTokensDetails.CachedTokens
+		out.InputTokensDetails.CacheWriteTokens = max(u.PromptTokensDetails.CacheWriteTokens, u.PromptTokensDetails.CacheCreationTokens)
+		if d := u.PromptTokensDetails.CacheCreationTokenDetails; d != nil {
+			out.InputTokensDetails.CacheWriteTokensDetails = responses.CacheWriteTokensDetails{
+				TTL5mTokens:  d.Ephemeral5MInputTokens,
+				TTL30mTokens: d.Ephemeral30MInputTokens,
+				TTL1hTokens:  d.Ephemeral1HInputTokens,
+				TTL12hTokens: d.Ephemeral12HInputTokens,
+			}
+		}
 	case u.PromptCacheHitTokens > 0:
 		out.InputTokensDetails.CachedTokens = u.PromptCacheHitTokens
 	}

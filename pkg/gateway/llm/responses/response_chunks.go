@@ -1047,7 +1047,9 @@ type ChunkCodeInterpreterCall[T any] struct {
 type ChunkResponseUsage struct {
 	InputTokens        int `json:"input_tokens"`
 	InputTokensDetails struct {
-		CachedTokens int `json:"cached_tokens"`
+		CachedTokens            int                     `json:"cached_tokens"`
+		CacheWriteTokens        int                     `json:"cache_write_tokens,omitempty"`
+		CacheWriteTokensDetails CacheWriteTokensDetails `json:"cache_write_tokens_details,omitzero"`
 	} `json:"input_tokens_details"`
 	OutputTokens        int `json:"output_tokens"`
 	OutputTokensDetails struct {

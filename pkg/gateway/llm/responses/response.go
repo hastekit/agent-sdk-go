@@ -218,6 +218,11 @@ func (u *OutputContentUnion) MarshalJSON() ([]byte, error) {
 //   - InputTokens is the *entire* prompt, cached portions included.
 //   - InputTokensDetails.CachedTokens is a *subset* of InputTokens — the part
 //     served from a prompt cache. It is never additional to it.
+//   - InputTokensDetails.CacheWriteTokens is the part of InputTokens written to
+//     the prompt cache: also a subset, apart from CachedTokens. Providers that
+//     price cache writes apart (Anthropic, Bedrock) report it; others leave 0.
+//     CacheWriteTokensDetails breaks it down by how long the entries live,
+//     where the provider says; writes it does not place are in no TTL.
 //   - TotalTokens == InputTokens + OutputTokens.
 //
 // The subset rule matters: callers gauge how full the context window is from
@@ -227,13 +232,30 @@ func (u *OutputContentUnion) MarshalJSON() ([]byte, error) {
 type Usage struct {
 	InputTokens        int `json:"input_tokens"`
 	InputTokensDetails struct {
-		CachedTokens int `json:"cached_tokens"`
+		CachedTokens            int                     `json:"cached_tokens"`
+		CacheWriteTokens        int                     `json:"cache_write_tokens,omitempty"`
+		CacheWriteTokensDetails CacheWriteTokensDetails `json:"cache_write_tokens_details,omitzero"`
 	} `json:"input_tokens_details"`
 	OutputTokens        int `json:"output_tokens"`
 	OutputTokensDetails struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
 	TotalTokens int `json:"total_tokens"`
+}
+
+// CacheWriteTokensDetails breaks cache writes down by the lifetime of the
+// entries written, named as OpenAI-style usage names them (ttl_30m_tokens,
+// ttl_12h_tokens).
+type CacheWriteTokensDetails struct {
+	TTL5mTokens  int `json:"ttl_5m_tokens,omitempty"`
+	TTL30mTokens int `json:"ttl_30m_tokens,omitempty"`
+	TTL1hTokens  int `json:"ttl_1h_tokens,omitempty"`
+	TTL12hTokens int `json:"ttl_12h_tokens,omitempty"`
+}
+
+// Total is the writes the details place.
+func (d CacheWriteTokensDetails) Total() int {
+	return d.TTL5mTokens + d.TTL30mTokens + d.TTL1hTokens + d.TTL12hTokens
 }
 
 func NewOutputItemMessageID() string {
