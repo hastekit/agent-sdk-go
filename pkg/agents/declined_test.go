@@ -2,10 +2,12 @@ package agents_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/agents/agentstate"
+	"github.com/hastekit/agent-sdk-go/pkg/agents/streambroker"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/stretchr/testify/require"
@@ -38,4 +40,49 @@ func TestDeclinedCallModelReturnsTheError(t *testing.T) {
 	declined, ok := llm.AsDeclined(err)
 	require.True(t, ok, "err = %v", err)
 	require.Contains(t, declined.Reply, "AI credits")
+}
+
+// decliningProvider is a gateway whose middleware declines every request.
+type decliningProvider struct{ llm.Provider }
+
+func (decliningProvider) NewStreamingResponses(context.Context, *responses.Request) (chan *responses.ResponseChunk, error) {
+	return nil, &llm.DeclinedError{Reply: "This account has run out of AI credits."}
+}
+
+// A declined turn's reply reaches the stream as a message, not only the
+// transcript, so a client watching the run sees it.
+func TestDeclinedTurnStreamsItsReply(t *testing.T) {
+	broker := streambroker.NewMemoryStreamBroker()
+	agent := agents.NewAgent(&agents.AgentOptions{Name: "main", StreamBroker: broker}).WithLLM(agents.WrapLLM(decliningProvider{}))
+
+	out := runAgent(t, agent, &agents.AgentInput{Principal: agents.Principal{Namespace: "test"}, ThreadID: "thread-declined-stream", StreamID: "stream-declined", Message: userMessage("hi")})
+	requireStatus(t, out, agentstate.RunStatusCompleted)
+
+	chunks, err := broker.Subscribe(context.Background(), "stream-declined")
+	require.NoError(t, err)
+	var streamed strings.Builder
+	var opened, closed string
+	for chunk := range chunks {
+		switch {
+		case chunk.OfOutputItemAdded != nil && chunk.OfOutputItemAdded.Item.Type == "message":
+			opened = chunk.OfOutputItemAdded.Item.Id
+		case chunk.OfOutputTextDelta != nil:
+			streamed.WriteString(chunk.OfOutputTextDelta.Delta)
+		case chunk.OfOutputItemDone != nil && chunk.OfOutputItemDone.Item.Type == "message":
+			closed = chunk.OfOutputItemDone.Item.Id
+		}
+	}
+	require.Equal(t, "This account has run out of AI credits.", streamed.String())
+	require.NotEmpty(t, opened)
+	require.Equal(t, opened, closed)
+	require.Contains(t, requestText(t, &responses.Request{Input: responses.InputUnion{OfInputMessageList: out.Output}}), "run out of AI credits")
+}
+
+// A declined call outside the loop streams nothing and returns the error.
+func TestDeclinedCallModelStreamsNothing(t *testing.T) {
+	published := 0
+	_, err := agents.InvokeModelCall(t.Context(), decliningProvider{}, &agents.ModelCall{Purpose: "summary"}, &responses.Request{}, func(*responses.ResponseChunk) { published++ })
+	_, ok := llm.AsDeclined(err)
+	require.True(t, ok, "err = %v", err)
+	require.Zero(t, published)
 }

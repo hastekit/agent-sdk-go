@@ -103,6 +103,32 @@ func ModelCallText(text string) *responses.Response {
 	}
 }
 
+// publishReplyText streams reply's messages with the chunks a model's message
+// streams as.
+func publishReplyText(reply *responses.Response, publish func(*responses.ResponseChunk)) {
+	for _, out := range reply.Output {
+		msg := out.OfOutputMessage
+		if msg == nil || msg.Content == nil {
+			continue
+		}
+		item := responses.ChunkOutputItemData{Type: "message", Id: msg.ID, Role: msg.Role}
+		publish(&responses.ResponseChunk{
+			OfOutputItemAdded: &responses.ChunkOutputItem[constants.ChunkTypeOutputItemAdded]{Item: item},
+		})
+		for _, part := range *msg.Content {
+			if part.OfOutputText == nil {
+				continue
+			}
+			publish(&responses.ResponseChunk{
+				OfOutputTextDelta: &responses.ChunkOutputText[constants.ChunkTypeOutputTextDelta]{ItemId: msg.ID, Delta: part.OfOutputText.Text},
+			})
+		}
+		publish(&responses.ResponseChunk{
+			OfOutputItemDone: &responses.ChunkOutputItem[constants.ChunkTypeOutputItemDone]{Item: item},
+		})
+	}
+}
+
 // WrapModelCall chains the middleware around next. The first middleware is
 // outermost; nil entries are skipped.
 func WrapModelCall(middlewares []ModelCallMiddleware, next ModelCallFunc) ModelCallFunc {
