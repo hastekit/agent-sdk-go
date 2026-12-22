@@ -16,7 +16,8 @@ func NativeRequestToRequest(in *transcription2.Request) *Request {
 	return &Request{*in}
 }
 
-// Response represents the OpenAI transcription API response (verbose_json format)
+// Response is the OpenAI transcription response, in json or verbose_json format.
+// Only verbose_json has the language, duration, words and segments.
 type Response struct {
 	Task     string    `json:"task"`
 	Language string    `json:"language"`
@@ -24,6 +25,17 @@ type Response struct {
 	Text     string    `json:"text"`
 	Words    []Word    `json:"words,omitempty"`
 	Segments []Segment `json:"segments,omitempty"`
+	Usage    *Usage    `json:"usage,omitempty"`
+}
+
+// Usage is what the call is billed on: the audio's length (type "duration")
+// or tokens (type "tokens"), depending on the model.
+type Usage struct {
+	Type         string  `json:"type"`
+	Seconds      float64 `json:"seconds,omitempty"`
+	InputTokens  int     `json:"input_tokens,omitempty"`
+	OutputTokens int     `json:"output_tokens,omitempty"`
+	TotalTokens  int     `json:"total_tokens,omitempty"`
 }
 
 type Word struct {
@@ -45,13 +57,28 @@ type Segment struct {
 }
 
 func (r *Response) ToNativeResponse() *transcription2.Response {
-	lang := r.Language
-	dur := r.Duration
+	resp := &transcription2.Response{Text: r.Text}
 
-	resp := &transcription2.Response{
-		Text:     r.Text,
-		Language: &lang,
-		Duration: &dur,
+	if r.Language != "" {
+		lang := r.Language
+		resp.Language = &lang
+	}
+
+	duration := r.Duration
+	if u := r.Usage; u != nil {
+		if duration == 0 {
+			duration = u.Seconds
+		}
+		if u.TotalTokens > 0 {
+			resp.Usage = &transcription2.Usage{
+				PromptTokens:     u.InputTokens,
+				CompletionTokens: u.OutputTokens,
+				TotalTokens:      u.TotalTokens,
+			}
+		}
+	}
+	if duration > 0 {
+		resp.Duration = &duration
 	}
 
 	for _, w := range r.Words {
