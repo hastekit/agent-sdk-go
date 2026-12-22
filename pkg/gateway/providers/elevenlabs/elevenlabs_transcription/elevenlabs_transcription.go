@@ -10,6 +10,8 @@ type Response struct {
 	LanguageProbability float64 `json:"language_probability"`
 	Text                string  `json:"text"`
 	Words               []Word  `json:"words,omitempty"`
+	// AudioDurationSecs is what the call is billed on; it may be null.
+	AudioDurationSecs *float64 `json:"audio_duration_secs,omitempty"`
 }
 
 type Word struct {
@@ -21,11 +23,14 @@ type Word struct {
 }
 
 func (r *Response) ToNativeResponse() *transcription.Response {
-	lang := r.LanguageCode
-
 	resp := &transcription.Response{
 		Text:     r.Text,
-		Language: &lang,
+		Duration: r.AudioDurationSecs,
+	}
+
+	if r.LanguageCode != "" {
+		lang := r.LanguageCode
+		resp.Language = &lang
 	}
 
 	for _, w := range r.Words {

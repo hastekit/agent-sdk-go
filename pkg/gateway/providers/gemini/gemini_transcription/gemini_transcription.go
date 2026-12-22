@@ -67,9 +67,10 @@ func (r *Response) ToNativeResponse() *transcription2.Response {
 	}
 
 	if r.UsageMetadata != nil {
+		// Thinking is billed as output, but Gemini counts it separately.
 		resp.Usage = &transcription2.Usage{
 			PromptTokens:     r.UsageMetadata.PromptTokenCount,
-			CompletionTokens: r.UsageMetadata.CandidatesTokenCount,
+			CompletionTokens: r.UsageMetadata.CandidatesTokenCount + r.UsageMetadata.ThoughtsTokenCount,
 			TotalTokens:      r.UsageMetadata.TotalTokenCount,
 		}
 	}
