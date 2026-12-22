@@ -166,6 +166,10 @@ func TestLifecycleMountsConflictsAndImmutableReference(t *testing.T) {
 	if err != nil || reused.Reference() != sb.Reference() {
 		t.Fatal("matching conflict not recovered", err)
 	}
+	req.AgentName = "sub-agent"
+	if shared, err := p.Create(ctx, req); err != nil || shared.Reference() != sb.Reference() {
+		t.Fatal("another agent of the session did not get its sandbox", err)
+	}
 	req.Env["A"] = "changed"
 	if _, err := p.Create(ctx, req); !errors.Is(err, sandbox.ErrConflict) {
 		t.Fatalf("mismatched configuration: %v", err)

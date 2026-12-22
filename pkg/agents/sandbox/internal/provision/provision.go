@@ -30,7 +30,11 @@ func Validate(req sandbox.CreateRequest) error {
 	return err
 }
 
+// Fingerprint identifies the configuration a resource was created with. The
+// requesting agent is not part of it: the agents of a conversation, such as an
+// agent and its sub-agents, share one sandbox.
 func Fingerprint(req sandbox.CreateRequest, spec any) (string, error) {
+	req.AgentName = ""
 	data, err := json.Marshal(struct {
 		Request sandbox.CreateRequest
 		Spec    any

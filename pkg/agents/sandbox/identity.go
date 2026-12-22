@@ -16,8 +16,11 @@ func ResourceID(session SessionKey) string {
 }
 
 // RequestFingerprint lets a provider reject a name conflict for a different
-// creation request without storing environment values in resource labels.
+// creation request without storing environment values in resource labels. The
+// requesting agent is not part of it: the agents of a conversation, such as an
+// agent and its sub-agents, share one sandbox.
 func RequestFingerprint(req CreateRequest) string {
+	req.AgentName = ""
 	data, _ := json.Marshal(req)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:20])
