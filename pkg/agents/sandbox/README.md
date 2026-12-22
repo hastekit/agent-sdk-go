@@ -51,7 +51,8 @@ receive the same state explicitly if sequential reuse is intended.
 
 Docker, Kubernetes, and Daytona use stable session resource names. On a provider
 name conflict they verify the creation-request fingerprint and image/snapshot,
-then reconnect and wait for readiness. A mismatch fails with `ErrConflict`; a
+then reconnect and wait for readiness. The requesting agent's name is not compared,
+so a sub-agent reconnects to its caller's sandbox. A mismatch fails with `ErrConflict`; a
 conflicting resource is never deleted by the losing creator. These provider
 checks do not make concurrent runs safe. E2B has no equivalent creation identity
 in this adapter: HTTP 409 is returned as `ErrConflict`, without guessing a resource

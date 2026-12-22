@@ -303,6 +303,10 @@ func TestLifecycleConflictAndExec(t *testing.T) {
 	if err != nil || reused.Reference() != sb.Reference() {
 		t.Fatalf("conflict recovery: %v", err)
 	}
+	req.AgentName = "sub-agent"
+	if shared, err := p.Create(ctx, req); err != nil || shared.Reference() != sb.Reference() {
+		t.Fatalf("another agent of the session did not get its sandbox: %v", err)
+	}
 	req.Env["TOKEN"] = "different"
 	if _, err := p.Create(ctx, req); !errors.Is(err, sandbox.ErrConflict) {
 		t.Fatalf("configuration conflict: %v", err)
@@ -332,7 +336,7 @@ func TestLifecycleConflictAndExec(t *testing.T) {
 	f.mu.Lock()
 	creates := f.creates
 	f.mu.Unlock()
-	if creates != 3 {
+	if creates != 4 {
 		t.Fatal("connect created replacement", creates)
 	}
 }

@@ -80,7 +80,7 @@ func TestLifecycleExecAndBinaryFiles(t *testing.T) {
 }
 
 func TestCreateConflictRecovery(t *testing.T) {
-	for _, scenario := range []string{"matching", "different-request", "different-snapshot", "missing", "unauthorized", "failed"} {
+	for _, scenario := range []string{"matching", "different-agent", "different-request", "different-snapshot", "missing", "unauthorized", "failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			req := sandbox.CreateRequest{Profile: "base", Session: sandbox.SessionKey{Namespace: "ns", SessionID: "session"}}
 			posts, gets, deletes := 0, 0, 0
@@ -112,6 +112,11 @@ func TestCreateConflictRecovery(t *testing.T) {
 						return res, nil
 					}
 					value := info{ID: "existing", State: "started", Snapshot: "snapshot", ToolboxProxyURL: "https://toolbox.test", Labels: map[string]string{"hastekit.request": sandbox.RequestFingerprint(req)}}
+					if scenario == "different-agent" {
+						creator := req
+						creator.AgentName = "caller"
+						value.Labels["hastekit.request"] = sandbox.RequestFingerprint(creator)
+					}
 					if scenario == "different-request" {
 						value.Labels["hastekit.request"] = "other"
 					}
@@ -135,7 +140,7 @@ func TestCreateConflictRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			sb, err := provider.Create(context.Background(), req)
-			if scenario == "matching" {
+			if scenario == "matching" || scenario == "different-agent" {
 				if err != nil || sb.Reference().ID != "existing" {
 					t.Fatalf("%v %v", sb, err)
 				}
