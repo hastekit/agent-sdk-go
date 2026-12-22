@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +121,9 @@ func status(code int) *http.Response {
 func TestCreatePausesInsteadOfDying(t *testing.T) {
 	var body map[string]any
 	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" && r.URL.Path == "/v2/sandboxes" {
+			return response([]byte(`[]`)), nil
+		}
 		if r.Method != "POST" || r.URL.Path != "/v2/sandboxes" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL)
 		}
@@ -137,6 +143,140 @@ func TestCreatePausesInsteadOfDying(t *testing.T) {
 	if metadata["ttl"] != "90" || metadata["managed_by"] != "hastekit" || metadata["session"] != "s1" {
 		t.Fatalf("metadata %v", metadata)
 	}
+}
+
+// sessionFixture is an E2B API that keeps the sandboxes it creates and filters
+// its listing by metadata.
+type sessionFixture struct {
+	t         *testing.T
+	sandboxes []map[string]any
+	gone      map[string]bool // listed, but deleted by the time it is fetched
+	listError bool
+	connected []string
+}
+
+func (f *sessionFixture) RoundTrip(r *http.Request) (*http.Response, error) {
+	reply := func(v any) (*http.Response, error) {
+		data, err := json.Marshal(v)
+		return response(data), err
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/v2")
+	switch {
+	case r.Method == "GET" && r.URL.Path == "/v2/sandboxes":
+		if f.listError {
+			return status(500), nil
+		}
+		if got := r.URL.Query().Get("state"); got != "running,paused" {
+			f.t.Fatalf("listed states %q", got)
+		}
+		filter, err := url.ParseQuery(r.URL.Query().Get("metadata"))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		found := []map[string]any{}
+		for _, s := range f.sandboxes {
+			matches := true
+			for k := range filter {
+				matches = matches && s["metadata"].(map[string]any)[k] == filter.Get(k)
+			}
+			if matches {
+				found = append(found, s)
+			}
+		}
+		return reply(found)
+	case r.Method == "POST" && r.URL.Path == "/v2/sandboxes":
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			f.t.Fatal(err)
+		}
+		n := len(f.sandboxes)
+		s := map[string]any{"sandboxID": fmt.Sprintf("sandbox-%d", n), "metadata": body["metadata"], "startedAt": time.Unix(int64(n), 0).UTC()}
+		f.sandboxes = append(f.sandboxes, s)
+		return reply(s)
+	case strings.HasSuffix(path, "/connect"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/sandboxes/"), "/connect")
+		f.connected = append(f.connected, id)
+		return reply(map[string]any{"sandboxID": id})
+	case r.Method == "GET":
+		id := strings.TrimPrefix(path, "/sandboxes/")
+		if f.gone[id] {
+			return status(404), nil
+		}
+		return reply(map[string]any{"sandboxID": id})
+	}
+	f.t.Fatalf("unexpected request %s %s", r.Method, r.URL)
+	return nil, nil
+}
+
+func TestCreateSharesTheSessionsSandbox(t *testing.T) {
+	ctx := context.Background()
+	request := func(change func(*sandbox.CreateRequest)) sandbox.CreateRequest {
+		req := sandbox.CreateRequest{Profile: "base", AgentName: "caller", Env: map[string]string{"A": "1"}, Session: sandbox.SessionKey{Namespace: "ns & co", SessionID: "s=1"}}
+		if change != nil {
+			change(&req)
+		}
+		return req
+	}
+	setup := func(t *testing.T) (*sessionFixture, *Provider) {
+		f := &sessionFixture{t: t, gone: map[string]bool{}}
+		p, err := New(Config{APIKey: "x", BaseURL: "https://api.test", HTTPClient: &http.Client{Transport: f}, Profiles: map[string]Profile{"base": {TemplateID: "template"}, "other": {TemplateID: "template"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Create(ctx, request(nil)); err != nil {
+			t.Fatal(err)
+		}
+		return f, p
+	}
+	subAgent := request(func(r *sandbox.CreateRequest) { r.AgentName = "sub-agent" })
+
+	t.Run("with another agent", func(t *testing.T) {
+		f, p := setup(t)
+		s, err := p.Create(ctx, subAgent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Reference().ID != "sandbox-0" || len(f.sandboxes) != 1 || strings.Join(f.connected, ",") != "sandbox-0" {
+			t.Fatalf("got %v of %d sandboxes, connected %v", s.Reference(), len(f.sandboxes), f.connected)
+		}
+	})
+	for name, change := range map[string]func(*sandbox.CreateRequest){
+		"session":     func(r *sandbox.CreateRequest) { r.Session.SessionID = "s2" },
+		"namespace":   func(r *sandbox.CreateRequest) { r.Session.Namespace = "ns2" },
+		"profile":     func(r *sandbox.CreateRequest) { r.Profile = "other" },
+		"environment": func(r *sandbox.CreateRequest) { r.Env["A"] = "2" },
+	} {
+		t.Run("not with another "+name, func(t *testing.T) {
+			_, p := setup(t)
+			s, err := p.Create(ctx, request(change))
+			if err != nil || s.Reference().ID != "sandbox-1" {
+				t.Fatalf("got %v, %v", s, err)
+			}
+		})
+	}
+	t.Run("the oldest of several", func(t *testing.T) {
+		f, p := setup(t)
+		newer := maps.Clone(f.sandboxes[0])
+		newer["sandboxID"], newer["startedAt"] = "newer", time.Unix(100, 0).UTC()
+		f.sandboxes = append([]map[string]any{newer}, f.sandboxes...)
+		if s, err := p.Create(ctx, subAgent); err != nil || s.Reference().ID != "sandbox-0" {
+			t.Fatalf("got %v, %v", s, err)
+		}
+	})
+	t.Run("unless it was just deleted", func(t *testing.T) {
+		f, p := setup(t)
+		f.gone["sandbox-0"] = true
+		if s, err := p.Create(ctx, subAgent); err != nil || s.Reference().ID != "sandbox-1" {
+			t.Fatalf("got %v, %v", s, err)
+		}
+	})
+	t.Run("and a failed lookup creates nothing", func(t *testing.T) {
+		f, p := setup(t)
+		f.listError = true
+		if _, err := p.Create(ctx, subAgent); err == nil || len(f.sandboxes) != 1 {
+			t.Fatalf("err %v, %d sandboxes", err, len(f.sandboxes))
+		}
+	})
 }
 
 // Reconnecting is what brings a paused sandbox back, and it gets the lifetime

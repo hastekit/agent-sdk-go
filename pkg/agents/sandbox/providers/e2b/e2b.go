@@ -3,6 +3,7 @@ package e2b
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -10,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -44,6 +47,7 @@ type info struct {
 	Domain   string            `json:"domain"`
 	Token    string            `json:"envdAccessToken"`
 	Metadata map[string]string `json:"metadata"`
+	StartAt  time.Time         `json:"startedAt"`
 	EndAt    time.Time         `json:"endAt"`
 }
 
@@ -56,6 +60,10 @@ const (
 
 	// ownerKey marks the sandboxes DeletePaused may delete.
 	ownerKey, owner = "managed_by", "hastekit"
+
+	// requestKey and templateKey record what a sandbox was created with, so
+	// that Create shares it only with requests for the same.
+	requestKey, templateKey = "request", "template"
 
 	// execGrace keeps a sandbox running past a command's timeout, so a pause
 	// never cuts the stream that reports how the command ended.
@@ -86,6 +94,10 @@ func New(cfg Config) (*Provider, error) {
 
 // Create starts a sandbox that pauses, rather than being deleted, when its TTL
 // runs out: the session keeps its files and processes, and Connect resumes it.
+//
+// A session that already has a sandbox with the same settings gets that one, so
+// a sub-agent works in its caller's. E2B has no unique names to enforce this:
+// two overlapping calls can each create a sandbox.
 func (p *Provider) Create(ctx context.Context, req sandbox.CreateRequest) (sandbox.Sandbox, error) {
 	profile, ok := p.config.Profiles[req.Profile]
 	if !ok || profile.TemplateID == "" {
@@ -101,7 +113,23 @@ func (p *Provider) Create(ctx context.Context, req sandbox.CreateRequest) (sandb
 	if ttl < 0 {
 		return nil, fmt.Errorf("negative TTL")
 	}
-	metadata := map[string]string{"namespace": req.Session.Namespace, "session": req.Session.SessionID, "agent": req.AgentName, ttlKey: strconv.FormatInt(seconds(ttl), 10), ownerKey: owner}
+	identity := map[string]string{"namespace": req.Session.Namespace, "session": req.Session.SessionID, requestKey: sandbox.RequestFingerprint(req), templateKey: profile.TemplateID, ownerKey: owner}
+	if req.Session.Namespace != "" && req.Session.SessionID != "" {
+		existing, err := p.find(ctx, identity)
+		if err != nil {
+			return nil, err
+		}
+		if existing != "" {
+			s, err := p.Connect(ctx, sandbox.Reference{Provider: "e2b", ID: existing})
+			// One deleted since it was listed is no longer the session's.
+			if !errors.Is(err, sandbox.ErrNotFound) {
+				return s, err
+			}
+		}
+	}
+	metadata := maps.Clone(identity)
+	metadata["agent"] = req.AgentName
+	metadata[ttlKey] = strconv.FormatInt(seconds(ttl), 10)
 	body := map[string]any{"templateID": profile.TemplateID, "timeout": seconds(ttl), "autoPause": true, "envVars": req.Env, "metadata": metadata}
 	start := time.Now()
 	var i info
@@ -116,6 +144,51 @@ func (p *Provider) Create(ctx context.Context, req sandbox.CreateRequest) (sandb
 	}
 	return s, err
 }
+
+// find returns the ID of the oldest sandbox carrying metadata, or "" when there
+// is none. Taking the oldest makes every caller settle on the same one.
+func (p *Provider) find(ctx context.Context, metadata map[string]string) (string, error) {
+	found, err := p.list(ctx, "running,paused", metadata)
+	if err != nil {
+		return "", fmt.Errorf("look up e2b sandbox: %w", err)
+	}
+	if len(found) == 0 {
+		return "", nil
+	}
+	return slices.MinFunc(found, func(a, b info) int {
+		return cmp.Or(a.StartAt.Compare(b.StartAt), cmp.Compare(a.ID, b.ID))
+	}).ID, nil
+}
+
+// list returns every sandbox in one of the comma-separated states that carries
+// all of metadata.
+func (p *Provider) list(ctx context.Context, states string, metadata map[string]string) ([]info, error) {
+	filter := url.Values{}
+	for k, v := range metadata {
+		filter.Set(k, v)
+	}
+	query := url.Values{"state": {states}, "metadata": {filter.Encode()}, "limit": {"100"}}
+	var all []info
+	for {
+		r, err := p.api.Do(ctx, "GET", "/v2/sandboxes?"+query.Encode(), nil, "")
+		if err != nil {
+			return nil, err
+		}
+		var page []info
+		err = json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&page)
+		r.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		next := r.Header.Get("X-Next-Token")
+		if next == "" {
+			return all, nil
+		}
+		query.Set("nextToken", next)
+	}
+}
+
 func validate(ref sandbox.Reference) error {
 	if ref.Provider != "e2b" || ref.ID == "" {
 		return fmt.Errorf("invalid e2b reference")
@@ -175,34 +248,17 @@ func (p *Provider) DeletePaused(ctx context.Context, idle time.Duration) (int, e
 	// A paused sandbox ends when its timeout runs out, which is never before
 	// its last use, so this cannot delete one used within idle.
 	cutoff := time.Now().Add(-idle)
-	query := url.Values{"state": {"paused"}, "metadata": {url.Values{ownerKey: {owner}}.Encode()}, "limit": {"100"}}
-	var stale []string
-	for {
-		r, err := p.api.Do(ctx, "GET", "/v2/sandboxes?"+query.Encode(), nil, "")
-		if err != nil {
-			return 0, err
-		}
-		var page []info
-		err = json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&page)
-		r.Body.Close()
-		if err != nil {
-			return 0, err
-		}
-		for _, i := range page {
-			if !i.EndAt.IsZero() && i.EndAt.Before(cutoff) {
-				stale = append(stale, i.ID)
-			}
-		}
-		next := r.Header.Get("X-Next-Token")
-		if next == "" {
-			break
-		}
-		query.Set("nextToken", next)
-	}
 	// Deleting waits until the listing is done, so it cannot move the cursor.
+	paused, err := p.list(ctx, "paused", map[string]string{ownerKey: owner})
+	if err != nil {
+		return 0, err
+	}
 	deleted := 0
-	for _, id := range stale {
-		if err := p.Delete(ctx, sandbox.Reference{Provider: "e2b", ID: id}); err != nil {
+	for _, i := range paused {
+		if i.EndAt.IsZero() || !i.EndAt.Before(cutoff) {
+			continue
+		}
+		if err := p.Delete(ctx, sandbox.Reference{Provider: "e2b", ID: i.ID}); err != nil {
 			return deleted, err
 		}
 		deleted++

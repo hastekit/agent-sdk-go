@@ -46,17 +46,20 @@ mismatch, or a missing saved resource fails instead of silently provisioning aga
 Environment and TTL are creation settings; reconnect does not reconfigure compute.
 
 Concurrent runs of the same session are unsupported, including runs in different
-threads or workers. Separate threads do not share compute automatically: they must
-receive the same state explicitly if sequential reuse is intended.
+threads or workers. Threads of one session, such as an agent's and its sub-agents',
+share a sandbox when they ask for the same settings, one at a time.
 
 Docker, Kubernetes, and Daytona use stable session resource names. On a provider
 name conflict they verify the creation-request fingerprint and image/snapshot,
 then reconnect and wait for readiness. The requesting agent's name is not compared,
 so a sub-agent reconnects to its caller's sandbox. A mismatch fails with `ErrConflict`; a
 conflicting resource is never deleted by the losing creator. These provider
-checks do not make concurrent runs safe. E2B has no equivalent creation identity
-in this adapter: HTTP 409 is returned as `ErrConflict`, without guessing a resource
-from metadata or retrying creation.
+checks do not make concurrent runs safe.
+
+E2B has no unique names. Before creating, its adapter looks for the session's sandbox
+by metadata and reuses one created with the same request and template. With other
+settings it creates another sandbox rather than failing, and overlapping creates can
+each make one.
 
 `NewBashTool` calls `Exec` with `[]string{"bash", "-c", code}`. Working directory
 is explicit in the optional `workdir` argument. `cd` affects that invocation only.
