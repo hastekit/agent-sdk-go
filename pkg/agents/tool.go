@@ -160,7 +160,13 @@ type BaseTool struct {
 	// the rest of BaseTool across a durable runtime's serialization boundary,
 	// so a policy on the far side sees the same hints the server sent.
 	Annotations *ToolAnnotations
-	Meta        map[string]any
+
+	// OutputSchema is the JSON schema of the tool's output, for tools whose
+	// output is JSON of a known shape. Providers are not sent it; code mode
+	// tells the model with it what a call returns.
+	OutputSchema map[string]any `json:"output_schema,omitempty"`
+
+	Meta map[string]any
 }
 
 // GetToolDescriptor implements Tool. A tool that embeds *BaseTool is already

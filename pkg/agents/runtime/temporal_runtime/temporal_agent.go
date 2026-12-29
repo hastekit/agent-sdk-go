@@ -190,6 +190,7 @@ func (a *TemporalAgentV2) proxyAgent(ctx workflow.Context, built map[string]*age
 		SkillClient:  skillClient,
 		MCPClient:    mcpClient,
 		ClientTools:  a.options.ClientTools,
+		CodeMode:     a.options.CodeMode.WithRunner(newTemporalCodeRunner(ctx, a.options.CodeMode)),
 		ToolExecutor: NewTemporalToolExecutor(ctx),
 		StreamBroker: NewTemporalStreamBrokerProxy(ctx, a.options.Name, a.broker),
 		DurableStep:  NewTemporalDurableStep(ctx),

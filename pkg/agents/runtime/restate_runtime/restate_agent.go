@@ -136,6 +136,7 @@ func (w *AgentWorkflow) proxyAgent(
 		SkillClient:  skillClient,
 		MCPClient:    mcpClient,
 		ClientTools:  agentOptions.ClientTools,
+		CodeMode:     agentOptions.CodeMode.WithRunner(newRestateCodeRunner(restateCtx)),
 		ToolExecutor: NewRestateToolExecutor(restateCtx),
 		StreamBroker: NewRestateStreamBroker(restateCtx, w.broker),
 		DurableStep:  NewRestateDurableStep(restateCtx),

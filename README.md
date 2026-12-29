@@ -14,6 +14,7 @@ A powerful Golang SDK for building AI agents and making LLM calls across multipl
 - **👤 Human-in-the-Loop** - Integrate human feedback and approval workflows
 - **🛡️ Durable Execution** - Create fault-tolerant agents with Restate or Temporal
 - **🔧 Tool Calling** - Function calling and MCP (Model Context Protocol) tool integration
+- **🧮 Code Mode** - Let the model call tools from a script it writes, and read only the result
 - **🪝 Middlewares** - Intercept tool calls and model calls for auth, budgets, and audit
 - **🏷️ Tool Annotations** - MCP-style behavioural hints on both MCP and function tools
 - **⏰ Routines** - Persistent datetime/cron agent tasks with HTTP APIs and agent tools ([setup](pkg/routines/README.md))
@@ -1044,6 +1045,47 @@ A tool call middleware is handed the same descriptor, which is where a policy us
 Every hint is a pointer, so "nothing was said" stays distinguishable from "false was said". Prefer the `Is*` helpers over reading fields directly: they are nil-safe and apply MCP's defaults, which are deliberately conservative — an unset `DestructiveHint` reads as destructive, an unset `ReadOnlyHint` as not read-only.
 
 > Hints are self-reported: they describe intent, not enforcement. Never let a hint from an untrusted MCP server widen what a tool is allowed to do.
+
+#### Code mode
+
+Code mode, or programmatic tool calling, has the model write a script that calls tools, rather than call them one at a time. One model turn can then loop over, filter and combine many calls, and the model reads only what the script returns: the results along the way never enter the conversation.
+
+```go
+agent, err := hastekit.NewAgent(&hastekit.AgentConfig{
+    Name: "analyst", LLM: model,
+    Tools:    []hastekit.Tool{listCustomers, listOrders},
+    CodeMode: &hastekit.CodeModeOptions{},
+})
+```
+
+The model is offered a `run_code` tool that declares the others in TypeScript, and calls it with JavaScript such as:
+
+```js
+const customers = await tools.list_customers({});
+const orders = await Promise.all(customers.map(c => tools.list_orders({ customer_id: c.id })));
+return orders.flat().filter(o => o.total > 100).length;
+```
+
+The agent's own `Tools` and its MCP tools move into the script, and the model no longer calls them directly. Tools that need approval, background tools, handoffs, skills, client tools and provider tools stay direct. A deferred tool can be called both ways once `ToolSearch` has activated it. `Include` keeps more tools direct:
+
+```go
+CodeMode: &hastekit.CodeModeOptions{
+    Include:      func(tool *agents.BaseTool) bool { return tool.Annotations.IsReadOnly() },
+    MaxToolCalls: 50,              // for one script; default 100
+    Timeout:      2 * time.Second, // the script's own computing, not its tools'; default 5s
+},
+```
+
+- **A script's calls are ordinary tool calls.** Each goes through the agent's middlewares, tracing and stop handling, and is an activity or step of its own under Temporal and Restate. Calls made together with `Promise.all` run at the same time where the tools are read-only (`WithReadOnly`), and one after another where they are not.
+- **Errors are thrown in the script.** One it does not catch ends it, and the model is told why and which tools had been called. A middleware's own error still ends the run.
+- **A call can ask the user something.** An MCP elicitation pauses the run, and on resume the script carries on from that call without repeating the ones before it.
+- **Function tools declare what they return**, from their output type. An MCP tool's result is declared as `any`, so the model may need to look at a sample first.
+- **Clients see `run_code`, not the calls inside it.** Those are reported as its `tool.progress`.
+- **Middlewares see `run_code` itself only in process.** Under a durable runtime, only the calls it makes go through them.
+
+Scripts run in process, in a JavaScript VM that reaches nothing but the tools: no network, files or timers. Their time is bounded, but not their memory, so the VM is not a sandbox for hostile code. If your agent reads untrusted content and that matters to you, evaluate scripts elsewhere by setting `CodeModeOptions.Runner` to a `codemode.Runner` of your own.
+
+See the [code mode example](examples/agents/19_code_mode/main.go).
 
 #### Background Tool Execution
 
