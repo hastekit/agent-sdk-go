@@ -51,6 +51,7 @@ type Agent struct {
 	callerMiddlewares []ModelCallMiddleware
 	skillClient       SkillClient
 	clientTools       ClientToolOptions
+	codeMode          *CodeModeOptions
 
 	// background waits on the tasks this agent's tools start, and is nil where
 	// nothing can wait — see BackgroundRunner and ErrBackgroundUnsupported.
@@ -116,6 +117,10 @@ type AgentOptions struct {
 	// NewAgent adds the tool to Tools as well as to the agent, as durable
 	// runtimes register the agent from these options.
 	SelfSpawn *SelfSpawnOptions
+
+	// CodeMode, when set, has the model call tools by writing code that calls
+	// them, rather than one at a time. See CodeModeOptions.
+	CodeMode *CodeModeOptions
 
 	// SingleTurn ends the run as soon as the model has responded, before any
 	// tool is executed. The returned AgentOutput carries exactly what the model
@@ -205,6 +210,7 @@ func NewAgent(opts *AgentOptions) *Agent {
 		tools:                slices.Clone(opts.Tools),
 		skillClient:          opts.SkillClient,
 		clientTools:          opts.ClientTools,
+		codeMode:             opts.CodeMode,
 		mcpClient:            opts.MCPClient,
 		llm:                  &WrappedLLM{opts.LLM},
 		parameters:           opts.Parameters,
@@ -646,6 +652,13 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 		})
 	}
 
+	// Move tools into code. After the filter above, so a script is not offered
+	// a tool the run is not.
+	tools, offeredDirectly, err := e.prepareCodeMode(ctx, tools, mcpTools)
+	if err != nil {
+		return &AgentOutput{Status: agentstate.RunStatusError, RunID: run.GetRunID()}, err
+	}
+
 	// Create tool schemas for input payload
 	var toolDefs []responses.ToolUnion
 	var deferredTools []Tool
@@ -668,6 +681,10 @@ func (e *Agent) ExecuteWithRun(ctx context.Context, in *AgentInput, run *history
 			// Skip deferred tools, and any that cannot describe themselves.
 			descriptor := coreTool.GetToolDescriptor()
 			if descriptor == nil || descriptor.Deferred {
+				continue
+			}
+			// The code tool declares these itself.
+			if !offeredDirectly(functionName(coreTool)) {
 				continue
 			}
 

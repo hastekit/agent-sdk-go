@@ -2,18 +2,23 @@ package sdk
 
 import (
 	"context"
+	"encoding"
+	stdjson "encoding/json"
 	"fmt"
 	"hash/fnv"
 	"maps"
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 
 	json "github.com/bytedance/sonic"
 	"github.com/hastekit/agent-sdk-go/pkg/agents"
 	"github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 	"github.com/hastekit/agent-sdk-go/pkg/utils"
+	"github.com/invopop/jsonschema"
 )
 
 type Tool = agents.Tool
@@ -31,6 +36,8 @@ type FunctionTool[T any, S any] struct {
 	annotations   *agents.ToolAnnotations
 	meta          map[string]any
 	fn            ToolFunc[T, S]
+
+	outputSchema func() map[string]any
 }
 
 func (t *FunctionTool[T, S]) SetName(name string) {
@@ -94,8 +101,9 @@ func NewTool[T any, S any](fn ToolFunc[T, S], opts ...ToolOption) *FunctionTool[
 	fnVal := reflect.ValueOf(fn)
 
 	ft := &FunctionTool[T, S]{
-		name: defaultToolName(runtime.FuncForPC(fnVal.Pointer()).Name()),
-		fn:   fn,
+		name:         defaultToolName(runtime.FuncForPC(fnVal.Pointer()).Name()),
+		fn:           fn,
+		outputSchema: sync.OnceValue(toolOutputSchema[S]),
 	}
 
 	for _, opt := range opts {
@@ -311,6 +319,57 @@ func (t *FunctionTool[T, S]) GetToolDescriptor() *agents.BaseTool {
 		RequiresApproval: t.needsApproval,
 		Deferred:         t.deferred,
 		Annotations:      t.annotations,
+		OutputSchema:     t.getOutputSchema(),
 		Meta:             t.meta,
 	}
+}
+
+func (t *FunctionTool[T, S]) getOutputSchema() map[string]any {
+	if t.outputSchema == nil {
+		return nil // not made by NewTool
+	}
+	return t.outputSchema()
+}
+
+// toolOutputSchema is the schema of S, or nil when S has no shape to describe.
+// Unlike a tool's input, any type at all can be an output, including ones that
+// refer to themselves, so definitions are kept as references.
+func toolOutputSchema[S any]() (schema map[string]any) {
+	defer func() {
+		if recover() != nil { // a type JSON schemas cannot describe
+			schema = nil
+		}
+	}()
+	t := reflect.TypeFor[S]()
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	reflector := &jsonschema.Reflector{ExpandedStruct: t.Kind() == reflect.Struct, Mapper: marshalerSchema}
+	reflected := reflector.ReflectFromType(t)
+	reflected.Version, reflected.ID = "", ""
+	data, err := reflected.MarshalJSON()
+	if err != nil || json.Unmarshal(data, &schema) != nil || len(schema) == 0 {
+		return nil
+	}
+	return schema
+}
+
+// marshalerSchema is the schema of a type that writes its own JSON, which its
+// fields say nothing of: a string when it writes text, and anything otherwise.
+// It is nil for every other type.
+func marshalerSchema(t reflect.Type) *jsonschema.Schema {
+	implements := func(marshaler reflect.Type) bool {
+		return t.Implements(marshaler) || reflect.PointerTo(t).Implements(marshaler)
+	}
+	switch {
+	case t.Kind() == reflect.Pointer || t.Kind() == reflect.Interface:
+		return nil
+	case t == reflect.TypeFor[time.Time]():
+		return &jsonschema.Schema{Type: "string", Format: "date-time"}
+	case implements(reflect.TypeFor[stdjson.Marshaler]()):
+		return &jsonschema.Schema{}
+	case implements(reflect.TypeFor[encoding.TextMarshaler]()):
+		return &jsonschema.Schema{Type: "string"}
+	}
+	return nil
 }

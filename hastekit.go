@@ -26,6 +26,9 @@ type ModelCallMiddleware = agents.ModelCallMiddleware
 type HistoryMiddleware = agents.HistoryMiddleware
 type PromptMiddleware = agents.PromptMiddleware
 
+// CodeModeOptions shape code mode — see agents.CodeModeOptions.
+type CodeModeOptions = agents.CodeModeOptions
+
 type AgentConfig struct {
 	Name          string
 	LLM           llm.Provider
@@ -55,6 +58,10 @@ type AgentConfig struct {
 	// SelfSpawn lets the agent hand tasks to fresh copies of itself, through
 	// a tool it adds by itself — see agents.AgentOptions.SelfSpawn.
 	SelfSpawn *agents.SelfSpawnOptions
+
+	// CodeMode has the model call tools by writing code that calls them,
+	// rather than one at a time — see agents.CodeModeOptions.
+	CodeMode *CodeModeOptions
 }
 
 func (ac *AgentConfig) toAgentOptions() *agents.AgentOptions {
@@ -74,6 +81,7 @@ func (ac *AgentConfig) toAgentOptions() *agents.AgentOptions {
 		ClientTools:   ac.ClientTools,
 		Middlewares:   ac.Middlewares,
 		SelfSpawn:     ac.SelfSpawn,
+		CodeMode:      ac.CodeMode,
 	}
 }
 

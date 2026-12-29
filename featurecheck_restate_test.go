@@ -1084,3 +1084,44 @@ func TestFeatureCheck_LocalStopWhileWaitingOnSyncSubAgent(t *testing.T) {
 		return len(cs) == 1 && cs[0].Cancelled
 	}, 5*time.Second, 50*time.Millisecond, "local: the child's tool was cancelled with the parent's stop")
 }
+
+// ---- code mode: a script's calls are steps, and it resumes where it paused ----
+
+func TestFeatureCheck_RestateCodeModePausesAndResumes(t *testing.T) {
+	env := fcNewEnv(t)
+	log := &fcLog{}
+	ask := fcNewTool("ask", func(ctx context.Context, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
+		if call.ShouldResume {
+			return agents.ToolCallResult(call, "answered"), nil
+		}
+		return &agents.ToolCallResponse{Interrupts: []responses.Interrupt{{
+			FunctionCallMessage: *call.FunctionCallMessage, Mode: responses.InterruptModeForm,
+		}}}, nil
+	})
+	code, err := json.Marshal(map[string]string{"code": `
+		const looks = await Promise.all([tools.look(), tools.look()]);
+		return [...looks, await tools.ask()].join();
+	`})
+	require.NoError(t, err)
+	provider := testutil.NewScriptedProvider(testutil.Step{Tool: agents.DefaultCodeToolName, Arguments: string(code)}, testutil.Step{Text: "done"})
+	agent := env.agent(&AgentConfig{Name: "fc-code", LLM: provider, CodeMode: &CodeModeOptions{},
+		Tools: []Tool{fcRecorder(log, "look"), ask}})
+	env.serve()
+
+	out, err := agent.Run(env.runCtx(60*time.Second), fcInput("fc-thread-code", "go"))
+	require.NoError(t, err)
+	require.Equal(t, agentstate.RunStatusPaused, out.Status)
+	require.Len(t, out.Interrupts, 1)
+
+	in := fcInput("fc-thread-code", "")
+	in.PreviousRunID = out.RunID
+	in.Message = history.Message{Messages: []Message{{OfFunctionCallInterruptResolution: &responses.FunctionCallInterruptResolutionMessage{
+		Resolutions: []responses.InterruptResolution{{CallID: out.Interrupts[0].FunctionCallMessage.CallID, Action: responses.InterruptActionApprove}},
+	}}}}
+	out, err = agent.Run(env.runCtx(60*time.Second), in)
+	require.NoError(t, err)
+	require.Equal(t, agentstate.RunStatusCompleted, out.Status)
+	assert.Len(t, log.of("look"), 2, "calls made before the pause are not repeated")
+	seen := provider.Seen()
+	assert.Contains(t, fcTexts(seen[len(seen)-1]), "look result,look result,answered")
+}
